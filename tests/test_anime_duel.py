@@ -147,7 +147,7 @@ function HttpService:JSONDecode(value)
 end
 local GuiService={GetErrorMessage=function()return disconnectMessage end}
 local TeleportService={Teleport=function(_,place,who)assert(who==player);teleportCalls=teleportCalls+1 end}
-local services={HttpService=HttpService,GuiService=GuiService,TeleportService=TeleportService,Players={LocalPlayer=player},ReplicatedStorage=RS,UserInputService=UIS,Workspace=Workspace,TweenService={}}
+local services={HttpService=HttpService,GuiService=GuiService,TeleportService=TeleportService,Players={LocalPlayer=player,GetPlayers=function()return {player}end},ReplicatedStorage=RS,UserInputService=UIS,Workspace=Workspace,TweenService={}}
 local game={IsLoaded=function()return true end,PlaceId=114301290313191,GetService=function(_,name)assert(services[name],name);return services[name]end}
 local function warn(s)print(s)end
 '''
@@ -3050,47 +3050,6 @@ local parts={root,torso,decoration}
 function character:GetDescendants()return parts end
 character.DescendantAdded=signal();humanoid.AutoRotate=true
 '''
-run_case('Dungeon underground reaches all twenty guards within server range without returning to the surface between rooms',mock+dungeon_mock+walk_mock+noclip_body_mock+r'''
-Vector3={new=vec}
-local previous=dr.InvokeServer
-function dr:InvokeServer(name,payload)
- if name=='Fight'then
-  assert(root.Position.Y==-11 and not root.CanCollide and not torso.CanCollide)
-  assert(decoration.CanCollide==false and mapPart.CanCollide,'only avatar collisions change')
- end
- return previous(self,name,payload)
-end
-''',r'''
-local app=env.AnimeDuelScript;app.config.dungeonMovement='Underground (11)'
-app.start('dungeon');schedule(.1,dstate)
-local function frame()
- stepped:Fire();if app.dungeon.enabled then schedule(.01,frame)end
-end
-schedule(.01,frame);drain()
-local fights=0;for _,entry in ipairs(dcalls)do if entry[1]=='Fight'then fights=fights+1 end end
-assert(fights==20 and starts==2 and app.dungeon.status=='Stopped',app.dungeon.status)
-assert(not app.dungeon.underground and root.CanCollide and torso.CanCollide and not decoration.CanCollide)
-assert(humanoid.AutoRotate==true and mapPart.CanCollide and not app.undergroundPhysics.current)
-assert(now<26,'underground must not add one fixed wait per frame')
-app.destroy()
-''')
-run_case('Underground noclip includes newly streamed accessories and restores exact original collisions on Stop',mock+dungeon_mock+walk_mock+noclip_body_mock+r'''
-Vector3={new=vec}
-''',r'''
-local app=env.AnimeDuelScript;app.config.dungeonMovement='Underground (11)';app.start('dungeon')
-schedule(.1,dstate)
-schedule(.3,function()
- assert(app.dungeon.underground and not root.CanCollide and not torso.CanCollide)
- local hat={CanCollide=true,Parent=character,IsA=function(_,kind)return kind=='BasePart'end}
- character.DescendantAdded:Fire(hat);assert(not hat.CanCollide)
- torso.CanCollide=true;stepped:Fire();assert(not torso.CanCollide,'reassert before the next physics step')
- app.stop('dungeon')
- assert(root.CanCollide and torso.CanCollide and hat.CanCollide and not decoration.CanCollide)
- assert(humanoid.AutoRotate and not app.undergroundPhysics.current and root.Position.Y==3)
- stepped:Fire();assert(root.CanCollide,'disconnected updater cannot reapply noclip')
-end)
-drain();app.destroy()
-''')
 run_case('Stationary underground session zeros velocity without rewriting its CFrame every physics tick',mock+underground_mock+noclip_body_mock,r'''
 local app=env.AnimeDuelScript
 app.setBurrow(true)
@@ -3139,74 +3098,170 @@ assert(not app.undergroundPhysics.current and root.CanCollide and torso.CanColli
 assert(not app.frenzy.worker and not app.frenzy.active)
 app.destroy()
 ''')
-run_case('Server teleport to another area is not undone by underground Stop cleanup',mock+dungeon_mock+walk_mock+noclip_body_mock+r'''
-Vector3={new=vec}
-''',r'''
-local app=env.AnimeDuelScript;app.config.dungeonMovement='Underground (11)';app.start('dungeon');schedule(.1,dstate)
-schedule(.3,function()
- assert(app.dungeon.underground)
- root.Position=vec(9000,0,0)
- app.stop('dungeon')
- assert(root.Position.X==9000,'never restore an old room position after the server changes area')
- assert(root.CanCollide and torso.CanCollide)
-end)
-drain();app.destroy()
-''')
-run_case('Dungeon underground movement setting is validated and persists without changing default surface mode',mock+file_mock,r'''
-local app=env.AnimeDuelScript;assert(app.config.dungeonMovement=='Surface')
-app.config.dungeonMovement='Underground (11)';assert(app.saveProfile('UnderDungeon'))
-app.config.dungeonMovement='Surface';assert(app.loadProfile('UnderDungeon'))
-assert(app.config.dungeonMovement=='Underground (11)')
-local data=HttpService:JSONDecode(files['AnimeDuelScript/42/profiles/UnderDungeon.json'])
-data.config.dungeonMovement='invalid';files['AnimeDuelScript/42/profiles/UnderDungeon.json']=HttpService:JSONEncode(data)
-app.config.dungeonMovement='Surface';assert(app.loadProfile('UnderDungeon')and app.config.dungeonMovement=='Surface')
+# Dungeon Walk uses actual path waypoints and never falls back to CFrame movement.
+dungeon_path_mock=walk_mock+r'''
+Vector3={new=vec};RaycastParams={new=function()return {}end}
+Workspace.Raycast=function()return nil end
+local pathComputations=0;local jumpAt=0
+services.PathfindingService={CreatePath=function()return {
+ Status=Enum.PathStatus.Success,Blocked=signal(),
+ ComputeAsync=function(self,from,to)pathComputations=pathComputations+1;self.target=to end,
+ GetWaypoints=function(self)return {{Position=self.target,Action=Enum.PathWaypointAction.Jump}}end,
+}end}
+humanoid.ChangeState=function(_,state)assert(state==Enum.HumanoidStateType.Jumping);jumpAt=jumpAt+1 end
+'''
+run_case('Manual Dungeon Walk completes twenty rooms through the Area 2 portal with zero client teleports',mock+dungeon_mock+dungeon_path_mock,r'''
+local app=env.AnimeDuelScript;app.config.dungeonMovement='Walk';app.start('dungeon');schedule(.1,dstate);drain()
+assert(starts==2 and portalTransfers==1 and #teleports==0 and #moves>15,app.dungeon.status)
+assert(pathComputations>15 and jumpAt>0 and not app.dungeon.walking)
+local fights=0;for _,entry in ipairs(dcalls)do if entry[1]=='Fight'then fights=fights+1 end end
+assert(fights==20 and app.dungeon.status=='Stopped',app.dungeon.status)
 app.destroy()
 ''')
-run_case('Unload immediately restores Dungeon underground collisions and surface position',mock+dungeon_mock+walk_mock+noclip_body_mock+r'''
-Vector3={new=vec}
+run_case('Dungeon Walk with an unreachable path waits instead of teleporting or fighting from afar',mock+dungeon_mock+dungeon_path_mock+r'''
+services.PathfindingService={CreatePath=function()return {Status='NoPath',ComputeAsync=function()end}end}
 ''',r'''
-local app=env.AnimeDuelScript;app.config.dungeonMovement='Underground (11)';app.start('dungeon');schedule(.1,dstate)
-schedule(.3,function()
- assert(app.dungeon.underground and not root.CanCollide)
- app.destroy()
- assert(not app.alive and root.CanCollide and torso.CanCollide and not decoration.CanCollide and root.Position.Y==3)
- assert(not app.undergroundPhysics.current)
-end)
-drain()
+local app=env.AnimeDuelScript;app.config.dungeonMovement='Walk';app.start('dungeon');schedule(.1,dstate)
+schedule(3,function()app.stop('dungeon')end);drain()
+for _,entry in ipairs(dcalls)do if entry[1]=='Fight'then assert(entry[2]==1)end end
+assert(#teleports==0 and not app.dungeon.walking and not app.dungeon.worker)
+app.destroy()
 ''')
-run_case('Dungeon releases its underground position while yielding to a priority activity',mock+dungeon_mock+walk_mock+noclip_body_mock+r'''
-Vector3={new=vec}
-''',r'''
-local app=env.AnimeDuelScript;app.config.dungeonMovement='Underground (11)';app.start('dungeon');schedule(.1,dstate)
-schedule(.3,function()assert(app.dungeon.underground);app.setBossActive('world',true)end)
-schedule(.6,function()
- assert(not app.dungeon.underground and root.CanCollide and torso.CanCollide)
- assert(app.dungeon.enabled,'yielding does not turn the saved mode off')
- app.setBossActive('world',false);app.stop('dungeon')
-end)
-drain();app.destroy()
-''')
-run_case('A pending room transition keeps the underground spot stable but releases a server area transfer',mock+underground_mock+noclip_body_mock,r'''
+presence_mock=dungeon_path_mock+r'''
+local function bounds(x1,x2,z1,z2)
+ return {GetBoundingBox=function()
+  local centre=vec((x1+x2)/2,0,(z1+z2)/2)
+  return {PointToObjectSpace=function(_,p)return p-centre end},vec(x2-x1,16,z2-z1)
+ end}
+end
+local areaOne=bounds(0,560,-40,40);areaOne.Name='Area 1'
+local areaTwo=bounds(1200,1750,-40,40);areaTwo.Name='Area 2'
+local mode={Name='Normal',Parent=map,GetDescendants=function()return {areaOne,areaTwo}end}
+areaOne.Parent=mode;areaTwo.Parent=mode
+function mode:FindFirstChild(name)if name=='Area 1'then return areaOne elseif name=='Area 2'then return areaTwo end end
+function areaOne:FindFirstChild(name)if name=='NextAreaPortal'then return portal end end
+map.FindFirstChild=function(_,name)if name=='Normal'then return mode elseif name=='Area 1'then return area end end
+local otherRoot={Position=vec(300,0,0)}
+local other={Name='Other',Character={FindFirstChild=function(_,name)if name=='HumanoidRootPart'then return otherRoot end end}}
+local otherList={player,other}
+services.Players.GetPlayers=function()return otherList end
+'''
+run_case('Auto detects either area of the active difficulty while ignoring the lobby and another difficulty',mock+dungeon_mock+presence_mock,r'''
 local app=env.AnimeDuelScript
-local session={character=character,root=root,humanoid=humanoid,target=CFrame.new(0,-11,0),returnFrame=surfaceFrame}
-assert(app.undergroundPhysics.start(session));session.paused=true
-root.Position=vec(0,-10.5,0);stepped:Fire();assert(root.Position.Y==-11,'pending acknowledgement cannot leave the character falling')
-root.Position=vec(800,0,0);stepped:Fire()
-assert(session.physicsClosed and root.Position.X==800 and root.CanCollide and torso.CanCollide)
+assert(app.config.dungeonMovement=='Auto'and app.dungeonShouldWalk(true))
+assert(app.dungeon.presence.count==1)
+otherRoot.Position=vec(1500,0,0);assert(app.dungeonShouldWalk(true),'Area 2 counts while local player is in Area 1')
+otherRoot.Position=vec(300,0,1000)
+assert(app.dungeonShouldWalk(true),'do not resume teleport immediately after one empty sample')
+now=now+2.1;assert(not app.dungeonShouldWalk(true),'another difficulty far outside both areas does not block teleport')
+otherRoot.Position=vec(300,200,0);assert(not app.dungeonShouldWalk(true),'different vertical area is excluded')
+otherRoot.Position=vec(300,0,0);assert(app.dungeonShouldWalk(true),'new arrival switches back immediately')
 app.destroy()
 ''')
-run_case('Dungeon remains safely held underground while the next rooms guard is still streaming',mock+dungeon_mock+missing_guard+noclip_body_mock+r'''
-Vector3={new=vec}
+run_case('Auto resumes teleports after the other player leaves but Walk selection stays walking',mock+dungeon_mock+presence_mock,r'''
+local app=env.AnimeDuelScript
+assert(app.dungeonShouldWalk(true));otherList={player}
+assert(app.dungeonShouldWalk(true));now=now+1;assert(app.dungeonShouldWalk(true))
+now=now+1.1;assert(not app.dungeonShouldWalk(true))
+app.config.dungeonMovement='Walk';assert(app.dungeonShouldWalk(true))
+app.config.dungeonMovement='Teleport';otherList={player,other};assert(not app.dungeonShouldWalk(true))
+app.destroy()
+''')
+run_case('Auto walks conservatively when a player or dungeon geometry has not streamed in',mock+dungeon_mock+presence_mock,r'''
+local app=env.AnimeDuelScript
+other.Character=nil;assert(app.dungeonShouldWalk(true))
+otherRoot.Position=vec(9000,0,0);other.Character={FindFirstChild=function()return otherRoot end}
+mode.GetDescendants=function()return {}end;now=now+2.1
+assert(app.dungeonShouldWalk(true)and app.dungeon.presence.detail=='Area/player data not ready')
+app.destroy()
+''')
+run_case('Auto walks all rooms with another player present without using room teleports',mock+dungeon_mock+presence_mock,r'''
+local app=env.AnimeDuelScript;app.start('dungeon');schedule(.1,dstate);drain()
+assert(starts==2 and portalTransfers==1 and #teleports==0 and #moves>15,app.dungeon.status)
+app.destroy()
+''')
+run_case('Auto switches from walking to teleport after a player leaves mid-route',mock+dungeon_mock+presence_mock+r'''
+local oldMove=humanoid.MoveTo
+function humanoid:MoveTo(pos)
+ moves[#moves+1]=pos
+ if (root.Position-pos).Magnitude<20 then oldMove(self,pos)end
+end
 ''',r'''
-local app=env.AnimeDuelScript;app.config.dungeonMovement='Underground (11)';app.start('dungeon');schedule(.1,dstate)
-local function frame()stepped:Fire();if app.dungeon.enabled then schedule(.02,frame)end end
-schedule(.02,frame)
-schedule(3,function()
- assert(dv.run.room==2 and app.dungeon.underground and not root.CanCollide and not torso.CanCollide)
- assert(root.Position.Y==-11,'missing next guard does not release the avatar into the void')
- app.stop('dungeon');assert(root.CanCollide and torso.CanCollide)
-end)
-drain()
-for _,c in ipairs(dcalls)do if c[1]=='Fight'then assert(c[2]==1,'no Fight at an unstreamed guard')end end
+local app=env.AnimeDuelScript;app.start('dungeon');schedule(.1,dstate)
+schedule(1.5,function()assert(#teleports==0 and app.dungeon.walking);otherList={player}end)
+schedule(4,function()assert(#teleports>0,'clear area resumes configured teleport movement')end)
+drain();assert(starts==2 and not app.dungeon.walking,app.dungeon.status)
+app.destroy()
+''')
+run_case('Cancelling Dungeon Walk releases movement and does not turn Boss Rush off',mock+dungeon_mock+presence_mock+r'''
+function humanoid:MoveTo(pos)moves[#moves+1]=pos end
+''',r'''
+local app=env.AnimeDuelScript;app.config.dungeonMovement='Walk';app.rush.enabled=true
+app.start('dungeon');schedule(.1,dstate)
+schedule(1.3,function()assert(app.dungeon.walking);app.stop('dungeon');assert(not app.dungeon.walking and app.rush.enabled)end)
+drain();assert(not app.dungeon.worker and #teleports==0);app.destroy()
+''')
+run_case('Dungeon movement profiles preserve Auto, Teleport and Walk and migrate removed underground settings',mock+file_mock,r'''
+local app=env.AnimeDuelScript
+for _,choice in ipairs({'Auto','Teleport','Walk'})do
+ app.config.dungeonMovement=choice;assert(app.saveProfile('Travel'))
+ app.config.dungeonMovement='different';assert(app.loadProfile('Travel')and app.config.dungeonMovement==choice)
+end
+local data=HttpService:JSONDecode(files['AnimeDuelScript/42/profiles/Travel.json'])
+for _,old in ipairs({'Surface','Underground (11)'})do
+ data.config.dungeonMovement=old;files['AnimeDuelScript/42/profiles/Travel.json']=HttpService:JSONEncode(data)
+ app.config.dungeonMovement='Walk';assert(app.loadProfile('Travel')and app.config.dungeonMovement=='Auto')
+end
+assert(app.frenzy and app.undergroundPhysics,'Frenzy underground is retained')
+app.destroy()
+''')
+run_case('Dungeon UI offers Auto, Teleport and Walk with no Surface or Underground choices',mock,r'''
+local app=env.AnimeDuelScript;local button
+for _,obj in ipairs(objects)do
+ if obj.Text=='Movement'and obj:IsA('TextLabel')then
+  local p=obj.Parent
+  for _,child in ipairs(p:GetChildren())do if child:IsA('TextButton')then button=child end end
+ end
+end
+assert(button,'Dungeon movement selector exists');button.Activated:Fire()
+local choices={}
+for _,obj in ipairs(objects)do
+ local label=obj:GetAttribute('ChoiceLabel')
+ if label then choices[label]=obj end
+end
+assert(choices.Auto and choices.Teleport and choices.Walk and not choices.Surface and not choices['Underground (11)'])
+choices.Walk.Activated:Fire();assert(app.config.dungeonMovement=='Walk')
+app.destroy()
+''')
+dungeon_render_mock=dungeon_path_mock+r'''
+local callback;local binds,unbinds=0,0
+local function frame()if callback then callback();schedule(.05,frame)end end
+services.RunService={
+ BindToRenderStep=function(_,name,priority,fn)binds=binds+1;callback=fn;schedule(.05,frame)end,
+ UnbindFromRenderStep=function()unbinds=unbinds+1;callback=nil end,
+}
+function humanoid:MoveTo(pos)moves[#moves+1]=pos end
+function humanoid:Move(direction)root.Position=vec(root.Position.X+direction.X*1.2,root.Position.Y,root.Position.Z+direction.Z*1.2)end
+'''
+run_case('Dungeon Walk render steering advances when MoveTo is overridden and stops cleanly',mock+dungeon_mock+dungeon_render_mock,r'''
+local app=env.AnimeDuelScript;app.config.dungeonMovement='Walk';app.start('dungeon');schedule(.1,dstate)
+schedule(5,function()app.stop('dungeon')end);drain()
+local fights=0;for _,entry in ipairs(dcalls)do if entry[1]=='Fight'then fights=fights+1 end end
+assert(fights>=2 and binds>0 and unbinds==binds and not callback and not app.dungeon.walking)
+assert(#teleports==0 and not app.dungeon.worker);app.destroy()
+''')
+run_case('A stale or obstructed walking path is discarded without a teleport fallback',mock+dungeon_mock+dungeon_path_mock+r'''
+local blockedPath=signal();local computations=0
+services.PathfindingService={CreatePath=function()return {
+ Status=Enum.PathStatus.Success,Blocked=blockedPath,
+ ComputeAsync=function(self,from,to)computations=computations+1;self.target=to end,
+ GetWaypoints=function(self)return {{Position=self.target}}end,
+}end}
+function humanoid:MoveTo(pos)moves[#moves+1]=pos end
+''',r'''
+local app=env.AnimeDuelScript;app.config.dungeonMovement='Walk';app.start('dungeon');schedule(.1,dstate)
+schedule(1.3,function()blockedPath:Fire(1)end)
+schedule(2,function()app.stop('dungeon')end);drain()
+assert(computations>=2 and #teleports==0 and not app.dungeon.walking)
 app.destroy()
 ''')
