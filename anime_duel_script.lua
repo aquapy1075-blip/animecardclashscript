@@ -1908,14 +1908,59 @@ do
         local c=player.Character
         return c,c and c:FindFirstChild('HumanoidRootPart'),c and c:FindFirstChildOfClass('Humanoid')
     end
+    local motionName='AquaFrenzyWalk_'..tostring(player.UserId)
+    function h.acquireMovement()
+        if h.movementOwned then return end
+        h.movementOwned=true
+        -- Default character controls can overwrite Humanoid.MoveTo every frame.
+        local ok,controls=pcall(function()
+            local scripts=player:FindFirstChild('PlayerScripts')
+            local module=scripts and scripts:FindFirstChild('PlayerModule')
+            return module and require(module):GetControls()
+        end)
+        if ok and controls and type(controls.Disable)=='function' then
+            local enabled=controls.controlsEnabled~=false
+            local disabled=pcall(function()controls:Disable()end)
+            if disabled then h.controls=controls;h.restoreControls=enabled end
+        end
+        local valid,service=pcall(function()return game:GetService('RunService')end)
+        if valid and service and service.BindToRenderStep then
+            local priority=201
+            pcall(function()priority=Enum.RenderPriority.Last.Value+1 end)
+            local bound=pcall(function()
+                service:BindToRenderStep(motionName,priority,function()
+                    local w=h.walking
+                    if not h.active or not w or not w.destination or player.Character~=w.character
+                        or not w.root.Parent or w.humanoid.Health<=0 then return end
+                    local dx=w.destination.X-w.root.Position.X
+                    local dz=w.destination.Z-w.root.Position.Z
+                    local length=math.sqrt(dx*dx+dz*dz)
+                    local direction=length>.25 and Vector3.new(dx/length,0,dz/length)or Vector3.new(0,0,0)
+                    w.humanoid:Move(direction,false)
+                end)
+            end)
+            if bound then h.motionService=service end
+        end
+        h.movementBackend=h.motionService and 'Render steering' or (h.controls and 'PlayerModule movement lock' or 'Humanoid MoveTo')
+    end
+    local function releaseMovement()
+        if h.motionService then pcall(function()h.motionService:UnbindFromRenderStep(motionName)end);h.motionService=nil end
+        if h.controls and h.restoreControls then pcall(function()h.controls:Enable()end)end
+        h.controls=nil;h.restoreControls=nil;h.movementOwned=false
+    end
     local function stopWalk()
         if h.pathConnection then h.pathConnection:Disconnect();h.pathConnection=nil end
-        if h.walking then pcall(function()h.walking.humanoid:MoveTo(h.walking.root.Position)end);h.walking=nil end
+        if h.walking then
+            local w=h.walking;h.walking=nil
+            pcall(function()w.humanoid:Move(Vector3.new(0,0,0),false)end)
+            pcall(function()w.humanoid:MoveTo(w.root.Position)end)
+        end
     end
     function h.cancel()
         if h.release then pcall(h.release);h.release=nil end
         if h.triggerConnection then h.triggerConnection:Disconnect();h.triggerConnection=nil end
-        stopWalk()
+        if h.holdConnection then h.holdConnection:Disconnect();h.holdConnection=nil end
+        stopWalk();releaseMovement()
     end
     local function walk(position,range,arrived)
         local character,root,humanoid=body()
@@ -1948,7 +1993,7 @@ do
                 local waypoints=path:GetWaypoints()
                 local blockedAt
                 if path.Blocked then h.pathConnection=path.Blocked:Connect(function(index)blockedAt=index end)end
-                h.walking={root=root,humanoid=humanoid}
+                h.walking={root=root,humanoid=humanoid,character=character}
                 local replan=false
                 for index,point in ipairs(waypoints)do
                     checkF()
@@ -1956,6 +2001,7 @@ do
                     if (arrived and arrived())or reached()then stopWalk();return true end
                     if blockedAt and blockedAt>=index then replan=true;break end
                     if point.Action==Enum.PathWaypointAction.Jump then humanoid.Jump=true end
+                    h.walking.destination=point.Position
                     humanoid:MoveTo(point.Position)
                     local deadline,lastProgress=os.clock()+8,os.clock()
                     local recovered=false
@@ -2161,6 +2207,12 @@ do
             stopWalk();sleep(.25)
             if not stillHere(character)then return false,'character moved out of range' end
             local triggered=false
+            local holdBegan=os.clock()
+            if prompt.PromptButtonHoldBegan then
+                h.holdConnection=prompt.PromptButtonHoldBegan:Connect(function(who)
+                    if who==nil or who==player then holdBegan=os.clock()end
+                end)
+            end
             local triggerConnection
             if prompt.Triggered then
                 triggerConnection=prompt.Triggered:Connect(function(who)
@@ -2173,14 +2225,27 @@ do
             if attempt~=2 then held=pcall(function()
                 local virtual=game:GetService('VirtualInputManager')
                 h.release=function()virtual:SendKeyEvent(false,Enum.KeyCode.E,false,game)end
-                virtual:SendKeyEvent(true,Enum.KeyCode.E,false,game)
+                local key=prompt.KeyboardKeyCode
+                if key==nil or key==Enum.KeyCode.Unknown then key=Enum.KeyCode.E end
+                h.release=function()virtual:SendKeyEvent(false,key,false,game)end
+                virtual:SendKeyEvent(true,key,false,game)
             end)end
             if not held then
                 if h.release then pcall(h.release);h.release=nil end
                 h.release=function()prompt:InputHoldEnd()end
                 held=pcall(function()prompt:InputHoldBegin()end)
             end
-            if held then sleep(math.max(.5,prompt.HoldDuration or .5)+.35)end
+            if held then
+                local required=math.max(1.5,tonumber(prompt.HoldDuration)or 0)+.35
+                local holdLimit=os.clock()+math.max(5,required+3)
+                repeat
+                    checkF()
+                    h.status='Holding E until prompt completes — '..string.format('%.1fs',os.clock()-holdBegan);redraw()
+                    if os.clock()-holdBegan>=required and (triggered or h.count>before)then break end
+                    sleep(.05)
+                until os.clock()>=holdLimit
+            end
+            if h.holdConnection then h.holdConnection:Disconnect();h.holdConnection=nil end
             if h.release then pcall(h.release);h.release=nil end
             local untilAt=os.clock()+8
             local closedAt
@@ -2220,6 +2285,7 @@ do
         local deadline=os.clock()+15
         -- Existing fights can finish; no new Dungeon movement while active.
         while app.requestBusy do sleep(.1);if os.clock()>deadline then return end end
+        h.acquireMovement()
         app.dungeon.needsReenter=true
         if not returnToLobby()then return end
         if not waitForLobbyChests()then return end
