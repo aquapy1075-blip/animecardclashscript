@@ -2628,3 +2628,57 @@ task.spawn(app.frenzy.tick);drain()
 assert(record.Count==8 and computes>=2,app.frenzy.status)
 app.destroy()
 ''')
+overshoot_mock=render_move_mock+r'''
+for _,prompt in ipairs(promptList)do prompt.Parent.Position=vec(prompt.Parent.Position.X+100,0,0)end
+local reverse=0
+function humanoid:Move(direction)
+ if direction.X<-.1 then reverse=reverse+1 end
+ root.Position=vec(root.Position.X+direction.X*5,root.Position.Y,root.Position.Z+direction.Z*5)
+end
+function humanoid:MoveTo(pos)
+ assert((pos-root.Position).Magnitude<.01,'MoveTo must not compete with render steering')
+end
+services.PathfindingService={CreatePath=function()
+ return {Status=Enum.PathStatus.Success,
+ ComputeAsync=function(self,from,to)self.from=from;self.target=to end,
+ GetWaypoints=function(self)
+  return {{Position=self.from},{Position=vec(self.from.X+2.5,0,self.from.Z)},{Position=self.target}}
+ end}
+end}
+'''
+run_case('Long frames can overshoot a waypoint without causing forward/backward oscillation',mock+overshoot_mock,r'''
+local app=env.AnimeDuelScript;app.config.autoFrenzy=true;app.config.frenzyTiming='Each wave'
+task.spawn(app.frenzy.tick);drain()
+assert(record.Count==8 and reverse==0,app.frenzy.status)
+app.destroy()
+''')
+jump_state_mock=render_move_mock+r'''
+local jumps=0;local state=Enum.HumanoidStateType.Running
+humanoid.FloorMaterial=Enum.Material.Grass
+function humanoid:GetState()return state end
+function humanoid:ChangeState(nextState)
+ assert(nextState==Enum.HumanoidStateType.Jumping);jumps=jumps+1;state=nextState
+end
+function humanoid:Move(direction)
+ if jumps>0 then root.Position=vec(root.Position.X+direction.X*.8,root.Position.Y,root.Position.Z+direction.Z*.8)end
+end
+services.PathfindingService={CreatePath=function()
+ return {Status=Enum.PathStatus.Success,
+ ComputeAsync=function(self,from,to)self.from=from;self.target=to end,
+ GetWaypoints=function(self)return {{Position=self.from,Action=Enum.PathWaypointAction.Jump},{Position=self.target}}end}
+end}
+'''
+run_case('A jump waypoint requests the Jumping state when setting Jump alone does not clear an obstacle',mock+jump_state_mock,r'''
+local app=env.AnimeDuelScript;app.config.autoFrenzy=true;app.config.frenzyTiming='Each wave'
+task.spawn(app.frenzy.tick);drain()
+assert(record.Count==8 and jumps>0,app.frenzy.status)
+app.destroy()
+''')
+run_case('A jump request is retried on landing if its first attempt happens in the air',mock+jump_state_mock,r'''
+local app=env.AnimeDuelScript;app.config.autoFrenzy=true;app.config.frenzyTiming='Each wave'
+state=Enum.HumanoidStateType.Freefall;humanoid.FloorMaterial=Enum.Material.Air
+schedule(.2,function()state=Enum.HumanoidStateType.Running;humanoid.FloorMaterial=Enum.Material.Grass end)
+task.spawn(app.frenzy.tick);drain()
+assert(record.Count==8 and jumps>0,app.frenzy.status)
+app.destroy()
+''')
