@@ -704,6 +704,7 @@ local function readyStoryBoss()
     end
     return false
 end
+app.burrow={enabled=false,status='Off',generation=0}
 app.frenzy={active=false,status='Off',count=0,nextTry=0,opened=setmetatable({},{__mode='k'})}
 function app.battleSlots()
     local function attr(key)local ok,v=pcall(function()return player:GetAttribute(key)end);return ok and v or nil end
@@ -730,6 +731,7 @@ local function priorityReason()
     if app.bosses.world or app.bosses.raid then return 'Paused — waiting for World/Raid boss death' end
     local ctx=controller();local p=app.priority
     local capacity,_,free=app.battleSlots();local spare=free>0
+    if app.burrow.enabled and ctx==app.dungeon then return 'Paused — underground visibility test' end
     if app.frenzy.active and ctx==app.dungeon then return 'Paused — walking to Treasure Frenzy chests' end
     if not spare and ctx~=app.rush and app.rush.enabled and (app.rush.busy or app.rush.inFlight) then return 'Paused — Boss Rush battle in progress' end
     if ctx==app.rush then
@@ -1932,7 +1934,8 @@ do
         return math.floor(now/3600),wave,wave*8
     end
     local function checkF()
-        if not app.alive or not app.config.autoFrenzy then error('__FRENZY_STOP__',0)end
+        if not app.alive or not app.config.autoFrenzy or app.burrow.enabled then error('__FRENZY_STOP__',0)end
+        if h.count>=24 then error('__FRENZY_COMPLETE__',0)end
         local now=clock()
         if not now or not h.schedule(now)then error('__FRENZY_STOP__',0)end
     end
@@ -1945,6 +1948,50 @@ do
     local function body()
         local c=player.Character
         return c,c and c:FindFirstChild('HumanoidRootPart'),c and c:FindFirstChildOfClass('Humanoid')
+    end
+    local function restoreBurrow()
+        local g=app.burrow;local session=g.session;g.session=nil
+        if session and player.Character==session.character and session.root.Parent and session.humanoid.Health>0 then
+            pcall(function()
+                session.root.CFrame=session.returnFrame
+                session.root.AssemblyLinearVelocity=Vector3.new(0,0,0)
+                session.root.AssemblyAngularVelocity=Vector3.new(0,0,0)
+            end)
+        end
+    end
+    function app.setBurrow(enabled)
+        local g=app.burrow
+        g.generation=g.generation+1;local token=g.generation
+        restoreBurrow();g.enabled=enabled==true
+        if not g.enabled then g.status='Off';redraw();return end
+        g.status='Waiting for chest movement to stop';redraw()
+        task.spawn(function()
+            while h.worker and app.alive and g.enabled and g.generation==token do task.wait(.05)end
+            if not app.alive or not g.enabled or g.generation~=token then return end
+            local character,root,humanoid=body()
+            if not root or not humanoid or humanoid.Health<=0 then g.enabled=false;g.status='Character unavailable';redraw();return end
+            local ok,ground=pcall(function()
+                local params=RaycastParams.new();params.FilterType=Enum.RaycastFilterType.Exclude
+                params.FilterDescendantsInstances={character}
+                return Workspace:Raycast(root.Position,Vector3.new(0,-128,0),params)
+            end)
+            if not ok or not ground then g.enabled=false;g.status='No ground detected below the character';redraw();return end
+            local session={character=character,root=root,humanoid=humanoid,returnFrame=root.CFrame,
+                target=CFrame.new(root.Position.X,ground.Position.Y-11,root.Position.Z)}
+            g.session=session;g.status='11 studs below ground — turn OFF to return';redraw()
+            local failed
+            while app.alive and g.enabled and g.generation==token and player.Character==character and root.Parent and humanoid.Health>0 do
+                local moved,reason=pcall(function()
+                    root.CFrame=session.target
+                    root.AssemblyLinearVelocity=Vector3.new(0,0,0)
+                    root.AssemblyAngularVelocity=Vector3.new(0,0,0)
+                end)
+                if not moved then failed=tostring(reason);break end
+                task.wait(.03)
+            end
+            if g.session==session then restoreBurrow()end
+            if g.generation==token then g.enabled=false;g.status=failed and ('Test stopped: '..failed)or'Off';redraw()end
+        end)
     end
     stabilizeUnderground=function()
         local session=h.underground
@@ -2616,6 +2663,7 @@ do
     end
     function h.tick()
         if not app.alive or h.worker then return end
+        if app.burrow.enabled then h.status='Paused — underground visibility test';return end
         if not app.config.autoFrenzy then h.status='Off';return end
         if type(game.PrivateServerId)=='string' and game.PrivateServerId~='' then h.status='Treasure Frenzy needs a public server';return end
         local now=clock();local slot,wave,target
@@ -2624,12 +2672,13 @@ do
         if h.wave~=wave or h.slot~=slot then h.nextTry=0;h.wave=wave end
         if os.clock()<h.nextTry then return end
         if h.slot~=slot then h.slot=slot;h.count=0;h.localCount=0;h.serverCount=0;h.countSource=nil;h.opened=setmetatable({},{__mode='k'})end
+        if h.count>=24 then h.status='Collected 24/24 — waiting for next hourly Frenzy';return end
         if h.count>=target then h.status='Collected '..h.count..' — waiting for next chest wave';return end
         h.worker=true
         local ok,err=pcall(collect,slot,wave,target)
         h.cancel();h.active=false;h.worker=false;h.nextTry=math.max(os.clock()+20,h.retryAfter or 0);h.retryAfter=nil
         if not ok then
-            h.status=tostring(err)=='__FRENZY_LOBBY_RECOVERY__' and h.walkRecoveryOutcome or tostring(err)=='__FRENZY_STOP__' and (app.config.autoFrenzy and 'Frenzy closed — Dungeon resumes' or 'Off') or ('Chest collection: '..tostring(err))
+            h.status=tostring(err)=='__FRENZY_COMPLETE__' and 'Collected 24/24 — waiting for next hourly Frenzy' or tostring(err)=='__FRENZY_LOBBY_RECOVERY__' and h.walkRecoveryOutcome or tostring(err)=='__FRENZY_STOP__' and (app.config.autoFrenzy and 'Frenzy closed — Dungeon resumes' or 'Off') or ('Chest collection: '..tostring(err))
         end
         redraw()
     end
@@ -2654,7 +2703,7 @@ function app.stop(mode)
     elseif mode=='rush' then stopController(app.rush)
     elseif mode=='hunt' then stopController(app.hunt)
     elseif mode=='hardcore' then stopController(app.hardcore)
-    else app.config.autoFrenzy=false;if app.frenzy.cancel then app.frenzy.cancel()end;stopController(app);stopController(app.climb);stopController(app.story);stopController(app.dungeon);stopController(app.hardcore);stopController(app.hunt);stopController(app.rush) end
+    else if app.setBurrow then app.setBurrow(false)end;app.config.autoFrenzy=false;if app.frenzy.cancel then app.frenzy.cancel()end;stopController(app);stopController(app.climb);stopController(app.story);stopController(app.dungeon);stopController(app.hardcore);stopController(app.hunt);stopController(app.rush) end
     redraw()
 end
 function app.start(mode)
@@ -3665,6 +3714,8 @@ addDropdown('Settings','Chest movement','frenzyMovement',{'Walk','Underground (1
 addToggle('Settings','Dash on clear paths (Q)','frenzyDash')
 addDropdown('Settings','Chest collection time','frenzyTiming',{'After xx:10','Each wave'})
 local frenzyLive=addStatus('Settings','Chest collection','Off')
+addToggle('Settings','Underground visibility test (11 studs)','ManualUnderground')
+local burrowLive=addStatus('Settings','Underground test','Off')
 section('Settings','Realm potions')
 addToggle('Settings','Auto Realm potion','autoRealm')
 addDropdown('Settings','Realm potion','realmPotion',{'Random','Ice','Flame','Hunter','Kimetsu','TYBW','Dragon'})
@@ -3966,6 +4017,7 @@ local function refreshOverview()
         showStatus(cooldownLabels[boss.id],remaining>0 and ctx.cooldownText(remaining) or 'No known cooldown')
     end
     showStatus(priorityLive,ctx.app.priority.status)
+    showStatus(burrowLive,app.burrow.status)
     showStatus(frenzyLive,app.frenzy.status)
     local capacity,used,free=app.battleSlots()
     showStatus(slotsLive,used..' / '..capacity..' busy · '..free..' free')
@@ -4053,6 +4105,7 @@ local function syncUI()
     for _,key in ipairs({'frenzyDash','frenzyMovement','frenzyTiming','autoFrenzy','rushBoons','dungeonWalk','autoRealm','realmPotion','huntCashOut','farm','bossFarm','delay','timeout','autoRealm','antiAfk','autoExecuteOnHop','pauseForRift','sequenceBossDungeon','storyDifficulty','dungeonDifficulty','dungeonPath','dungeonCashOut','dungeonTeam','dungeonReserves'}) do uiFlags[key]=app.config[key] end
     uiFlags.DungeonCollectionRevision=app.dungeon.collection.revision..'/'..app.dungeon.collection.status
     for _,id in ipairs(hardcoreIds)do uiFlags['hardcore_'..id]=app.config['hardcore_'..id]end
+    uiFlags.ManualUnderground=app.burrow.enabled
     uiFlags.RushRunning=app.rush.enabled
     uiFlags.HuntRunning=app.hunt.enabled
     uiFlags.HardcoreRunning=app.hardcore.enabled
@@ -4065,6 +4118,7 @@ local function syncUI()
 end
 local function setUIFlag(key,value)
     uiFlags.InputRevision=(tonumber(uiFlags.InputRevision) or 0)+1
+    if key=='ManualUnderground' then app.setBurrow(value);return end
     if key=='ProfileName' then uiFlags.ProfileName=value;return end
     local modes={RushRunning='rush',HuntRunning='hunt',HardcoreRunning='hardcore',DraftRunning='draft',ClimbRunning='climb',BossRunning='story',DungeonRunning='dungeon'}
     if modes[key] then if value then app.start(modes[key]) else app.stop(modes[key]) end;return end
