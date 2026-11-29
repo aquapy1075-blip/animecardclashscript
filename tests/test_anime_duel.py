@@ -2798,3 +2798,81 @@ app.config.frenzyMovement='Walk';assert(app.loadProfile('Below'))
 assert(app.config.frenzyMovement=='Underground (11)')
 app.destroy()
 ''')
+stuck_lobby_mock=frenzy_mock+r'''
+local lobbyTimes={}
+function humanoid:MoveTo(pos)moves=moves+1 end
+local previousFind=remotes.FindFirstChild
+remotes.FindFirstChild=function(self,name)
+ if name=='Teleport'then return {InvokeServer=function(_,area)
+  assert(area=='Lobby');lobbyTimes[#lobbyTimes+1]=now;return {ok=true}
+ end}end
+ return previousFind(self,name)
+end
+'''
+run_case('Walk mode teleports to Lobby after 3.5 seconds without displacement across path retries',mock+stuck_lobby_mock,r'''
+local app=env.AnimeDuelScript;app.config.autoFrenzy=true;app.config.frenzyTiming='Each wave';app.config.frenzyMovement='Walk'
+task.spawn(app.frenzy.tick);drain()
+assert(#lobbyTimes==1 and lobbyTimes[1]>=3.5 and lobbyTimes[1]<4.1,'stuck timer must survive route and jump retries')
+assert(holds==0 and not app.frenzy.walking and not app.frenzy.walkWatch and not app.frenzy.active)
+assert(app.frenzy.status:find('3.5s stuck',1,true),app.frenzy.status)
+app.destroy()
+''')
+run_case('Standing still while holding E does not trigger walk-stuck teleport',mock+stuck_lobby_mock+r'''
+function humanoid:MoveTo(pos)moves=moves+1;root.Position=pos end
+''',r'''
+local app=env.AnimeDuelScript;app.config.autoFrenzy=true;app.config.frenzyTiming='Each wave'
+task.spawn(app.frenzy.tick);drain()
+assert(record.Count==8 and #lobbyTimes==0,app.frenzy.status)
+app.destroy()
+''')
+run_case('Underground mode never triggers the Walk-only stuck teleport',mock+underground_mock+r'''
+local lobbyCalls=0;local previousFind=remotes.FindFirstChild
+remotes.FindFirstChild=function(self,name)
+ if name=='Teleport'then return {InvokeServer=function()lobbyCalls=lobbyCalls+1;return true end}end
+ return previousFind(self,name)
+end
+''',r'''
+local app=env.AnimeDuelScript;app.config.autoFrenzy=true;app.config.frenzyTiming='Each wave';app.config.frenzyMovement='Underground (11)'
+env.fireproximityprompt=function(p)p:InputHoldBegin();p:InputHoldEnd()end
+task.spawn(app.frenzy.tick);drain()
+assert(record.Count==8 and lobbyCalls==0)
+app.destroy()
+''')
+dash_mock=render_move_mock+r'''
+for _,p in ipairs(promptList)do p.Parent.Position=vec(p.Parent.Position.X+300,0,0)end
+CFrame={new=function(x,y,z)return {Position=vec(x,y,z)}end}
+local dashDowns={};local dashUps=0;local blockDash=false
+Workspace.Blockcast=function()return blockDash and {}or nil end
+Workspace.Raycast=function(_,origin,direction)
+ if direction.Y<0 then return {Position=vec(origin.X,-4,origin.Z)}end
+ return nil
+end
+local originalDelay=task.delay
+function task.delay(seconds,fn)if seconds==.04 then schedule(seconds,fn)else originalDelay(seconds,fn)end end
+services.VirtualInputManager={SendKeyEvent=function(_,down,key)
+ assert(key==Enum.KeyCode.Q,'only native Q dash is requested')
+ if down then dashDowns[#dashDowns+1]=now;root.Position=vec(root.Position.X+62,root.Position.Y,root.Position.Z)
+ else dashUps=dashUps+1 end
+end}
+env.fireproximityprompt=function(p)p:InputHoldBegin();p:InputHoldEnd()end
+'''
+run_case('Auto walk uses Q dash on clear long straights with native cooldown and releases the key',mock+dash_mock,r'''
+local app=env.AnimeDuelScript;app.config.autoFrenzy=true;app.config.frenzyTiming='Each wave'
+task.spawn(app.frenzy.tick);drain()
+assert(record.Count==8 and #dashDowns>0 and dashUps==#dashDowns,app.frenzy.status)
+for i=2,#dashDowns do assert(dashDowns[i]-dashDowns[i-1]>=.95)end
+assert(not app.frenzy.dashRelease)
+app.destroy()
+''')
+run_case('Dash is not sent when the swept route is obstructed',mock+dash_mock,r'''
+local app=env.AnimeDuelScript;app.config.autoFrenzy=true;app.config.frenzyTiming='Each wave';blockDash=true
+task.spawn(app.frenzy.tick);drain()
+assert(record.Count==8 and #dashDowns==0,app.frenzy.status)
+app.destroy()
+''')
+run_case('Dash preference is saved and restored with profiles',mock+file_mock,r'''
+local app=env.AnimeDuelScript;assert(app.config.frenzyDash)
+app.config.frenzyDash=false;assert(app.saveProfile('NoDash'));app.config.frenzyDash=true
+assert(app.loadProfile('NoDash')and not app.config.frenzyDash)
+app.destroy()
+''')
