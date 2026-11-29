@@ -42,7 +42,7 @@ assert(action and event, 'DraftAction/DraftEvent not found')
 local app = {build='studio-v20-guild-hunt',alive=true, enabled=false, worker=false, bosses={}, connections={}, snapshot=nil,
     version=0, resultVersion=0, wins=0, losses=0, clears=0,
     status='Ready — press START', recovery={}, stage=nil, runId=nil,
-    config={farm=3, bossFarm=4, delay=.8, timeout=180, theme='Midnight', transparency=15, autoExecuteOnHop=true,antiAfk=true,autoReconnect=true,autoFrenzy=false,autoRealm=false,realmPotion='Kimetsu',rushEnabled=false,rushBoons='Safe',huntEnabled=false,huntCashOut=10,hardcoreEnabled=false,hardcore_broly_hc=false,hardcore_beerus_hc=false,hardcore_wheel_hc=true,savedModeSelection=false,draftEnabled=false,climbEnabled=false,storyEnabled=false,dungeonEnabled=false,pauseForRift=true,sequenceBossDungeon=true,mode='draft', dungeonWalk=true,dungeonDifficulty='Normal',dungeonPath='Balanced',dungeonCashOut=20,dungeonTeam='blonde_commander_rainbow,blue_duo_gold,first_emperor_gold,rose_evil_roku_gold',dungeonReserves='barrier_pirate_rainbow,blue_roku_gold', storyDifficulty='Nightmare', storyInterval=1.5, windowW=805,windowH=565,windowX=.5,windowY=.5, story_purple_forest=false, story_android_games=false, story_hollow_world=false, story_purple_town=false, story_toy_kingdom=true}}
+    config={farm=3, bossFarm=4, delay=.8, timeout=180, theme='Midnight', transparency=15, autoExecuteOnHop=true,antiAfk=true,autoReconnect=true,autoFrenzy=false,frenzyTiming='After xx:10',autoRealm=false,realmPotion='Kimetsu',rushEnabled=false,rushBoons='Safe',huntEnabled=false,huntCashOut=10,hardcoreEnabled=false,hardcore_broly_hc=false,hardcore_beerus_hc=false,hardcore_wheel_hc=true,savedModeSelection=false,draftEnabled=false,climbEnabled=false,storyEnabled=false,dungeonEnabled=false,pauseForRift=true,sequenceBossDungeon=true,mode='draft', dungeonWalk=true,dungeonDifficulty='Normal',dungeonPath='Balanced',dungeonCashOut=20,dungeonTeam='blonde_commander_rainbow,blue_duo_gold,first_emperor_gold,rose_evil_roku_gold',dungeonReserves='barrier_pirate_rainbow,blue_roku_gold', storyDifficulty='Nightmare', storyInterval=1.5, windowW=805,windowH=565,windowX=.5,windowY=.5, story_purple_forest=false, story_android_games=false, story_hollow_world=false, story_purple_town=false, story_toy_kingdom=true}}
 app.climb={enabled=false,worker=false,status='Ready — press START CLIMB'}
 app.dungeon={enabled=false,worker=false,status='Ready — press START DUNGEON',version=0,history={},historySeen={}}
 app.story={enabled=false,worker=false,status='Ready — press START BOSS',requests=0,cooldowns={},nextAttemptAt=0}
@@ -241,6 +241,7 @@ function app.loadProfile(name)
     for _,key in ipairs({'dungeonTeam','dungeonReserves'}) do if type(incoming[key])=='string' then app.config[key]=incoming[key] end end
     if table.find({'Random','Ice','Flame','Hunter','Kimetsu','TYBW','Dragon'},incoming.realmPotion) then app.config.realmPotion=incoming.realmPotion end
     if table.find({'Safe','Balanced','Most Marks'},incoming.rushBoons) then app.config.rushBoons=incoming.rushBoons end
+    if table.find({'Each wave','After xx:10'},incoming.frenzyTiming) then app.config.frenzyTiming=incoming.frenzyTiming end
     app.config.storyInterval=1.5 -- Migrate profiles saved with the old 5-second interval.
     for key,range in pairs(ranges) do
         local v=incoming[key]
@@ -1891,7 +1892,7 @@ do
     end
     function h.schedule(now)
         local elapsed=now%3600
-        if elapsed>=900 then return nil end
+        if elapsed>=900 or (app.config.frenzyTiming=='After xx:10' and elapsed<600)then return nil end
         local wave=math.floor(elapsed/300)+1
         return math.floor(now/3600),wave,wave*8
     end
@@ -1909,39 +1910,73 @@ do
         return c,c and c:FindFirstChild('HumanoidRootPart'),c and c:FindFirstChildOfClass('Humanoid')
     end
     local function stopWalk()
+        if h.pathConnection then h.pathConnection:Disconnect();h.pathConnection=nil end
         if h.walking then pcall(function()h.walking.humanoid:MoveTo(h.walking.root.Position)end);h.walking=nil end
     end
     function h.cancel()
         if h.release then pcall(h.release);h.release=nil end
         stopWalk()
     end
-    local function walk(position,range)
+    local function walk(position,range,arrived)
         local character,root,humanoid=body()
         if not root or not humanoid or humanoid.Health<=0 then return false end
-        local waypoints={}
-        local ok,path=pcall(function()
-            local p=game:GetService('PathfindingService'):CreatePath({AgentRadius=2,AgentHeight=5,AgentCanJump=true,WaypointSpacing=5})
-            p:ComputeAsync(root.Position,position);return p
-        end)
-        checkF()
-        if ok and path.Status==Enum.PathStatus.Success then waypoints=path:GetWaypoints()end
-        if #waypoints==0 then waypoints={{Position=position}}end
-        local total=os.clock()+35
-        h.walking={root=root,humanoid=humanoid}
-        for _,point in ipairs(waypoints)do
-            checkF()
-            if (root.Position-position).Magnitude<=range then stopWalk();return true end
-            if point.Action==Enum.PathWaypointAction.Jump then humanoid.Jump=true end
-            humanoid:MoveTo(point.Position)
-            local deadline=os.clock()+5
-            repeat
-                sleep(.05)
-                if player.Character~=character or humanoid.Health<=0 or not root.Parent then stopWalk();return false end
-                if (root.Position-position).Magnitude<=range then stopWalk();return true end
-            until (root.Position-point.Position).Magnitude<=3 or os.clock()>deadline or os.clock()>total
-            if os.clock()>deadline or os.clock()>total then stopWalk();return false end
+        local function reached()
+            local distance=(root.Position-position).Magnitude
+            if distance>range then return false end
+            local ok,hit=pcall(function()
+                local params=RaycastParams.new()
+                params.FilterType=Enum.RaycastFilterType.Exclude
+                params.FilterDescendantsInstances={character}
+                return Workspace:Raycast(root.Position,position-root.Position,params)
+            end)
+            if not ok then return distance<=2 end
+            return not hit or (hit.Position-position).Magnitude<=3
         end
-        stopWalk();return (root.Position-position).Magnitude<=range
+        local totalDeadline=os.clock()+60
+        for attempt=1,4 do
+            checkF();stopWalk()
+            if (arrived and arrived())or reached()then return true end
+            local ok,path=pcall(function()
+                local p=game:GetService('PathfindingService'):CreatePath({AgentRadius=2,AgentHeight=5,AgentCanJump=true,WaypointSpacing=4})
+                p:ComputeAsync(root.Position,position);return p
+            end)
+            checkF()
+            if ok and path.Status==Enum.PathStatus.Success then
+                local waypoints=path:GetWaypoints()
+                local blockedAt
+                if path.Blocked then h.pathConnection=path.Blocked:Connect(function(index)blockedAt=index end)end
+                h.walking={root=root,humanoid=humanoid}
+                local replan=false
+                for index,point in ipairs(waypoints)do
+                    checkF()
+                    if player.Character~=character or humanoid.Health<=0 or not root.Parent then stopWalk();return false end
+                    if (arrived and arrived())or reached()then stopWalk();return true end
+                    if blockedAt and blockedAt>=index then replan=true;break end
+                    if point.Action==Enum.PathWaypointAction.Jump then humanoid.Jump=true end
+                    humanoid:MoveTo(point.Position)
+                    local deadline,lastProgress=os.clock()+7,os.clock()
+                    local previous=(root.Position-point.Position).Magnitude
+                    while (root.Position-point.Position).Magnitude>3 do
+                        sleep(.05)
+                        if player.Character~=character or humanoid.Health<=0 or not root.Parent then stopWalk();return false end
+                        if (arrived and arrived())or reached()then stopWalk();return true end
+                        local distance=(root.Position-point.Position).Magnitude
+                        if distance<previous-.5 then lastProgress=os.clock();previous=distance end
+                        if (blockedAt and blockedAt>=index)or os.clock()-lastProgress>1.5 or os.clock()>deadline then replan=true;break end
+                        if os.clock()>totalDeadline then stopWalk();return false end
+                    end
+                    if replan then break end
+                end
+                stopWalk()
+                if (arrived and arrived())or reached()then return true end
+                h.status='Path blocked — recalculating ('..attempt..'/4)'
+            else
+                h.status='No walkable path — recalculating ('..attempt..'/4)'
+            end
+            if os.clock()>totalDeadline then return false end
+            sleep(.3)
+        end
+        stopWalk();return false
     end
     local function positionOf(obj)
         if obj:IsA('BasePart')then return obj.Position end
@@ -2004,17 +2039,53 @@ do
         end
         return false
     end
-    local function collect(slot,wave,target)
-        sync(true) -- Count is optional: visible chest prompts can confirm opening too.
-        if h.count>=target then return end
-        h.active=true;h.status='Waiting for Dungeon movement to finish'
-        local deadline=os.clock()+15
-        -- Existing fights can finish; no new Dungeon movement while active.
-        while app.requestBusy do sleep(.1);if os.clock()>deadline then return end end
-        app.dungeon.needsReenter=true
-        local dr=app.dungeon.view and app.dungeon.view.run
-        if dr then
-            local _,root=body();local closest,distance
+    local function scanPrompts()
+        for _,obj in ipairs(Workspace:GetDescendants())do register(obj)end
+        scanned=true
+    end
+    local function nearbyChest()
+        local _,root=body();if not root then return nil end
+        for prompt in pairs(prompts)do
+            local pos=chest(prompt)
+            if pos and (root.Position-pos).Magnitude<600 then return pos end
+        end
+    end
+    local function lobbyAnchor()
+        for _,obj in ipairs(Workspace:GetDescendants())do
+            if obj.Name=='Treasure Hunter' or obj.Name=='LuckFountain' then
+                local pos=positionOf(obj);if pos then return pos end
+            end
+        end
+    end
+    local function nearLobby()
+        local _,root=body();if not root then return false end
+        local anchor=lobbyAnchor()
+        return (anchor and (root.Position-anchor).Magnitude<600)or nearbyChest()~=nil
+    end
+    local function returnToLobby()
+        scanPrompts()
+        if nearLobby()then return true end
+        h.status='Returning to lobby before searching for chests';redraw()
+        local remote=findRemote('Teleport')
+        if remote then
+            while app.requestBusy do sleep(.1)end
+            checkF();app.requestBusy=true
+            local result=table.pack(pcall(function()return remote:InvokeServer('Lobby')end))
+            app.requestBusy=false;checkF()
+            local rejected=not result[1]or result[2]==false or (type(result[2])=='table' and result[2].ok==false)
+            if not rejected then
+                local untilAt=os.clock()+20
+                repeat
+                    sleep(.5);scanPrompts()
+                    if nearLobby()then return true end
+                until os.clock()>untilAt
+            end
+        end
+        -- Use a real return portal if the game's Lobby action is unavailable.
+        local untilAt=os.clock()+12
+        local closest,distance
+        repeat
+            local _,root=body()
             for _,obj in ipairs(Workspace:GetDescendants())do
                 if obj.Name=='ReturnPortal' then
                     local ancestor=obj.Parent;local dungeon=false
@@ -2023,12 +2094,43 @@ do
                     if pos and root then local d=(root.Position-pos).Magnitude;if not distance or d<distance then closest=pos;distance=d end end
                 end
             end
-            if closest and distance<400 then
-                h.status='Walking through Dungeon return portal'
-                if not walk(closest,2)then h.status='Could not reach return portal';return end
-                sleep(1)
-            end
-        end
+            if closest then break end
+            h.status='Waiting for Dungeon return portal to load';redraw();sleep(.5)
+        until os.clock()>untilAt
+        if not closest then h.status='Lobby not confirmed; return action/portal unavailable — retrying later';return false end
+        h.status='Walking through Dungeon return portal';redraw()
+        if not walk(closest,1,nearLobby)then h.status='No walkable route to return portal — retrying later';return false end
+        local transferred=os.clock()+15
+        repeat
+            sleep(.5);scanPrompts()
+            if nearLobby()then return true end
+        until os.clock()>transferred
+        h.status='Waiting for lobby arrival confirmation — retrying later';return false
+    end
+    local function waitForLobbyChests()
+        h.status='In lobby — waiting for chest streaming';redraw()
+        local _,root=body()
+        if root then pcall(function()player:RequestStreamAroundAsync(root.Position,3)end)end
+        checkF()
+        local untilAt=os.clock()+25
+        repeat
+            scanPrompts()
+            if nearbyChest()then return true end
+            sleep(.5)
+        until os.clock()>untilAt
+        h.status='Lobby reached; no unopened chests streamed after 25s — retrying later'
+        return false
+    end
+    local function collect(slot,wave,target)
+        sync(true) -- Count is optional: visible chest prompts can confirm opening too.
+        if h.count>=target then return end
+        h.active=true;h.status='Waiting for Dungeon movement to finish'
+        local deadline=os.clock()+15
+        -- Existing fights can finish; no new Dungeon movement while active.
+        while app.requestBusy do sleep(.1);if os.clock()>deadline then return end end
+        app.dungeon.needsReenter=true
+        if not returnToLobby()then return end
+        if not waitForLobbyChests()then return end
         local untilAt=os.clock()+100
         local failures=setmetatable({},{__mode='k'})
         while h.count<target and os.clock()<untilAt do
@@ -2043,7 +2145,7 @@ do
                     if pos then local d=(root.Position-pos).Magnitude;if not nearest or d<nearest then best=prompt;position=pos;nearest=d end end
                 end
             end
-            if not best then h.status='No more visible chests — Dungeon resumes';return end
+            if not best then h.status=next(failures) and 'No reachable unopened chests this trip — Dungeon resumes' or 'No more visible chests — Dungeon resumes';return end
             h.status='Walking to chest '..(h.count+1)..' / '..target
             if not walk(position,math.min(10,best.MaxActivationDistance or 14))then failures[best]=true
             else
@@ -2109,7 +2211,7 @@ do
         if type(game.PrivateServerId)=='string' and game.PrivateServerId~='' then h.status='Treasure Frenzy needs a public server';return end
         local now=clock();local slot,wave,target
         if now then slot,wave,target=h.schedule(now)end
-        if not slot then h.status='Waiting for next Treasure Frenzy';return end
+        if not slot then h.status=now and now%3600<600 and app.config.frenzyTiming=='After xx:10' and 'Waiting for xx:10 lobby collection' or 'Waiting for next Treasure Frenzy';return end
         if h.wave~=wave or h.slot~=slot then h.nextTry=0;h.wave=wave end
         if os.clock()<h.nextTry then return end
         if h.slot~=slot then h.slot=slot;h.count=0;h.localCount=0;h.serverCount=0;h.countSource=nil;h.opened=setmetatable({},{__mode='k'})end
@@ -3150,6 +3252,7 @@ addToggle('Settings','Anti-AFK','antiAfk')
 addToggle('Settings','Auto execute after hop','autoExecuteOnHop')
 section('Settings','Treasure Frenzy')
 addToggle('Settings','Auto collect chests (walk)','autoFrenzy')
+addDropdown('Settings','Chest collection time','frenzyTiming',{'After xx:10','Each wave'})
 local frenzyLive=addStatus('Settings','Chest collection','Off')
 section('Settings','Realm potions')
 addToggle('Settings','Auto Realm potion','autoRealm')
@@ -3536,7 +3639,7 @@ local profileView={}
 local flagKeys={AO_UI_Theme='theme',AO_UI_Transparency='transparency',AO_UI_WindowW='windowW',AO_UI_WindowH='windowH',AO_UI_WindowX='windowX',AO_UI_WindowY='windowY'}
 local function syncUI()
     for key,configKey in pairs(flagKeys) do uiFlags[key]=app.config[configKey] end
-    for _,key in ipairs({'autoFrenzy','rushBoons','dungeonWalk','autoRealm','realmPotion','huntCashOut','farm','bossFarm','delay','timeout','autoRealm','antiAfk','autoExecuteOnHop','pauseForRift','sequenceBossDungeon','storyDifficulty','dungeonDifficulty','dungeonPath','dungeonCashOut','dungeonTeam','dungeonReserves'}) do uiFlags[key]=app.config[key] end
+    for _,key in ipairs({'frenzyTiming','autoFrenzy','rushBoons','dungeonWalk','autoRealm','realmPotion','huntCashOut','farm','bossFarm','delay','timeout','autoRealm','antiAfk','autoExecuteOnHop','pauseForRift','sequenceBossDungeon','storyDifficulty','dungeonDifficulty','dungeonPath','dungeonCashOut','dungeonTeam','dungeonReserves'}) do uiFlags[key]=app.config[key] end
     uiFlags.DungeonCollectionRevision=app.dungeon.collection.revision..'/'..app.dungeon.collection.status
     for _,id in ipairs(hardcoreIds)do uiFlags['hardcore_'..id]=app.config['hardcore_'..id]end
     uiFlags.RushRunning=app.rush.enabled
@@ -3559,6 +3662,8 @@ local function setUIFlag(key,value)
     if range then
         local number=tonumber(value)
         if number and number==number and number>=range[1] and number<=range[2] then app.config[configKey]=range[3] and math.floor(number) or number end
+    elseif configKey=='frenzyTiming' then
+        if table.find({'Each wave','After xx:10'},value)then app.config.frenzyTiming=value end
     elseif configKey=='rushBoons' then
         if table.find({'Safe','Balanced','Most Marks'},value) then app.config.rushBoons=value end
     elseif configKey=='realmPotion' then
