@@ -16,10 +16,10 @@ local playerGui = player:WaitForChild('PlayerGui')
 local env = getgenv and getgenv() or _G
 local previous = env.AnimeDuelScript
 if type(previous) == 'table' and type(previous.destroy) == 'function' then
-    if previous.worker or (previous.climb and previous.climb.worker) or (previous.story and previous.story.worker) or (previous.dungeon and previous.dungeon.worker) or (previous.hardcore and previous.hardcore.worker) or (previous.hunt and previous.hunt.worker) or (previous.realm and previous.realm.busy) then
+    if previous.worker or (previous.climb and previous.climb.worker) or (previous.story and previous.story.worker) or (previous.dungeon and previous.dungeon.worker) or (previous.hardcore and previous.hardcore.worker) or (previous.hunt and previous.hunt.worker) or (previous.rush and previous.rush.worker) or (previous.realm and previous.realm.busy) then
         previous.stop()
         local deadline=os.clock()+10
-        while previous.worker or (previous.climb and previous.climb.worker) or (previous.story and previous.story.worker) or (previous.dungeon and previous.dungeon.worker) or (previous.hardcore and previous.hardcore.worker) or (previous.hunt and previous.hunt.worker) or (previous.realm and previous.realm.busy) do
+        while previous.worker or (previous.climb and previous.climb.worker) or (previous.story and previous.story.worker) or (previous.dungeon and previous.dungeon.worker) or (previous.hardcore and previous.hardcore.worker) or (previous.hunt and previous.hunt.worker) or (previous.rush and previous.rush.worker) or (previous.realm and previous.realm.busy) do
             if os.clock()>=deadline then
                 previous.status='Old request is still pending; wait for it to finish before upgrading.'
                 return
@@ -42,7 +42,7 @@ assert(action and event, 'DraftAction/DraftEvent not found')
 local app = {build='studio-v20-guild-hunt',alive=true, enabled=false, worker=false, bosses={}, connections={}, snapshot=nil,
     version=0, resultVersion=0, wins=0, losses=0, clears=0,
     status='Ready — press START', recovery={}, stage=nil, runId=nil,
-    config={farm=3, bossFarm=4, delay=.8, timeout=180, theme='Midnight', transparency=15, autoExecuteOnHop=true,antiAfk=true,autoReconnect=true,autoRealm=false,realmPotion='Kimetsu',huntEnabled=false,huntCashOut=10,hardcoreEnabled=false,hardcore_broly_hc=false,hardcore_beerus_hc=false,hardcore_wheel_hc=true,savedModeSelection=false,draftEnabled=false,climbEnabled=false,storyEnabled=false,dungeonEnabled=false,pauseForRift=true,sequenceBossDungeon=true,mode='draft', dungeonWalk=true,dungeonDifficulty='Normal',dungeonPath='Balanced',dungeonCashOut=20,dungeonTeam='blonde_commander_rainbow,blue_duo_gold,first_emperor_gold,rose_evil_roku_gold',dungeonReserves='barrier_pirate_rainbow,blue_roku_gold', storyDifficulty='Nightmare', storyInterval=1.5, windowW=805,windowH=565,windowX=.5,windowY=.5, story_purple_forest=false, story_android_games=false, story_hollow_world=false, story_purple_town=false, story_toy_kingdom=true}}
+    config={farm=3, bossFarm=4, delay=.8, timeout=180, theme='Midnight', transparency=15, autoExecuteOnHop=true,antiAfk=true,autoReconnect=true,autoRealm=false,realmPotion='Kimetsu',rushEnabled=false,rushBoons='Safe',huntEnabled=false,huntCashOut=10,hardcoreEnabled=false,hardcore_broly_hc=false,hardcore_beerus_hc=false,hardcore_wheel_hc=true,savedModeSelection=false,draftEnabled=false,climbEnabled=false,storyEnabled=false,dungeonEnabled=false,pauseForRift=true,sequenceBossDungeon=true,mode='draft', dungeonWalk=true,dungeonDifficulty='Normal',dungeonPath='Balanced',dungeonCashOut=20,dungeonTeam='blonde_commander_rainbow,blue_duo_gold,first_emperor_gold,rose_evil_roku_gold',dungeonReserves='barrier_pirate_rainbow,blue_roku_gold', storyDifficulty='Nightmare', storyInterval=1.5, windowW=805,windowH=565,windowX=.5,windowY=.5, story_purple_forest=false, story_android_games=false, story_hollow_world=false, story_purple_town=false, story_toy_kingdom=true}}
 app.climb={enabled=false,worker=false,status='Ready — press START CLIMB'}
 app.dungeon={enabled=false,worker=false,status='Ready — press START DUNGEON',version=0,history={},historySeen={}}
 app.story={enabled=false,worker=false,status='Ready — press START BOSS',requests=0,cooldowns={},nextAttemptAt=0}
@@ -211,6 +211,7 @@ local function configSnapshot()
     out.draftEnabled=false;out.climbEnabled=false
     out.storyEnabled=app.story.enabled;out.dungeonEnabled=app.dungeon.enabled
     out.hardcoreEnabled=app.hardcore and app.hardcore.enabled or false
+    out.rushEnabled=app.rush and app.rush.enabled or false
     out.huntEnabled=app.hunt and app.hunt.enabled or false
     return out
 end
@@ -228,7 +229,7 @@ function app.saveProfile(name)
     return true
 end
 function app.loadProfile(name)
-    if app.worker or app.climb.worker or app.story.worker or app.dungeon.worker or (app.hardcore and app.hardcore.worker) or (app.hunt and app.hunt.worker) then storageStatus('Stop active modes before loading a profile');return false end
+    if app.worker or app.climb.worker or app.story.worker or app.dungeon.worker or (app.hardcore and app.hardcore.worker) or (app.hunt and app.hunt.worker) or (app.rush and app.rush.worker) then storageStatus('Stop active modes before loading a profile');return false end
     name=profileId(name)
     local data=name and readJson(profilePath(name))
     if not data or data.version~=1 or type(data.config)~='table' then
@@ -239,6 +240,7 @@ function app.loadProfile(name)
     if table.find({'Balanced','Loot','Safe'},incoming.dungeonPath) then app.config.dungeonPath=incoming.dungeonPath end
     for _,key in ipairs({'dungeonTeam','dungeonReserves'}) do if type(incoming[key])=='string' then app.config[key]=incoming[key] end end
     if table.find({'Random','Ice','Flame','Hunter','Kimetsu','TYBW','Dragon'},incoming.realmPotion) then app.config.realmPotion=incoming.realmPotion end
+    if table.find({'Safe','Balanced','Most Marks'},incoming.rushBoons) then app.config.rushBoons=incoming.rushBoons end
     app.config.storyInterval=1.5 -- Migrate profiles saved with the old 5-second interval.
     for key,range in pairs(ranges) do
         local v=incoming[key]
@@ -246,7 +248,7 @@ function app.loadProfile(name)
             app.config[key]=range[3] and math.floor(v) or v
         end
     end
-    if incoming.mode=='draft' or incoming.mode=='climb' or incoming.mode=='story' or incoming.mode=='dungeon' or incoming.mode=='hardcore' or incoming.mode=='hunt' then app.config.mode=incoming.mode end
+    if incoming.mode=='draft' or incoming.mode=='climb' or incoming.mode=='story' or incoming.mode=='dungeon' or incoming.mode=='hardcore' or incoming.mode=='hunt' or incoming.mode=='rush' then app.config.mode=incoming.mode end
     if table.find(storyDifficulties,incoming.storyDifficulty) then app.config.storyDifficulty=incoming.storyDifficulty end
     for _,boss in ipairs(storyBosses) do
         local key='story_'..boss.key
@@ -257,7 +259,7 @@ function app.loadProfile(name)
         if type(incoming[key])=='boolean' then app.config[key]=incoming[key] end
     end
     local hasModes=false
-    for _,mode in ipairs({'draft','climb','story','dungeon','hardcore','hunt'}) do
+    for _,mode in ipairs({'draft','climb','story','dungeon','hardcore','hunt','rush'}) do
         local key=mode..'Enabled'
         app.config[key]=incoming[key]==true
         if type(incoming[key])=='boolean' then hasModes=true end
@@ -334,6 +336,7 @@ function app.requestReconnect(force)
     st.attempts=st.attempts+1;st.lastTry=os.clock()
     st.status='Rejoining '..st.attempts..'/'..st.limit
     -- Stop scheduling gameplay; a disconnected session cannot confirm new mutations.
+    if app.rush then app.rush.enabled=false end
     app.config.autoRealm=false
     app.enabled=false;app.climb.enabled=false;app.story.enabled=false;app.dungeon.enabled=false
     app.stopReason='Connection lost — auto reconnect requested'
@@ -457,6 +460,48 @@ do
         if app.alive then task.delay(3,app.realm.monitor)end
     end
 end
+app.rush={enabled=false,worker=false,status='Ready',version=0,busy=false,ended={}}
+local function acceptRushState(value,explicit)
+    if type(value)~='table' then return false end
+    local raw=value.BossRush
+    local view
+    if type(raw)=='table' then
+        local run=raw.Run
+        local r
+        if type(run)=='table' and type(run.Id)=='number' and type(run.Step)=='number' then
+            r={id=run.Id,step=run.Step,phase=run.Phase,boons=run.Boons or {},offer=run.Offer,
+                fighting=type(run.Fight)=='table',away=type(run.Away)=='table',earned=run.Earned}
+        elseif run~=nil and run~=false then return false end
+        view={run=r,marks=value.Currencies and value.Currencies.bounty}
+    elseif explicit or (type(value.run)=='table' and type(value.run.step)=='number' and value.marks~=nil) then
+        view=value
+    else return false end
+    local run=view.run
+    if run==false then view={marks=view.marks,auto=view.auto,autoRunning=view.autoRunning};run=nil end
+    if run and (type(run)~='table' or type(run.id)~='number' or type(run.step)~='number' or type(run.phase)~='string') then return false end
+    local h=app.rush
+    if run and h.ended[run.id] then return false end
+    if not run and h.view and h.view.run then h.ended[h.view.run.id]=true end
+    if type(view.auto)=='boolean' then h.nativeAuto=view.auto end
+    if type(view.autoRunning)=='boolean' then h.nativeAutoRunning=view.autoRunning end
+    h.view=view;h.version=h.version+1;h.busy=run and (run.fighting==true or run.away==true) or false
+    redraw();return true
+end
+local function acceptRushResult(value)
+    if type(value)~='table' then return false end
+    local summary=value.summary
+    local h=app.rush;local run=h.view and h.view.run
+    if type(summary)=='table' and run and summary.id==run.id and type(summary.cleared)=='boolean' then
+        h.ended[run.id]=true;h.last=summary
+        h.view={marks=h.view.marks};h.busy=false;h.version=h.version+1;redraw();return true
+    end
+    return false
+end
+local rushEvent=findRemote('BossRushEvent')
+if rushEvent and rushEvent.OnClientEvent then track(rushEvent.OnClientEvent,function(kind,data)
+    if kind=='State' then acceptRushState(data,true)
+    elseif kind=='Result' then acceptRushResult(data) end
+end)end
 app.hunt={enabled=false,worker=false,status='Ready — uses your in-game HUNT TEAM',version=0,busy=false,ended={}}
 local function acceptHuntState(data,explicit)
     if type(data)~='table'then return false end
@@ -537,6 +582,7 @@ local function loadRiftConfig()
     return riftConfig
 end
 local function acceptPrioritySnapshot(snapshot)
+    acceptRushState(snapshot,false)
     acceptHuntState(snapshot,false)
     if type(snapshot)~='table' then return end
     if type(snapshot.Rifts)=='table' then
@@ -643,6 +689,11 @@ local function priorityReason()
     if rift then app.priority.status=rift;return rift end
     if app.bosses.world or app.bosses.raid then return 'Paused — waiting for World/Raid boss death' end
     local ctx=controller();local p=app.priority
+    if ctx~=app.rush and app.rush.enabled and (app.rush.busy or app.rush.inFlight) then return 'Paused — Boss Rush battle in progress' end
+    if ctx==app.rush then
+        local dr=app.dungeon.view and app.dungeon.view.run
+        if p.lease or next(p.battles) or (dr and dr.fighting) then return 'Boss Rush waiting for the current battle' end
+    end
     if ctx~=app.hunt and app.hunt.enabled and app.hunt.busy then return 'Paused — Guild Hunt battle in progress'end
     if ctx==app.hardcore then
         local dr=app.dungeon.view and app.dungeon.view.run
@@ -896,6 +947,12 @@ local function call(name,a,b,remote)
                 end
                 break
             end
+        end
+    end
+    if remote and remote==findRemote('BossRushAction') then
+        for i=2,values.n do
+            local v=values[i]
+            if acceptRushResult(v) or acceptRushState(v,false) or (type(v)=='table' and (acceptRushState(v.state,true) or acceptRushState(v.view,true))) then break end
         end
     end
     if remote and remote==findRemote('GuildHuntAction')then
@@ -1699,8 +1756,91 @@ local function runHuntLoop()
     end
 end
 
+local function runRushLoop()
+    local h=app.rush
+    local remote=findRemote('BossRushAction')
+    if not remote or not rushEvent then error('BossRushAction / BossRushEvent unavailable.',0)end
+    local ok,cfg=pcall(function()
+        local shared=RS:FindFirstChild('Shared')
+        local module=shared and shared:FindFirstChild('BossRushConfig',true)
+        return module and require(module)
+    end)
+    if not ok or type(cfg)~='table' or type(cfg.AutoBoon)~='function' then error('BossRushConfig unavailable; waiting for the game to load.',0)end
+    local lastRead=-math.huge
+    local function sync(force)
+        if not force and os.clock()-lastRead<2 then return end
+        local getter=findRemote('GetSnapshot');if not getter or app.requestBusy then return end
+        lastRead=os.clock();check();app.requestBusy=true
+        local valid,data=pcall(function()return getter:InvokeServer()end)
+        app.requestBusy=false;check()
+        if valid then acceptRushState(data,false)end
+    end
+    local function mutate(name,arg,confirmed)
+        local before=h.version
+        h.inFlight=true
+        local result=call(name,arg,nil,remote)
+        if result.uncertain then error('Boss Rush '..name..' response lost; no duplicate was sent.',0)end
+        if not result.ok then
+            h.inFlight=false;sync(true)
+            setStatus('Boss Rush '..name..' rejected: '..tostring(result.reason));pause(1);return false
+        end
+        if not waitFor(function()sync(false);return h.version>before and confirmed()end,15,.03)then
+            error('Boss Rush '..name..' not confirmed by State; stopped without resending.',0)
+        end
+        h.inFlight=false;return true
+    end
+    sync(true)
+    local fightingAt
+    while h.enabled do
+        check()
+        if not h.view then
+            setStatus('Waiting for Boss Rush State');sync(false);task.wait(.1)
+        else
+            local view=h.view;local run=view.run
+            if h.nativeAuto==true or h.nativeAutoRunning==true then
+                setStatus('Turn off the game Auto Boss Rush to use fast auto');sync(false);pause(1)
+            elseif run and (run.fighting or run.away) then
+                fightingAt=fightingAt or os.clock()
+                if os.clock()-fightingAt>app.config.timeout then error('Boss Rush fight timed out; no duplicate Fight was sent.',0)end
+                setStatus('Fighting '..(run.label or ('step '..run.step)))
+                local version=h.version
+                waitFor(function()return h.version~=version end,1,.03)
+                sync(false)
+            else
+                fightingAt=nil
+                awaitPriority()
+                -- State may change while another activity has priority.
+                if h.view~=view then continue end
+                if not run then
+                    local old=h.last and h.last.id
+                    setStatus('Starting Boss Rush')
+                    mutate('Start',nil,function()local r=h.view and h.view.run;return r and r.id~=old end)
+                elseif run.phase=='fight' then
+                    local id,step=run.id,run.step
+                    setStatus('Starting '..(run.label or ('Boss Rush step '..step)))
+                    mutate('Fight',nil,function()
+                        local r=h.view and h.view.run
+                        return not r or r.id~=id or r.step~=step or r.phase~='fight' or r.fighting or r.away
+                    end)
+                elseif run.phase=='boon' then
+                    local policy=app.config.rushBoons=='Most Marks' and 'Greedy' or app.config.rushBoons
+                    local index=cfg.AutoBoon(run.offer,run.boons,policy)
+                    if type(index)~='number' or type(run.offer)~='table' or not run.offer[index] then error('Boss Rush boon offer unavailable; no arbitrary pick sent.',0)end
+                    local id,step=run.id,run.step
+                    setStatus('Choosing '..app.config.rushBoons..' boon')
+                    mutate('Boon',index,function()
+                        local r=h.view and h.view.run
+                        return not r or r.id~=id or r.step~=step or r.phase~='boon'
+                    end)
+                else error('Unknown Boss Rush phase: '..tostring(run.phase),0)end
+                task.wait(.03)
+            end
+        end
+    end
+end
+
 local function stopController(ctx)
-    local mode=ctx==app.hunt and 'hunt' or ctx==app.hardcore and 'hardcore' or ctx==app.climb and 'climb' or (ctx==app.story and 'story' or (ctx==app.dungeon and 'dungeon' or 'draft'))
+    local mode=ctx==app.rush and 'rush' or ctx==app.hunt and 'hunt' or ctx==app.hardcore and 'hardcore' or ctx==app.climb and 'climb' or (ctx==app.story and 'story' or (ctx==app.dungeon and 'dungeon' or 'draft'))
     app.config[mode..'Enabled']=false;app.config.savedModeSelection=true
     ctx.enabled=false
     ctx.status=ctx.worker and 'Stopping — current server fight continues' or 'Stopped'
@@ -1710,14 +1850,15 @@ function app.stop(mode)
     elseif mode=='climb' then stopController(app.climb)
     elseif mode=='story' then stopController(app.story)
     elseif mode=='dungeon' then stopController(app.dungeon)
+    elseif mode=='rush' then stopController(app.rush)
     elseif mode=='hunt' then stopController(app.hunt)
     elseif mode=='hardcore' then stopController(app.hardcore)
-    else stopController(app);stopController(app.climb);stopController(app.story);stopController(app.dungeon);stopController(app.hardcore);stopController(app.hunt) end
+    else stopController(app);stopController(app.climb);stopController(app.story);stopController(app.dungeon);stopController(app.hardcore);stopController(app.hunt);stopController(app.rush) end
     redraw()
 end
 function app.start(mode)
-    if mode~='draft' and mode~='climb' and mode~='story' and mode~='dungeon' and mode~='hardcore' and mode~='hunt' then mode=app.config.mode end
-    local ctx=mode=='hunt' and app.hunt or mode=='hardcore' and app.hardcore or mode=='climb' and app.climb or (mode=='story' and app.story or (mode=='dungeon' and app.dungeon or app))
+    if mode~='draft' and mode~='climb' and mode~='story' and mode~='dungeon' and mode~='hardcore' and mode~='hunt' and mode~='rush' then mode=app.config.mode end
+    local ctx=mode=='rush' and app.rush or mode=='hunt' and app.hunt or mode=='hardcore' and app.hardcore or mode=='climb' and app.climb or (mode=='story' and app.story or (mode=='dungeon' and app.dungeon or app))
     if not app.alive or ctx.worker then return end
     app.config.mode=mode -- Auto Load preference only; never selects the live worker.
     app.config[mode..'Enabled']=true;app.config.savedModeSelection=true
@@ -1726,7 +1867,8 @@ function app.start(mode)
     task.spawn(function()
         local thread=coroutine.running()
         workerContexts[thread]=ctx
-        local ok,err=pcall(mode=='hunt' and runHuntLoop or mode=='hardcore' and runHardcoreLoop or mode=='climb' and runClimbLoop or (mode=='story' and runStoryLoop or (mode=='dungeon' and runDungeonLoop or runLoop)))
+        local ok,err=pcall(mode=='rush' and runRushLoop or mode=='hunt' and runHuntLoop or mode=='hardcore' and runHardcoreLoop or mode=='climb' and runClimbLoop or (mode=='story' and runStoryLoop or (mode=='dungeon' and runDungeonLoop or runLoop)))
+        if ctx==app.rush then ctx.inFlight=false;ctx.busy=false end
         if ctx==app.hardcore then ctx.ready=false;ctx.busy=false;ctx.inFlightRaid=nil;ctx.inFlightSlot=nil end
         ctx.enabled=false;ctx.worker=false
         if not ok and tostring(err)~='__STOP__' then
@@ -1740,8 +1882,8 @@ end
 function app.restoreSavedModes()
     if not app.config.savedModeSelection then return end
     local modes={}
-    for _,mode in ipairs({'story','dungeon','hardcore','hunt'}) do modes[mode]=app.config[mode..'Enabled']==true end
-    for _,mode in ipairs({'story','dungeon','hardcore','hunt'}) do if modes[mode] then app.start(mode) end end
+    for _,mode in ipairs({'story','dungeon','hardcore','hunt','rush'}) do modes[mode]=app.config[mode..'Enabled']==true end
+    for _,mode in ipairs({'story','dungeon','hardcore','hunt','rush'}) do if modes[mode] then app.start(mode) end end
 end
 
 -- Exact embedded Online UI library, upstream 831eaf86123661bbb2bad7d26605bde614a47262.
@@ -2059,7 +2201,7 @@ local body=make('Frame',main,{
 local selectedTab='Boss'
 local navButtons={}
 local tabPages={}
-local tabNames={'Boss','Dungeon','Hardcore','Hunt','Config','Settings'}
+local tabNames={'Boss','Dungeon','Boss Rush','Hardcore','Hunt','Config','Settings'}
 for i,name in ipairs(tabNames) do
     local tab=uiButton(sidebar,name,UDim2.new(1,-20,0,39))
     tab.Name='Nav'..name;tab.TextSize=15;tab.Font=Enum.Font.GothamMedium
@@ -2676,6 +2818,11 @@ dungeonUI.current=dungeonUI.groups.History
 section('Dungeon','Last 10 runs · time tracked this session')
 local dungeonHistory={}
 for i=1,10 do dungeonHistory[i]=addStatus('Dungeon','Run #'..i,i==1 and 'No completed runs yet' or '--') end
+section('Boss Rush','Boss Rush')
+addToggle('Boss Rush','Auto Boss Rush','RushRunning')
+addDropdown('Boss Rush','Boon selection','rushBoons',{'Safe','Balanced','Most Marks'})
+local rushLive=addStatus('Boss Rush','Status','Ready')
+local rushProgress=addStatus('Boss Rush','Wave / rewards','No active run')
 section('Hardcore','Hourly Hardcore Raids')
 addToggle('Hardcore','Auto Hardcore Raids','HardcoreRunning')
 addToggle('Hardcore','Green Saiyan · reset xx:45','hardcore_broly_hc')
@@ -2993,7 +3140,7 @@ local function refreshOverview()
     if not lifecycle.alive or not root.Enabled or window.minimized then return end
     pumpToast()
     local app=ctx.app
-    local running=(app.story.enabled and 1 or 0)+(app.dungeon.enabled and 1 or 0)+(app.hardcore.enabled and 1 or 0)+(app.hunt.enabled and 1 or 0)
+    local running=(app.rush.enabled and 1 or 0)+(app.story.enabled and 1 or 0)+(app.dungeon.enabled and 1 or 0)+(app.hardcore.enabled and 1 or 0)+(app.hunt.enabled and 1 or 0)
     showStatus(sessionBadge,running>0 and (running..' ACTIVE') or 'STANDBY')
     showStatus(bossLive,app.story.status)
     local selectedCount,readyCount,coolingCount=0,0,0
@@ -3009,6 +3156,9 @@ local function refreshOverview()
     end
     showStatus(priorityLive,ctx.app.priority.status)
     showStatus(realmLive,app.realm.status)
+    showStatus(rushLive,app.rush.status)
+    local rr=app.rush.view and app.rush.view.run
+    showStatus(rushProgress,rr and ((rr.label or ('Step '..rr.step))..' / '..rr.phase..' / '..tostring(rr.earned or 0)..' Marks') or 'No active run')
     showStatus(huntLive,app.hunt.status)
     local hr=app.hunt.view and app.hunt.view.run
     showStatus(huntProgress,hr and ('Wave '..hr.wave..' / '..hr.phase..' / '..hr.cleared..' cleared')or'No active hunt')
@@ -3079,9 +3229,10 @@ local profileView={}
 local flagKeys={AO_UI_Theme='theme',AO_UI_Transparency='transparency',AO_UI_WindowW='windowW',AO_UI_WindowH='windowH',AO_UI_WindowX='windowX',AO_UI_WindowY='windowY'}
 local function syncUI()
     for key,configKey in pairs(flagKeys) do uiFlags[key]=app.config[configKey] end
-    for _,key in ipairs({'dungeonWalk','autoRealm','realmPotion','huntCashOut','farm','bossFarm','delay','timeout','autoRealm','antiAfk','autoExecuteOnHop','pauseForRift','sequenceBossDungeon','storyDifficulty','dungeonDifficulty','dungeonPath','dungeonCashOut','dungeonTeam','dungeonReserves'}) do uiFlags[key]=app.config[key] end
+    for _,key in ipairs({'rushBoons','dungeonWalk','autoRealm','realmPotion','huntCashOut','farm','bossFarm','delay','timeout','autoRealm','antiAfk','autoExecuteOnHop','pauseForRift','sequenceBossDungeon','storyDifficulty','dungeonDifficulty','dungeonPath','dungeonCashOut','dungeonTeam','dungeonReserves'}) do uiFlags[key]=app.config[key] end
     uiFlags.DungeonCollectionRevision=app.dungeon.collection.revision..'/'..app.dungeon.collection.status
     for _,id in ipairs(hardcoreIds)do uiFlags['hardcore_'..id]=app.config['hardcore_'..id]end
+    uiFlags.RushRunning=app.rush.enabled
     uiFlags.HuntRunning=app.hunt.enabled
     uiFlags.HardcoreRunning=app.hardcore.enabled
     uiFlags.DungeonRunning=app.dungeon.enabled;uiFlags.DraftRunning=app.enabled;uiFlags.ClimbRunning=app.climb.enabled;uiFlags.BossRunning=app.story.enabled
@@ -3094,13 +3245,15 @@ end
 local function setUIFlag(key,value)
     uiFlags.InputRevision=(tonumber(uiFlags.InputRevision) or 0)+1
     if key=='ProfileName' then uiFlags.ProfileName=value;return end
-    local modes={HuntRunning='hunt',HardcoreRunning='hardcore',DraftRunning='draft',ClimbRunning='climb',BossRunning='story',DungeonRunning='dungeon'}
+    local modes={RushRunning='rush',HuntRunning='hunt',HardcoreRunning='hardcore',DraftRunning='draft',ClimbRunning='climb',BossRunning='story',DungeonRunning='dungeon'}
     if modes[key] then if value then app.start(modes[key]) else app.stop(modes[key]) end;return end
     local configKey=flagKeys[key] or key
     local range=ranges[configKey]
     if range then
         local number=tonumber(value)
         if number and number==number and number>=range[1] and number<=range[2] then app.config[configKey]=range[3] and math.floor(number) or number end
+    elseif configKey=='rushBoons' then
+        if table.find({'Safe','Balanced','Most Marks'},value) then app.config.rushBoons=value end
     elseif configKey=='realmPotion' then
         if table.find({'Random','Ice','Flame','Hunter','Kimetsu','TYBW','Dragon'},value) then app.config.realmPotion=value end
     elseif configKey=='dungeonPath' then
