@@ -1943,6 +1943,21 @@ do
         local c=player.Character
         return c,c and c:FindFirstChild('HumanoidRootPart'),c and c:FindFirstChildOfClass('Humanoid')
     end
+    local function performJump(w)
+        w.lastJump=os.clock()
+        w.humanoid.Jump=true
+        pcall(function()
+            local state=w.humanoid:GetState()
+            if state~=Enum.HumanoidStateType.Jumping and state~=Enum.HumanoidStateType.Freefall
+                and w.humanoid.FloorMaterial~=Enum.Material.Air then
+                w.humanoid:ChangeState(Enum.HumanoidStateType.Jumping)
+            end
+        end)
+    end
+    local function requestJump(w)
+        w.jumpUntil=os.clock()+.65
+        performJump(w)
+    end
     local motionName='AquaFrenzyWalk_'..tostring(player.UserId)
     function h.acquireMovement()
         if h.movementOwned then return end
@@ -1967,10 +1982,12 @@ do
                     local w=h.walking
                     if not h.active or not w or not w.destination or player.Character~=w.character
                         or not w.root.Parent or w.humanoid.Health<=0 then return end
+                    if w.jumpUntil and os.clock()<w.jumpUntil and os.clock()-(w.lastJump or 0)>.12 then performJump(w)end
+                    if not w.atWaypoint and w.reachedCheck and w.reachedCheck()then w.atWaypoint=true end
                     local dx=w.destination.X-w.root.Position.X
                     local dz=w.destination.Z-w.root.Position.Z
                     local length=math.sqrt(dx*dx+dz*dz)
-                    local direction=length>.25 and Vector3.new(dx/length,0,dz/length)or Vector3.new(0,0,0)
+                    local direction=not w.atWaypoint and length>.25 and Vector3.new(dx/length,0,dz/length)or Vector3.new(0,0,0)
                     w.humanoid:Move(direction,false)
                 end)
             end)
@@ -1997,7 +2014,7 @@ do
         if h.holdConnection then h.holdConnection:Disconnect();h.holdConnection=nil end
         stopWalk();releaseMovement()
     end
-    local function walk(position,range,arrived)
+    local function walk(position,range,arrived,targetObject)
         local character,root,humanoid=body()
         if not root or not humanoid or humanoid.Health<=0 then return false end
         -- Path waypoints sit on the navigation surface; HumanoidRootPart is
@@ -2020,7 +2037,13 @@ do
                 return Workspace:Raycast(root.Position,position-root.Position,params)
             end)
             if not ok then return distance<=2 end
-            return not hit or (hit.Position-position).Magnitude<=3
+            if not hit then return true end
+            if targetObject then
+                local matched=false
+                pcall(function()matched=hit.Instance==targetObject or hit.Instance:IsDescendantOf(targetObject)end)
+                return matched
+            end
+            return (hit.Position-position).Magnitude<=1
         end
         local totalDeadline=os.clock()+90
         local offsets={{0,0},{1,0},{-1,0},{0,1},{0,-1},{.7,.7},{-.7,.7},{.7,-.7}}
@@ -2047,14 +2070,33 @@ do
                     if player.Character~=character or humanoid.Health<=0 or not root.Parent then stopWalk();return false end
                     if (arrived and arrived())or reached()then stopWalk();return true end
                     if blockedAt and blockedAt>=index then replan=true;break end
-                    if point.Action==Enum.PathWaypointAction.Jump then humanoid.Jump=true end
+                    if point.Action==Enum.PathWaypointAction.Jump then requestJump(h.walking)end
                     if waypointDistance(point.Position)<=1.25 then continue end
+                    local segmentStart=root.Position
+                    local function waypointReached()
+                        if waypointDistance(point.Position)<=1.5 then return true end
+                        -- Crossing a waypoint counts as arrival; don't reverse back
+                        -- to it after momentum or a long frame carries us past it.
+                        local dx=point.Position.X-segmentStart.X
+                        local dz=point.Position.Z-segmentStart.Z
+                        local length2=dx*dx+dz*dz
+                        if length2<.01 then return false end
+                        local x=root.Position.X-segmentStart.X
+                        local z=root.Position.Z-segmentStart.Z
+                        if x*dx+z*dz<length2 then return false end
+                        local cross=math.abs(x*dz-z*dx)/math.sqrt(length2)
+                        local planar=math.sqrt((root.Position.X-point.Position.X)^2+(root.Position.Z-point.Position.Z)^2)
+                        return cross<=1.75 and waypointDistance(point.Position)-planar<=.25
+                    end
+                    h.walking.atWaypoint=false
+                    h.walking.reachedCheck=waypointReached
                     h.walking.destination=point.Position
-                    humanoid:MoveTo(point.Position)
+                    -- Render steering and MoveTo must not issue competing movement.
+                    if not h.motionService then humanoid:MoveTo(point.Position)end
                     local deadline,lastProgress=os.clock()+8,os.clock()
                     local recovered=false
                     local previous=waypointDistance(point.Position)
-                    while waypointDistance(point.Position)>1.25 do
+                    while not h.walking.atWaypoint and not waypointReached()do
                         sleep(.05)
                         if player.Character~=character or humanoid.Health<=0 or not root.Parent then stopWalk();return false end
                         if (arrived and arrived())or reached()then stopWalk();return true end
@@ -2062,7 +2104,9 @@ do
                         if distance<previous-.5 then lastProgress=os.clock();previous=distance end
                         if os.clock()-lastProgress>1 and not recovered then
                             h.status='Obstacle detected — jump recovery and path retry';redraw()
-                            humanoid.Jump=true;humanoid:MoveTo(point.Position);recovered=true;lastProgress=os.clock()
+                            requestJump(h.walking)
+                            if not h.motionService then humanoid:MoveTo(point.Position)end
+                            recovered=true;lastProgress=os.clock()
                         elseif (blockedAt and blockedAt>=index)or os.clock()-lastProgress>1.5 or os.clock()>deadline then
                             replan=true;break
                         end
@@ -2247,7 +2291,8 @@ do
             local before=h.count
             local character=player.Character
             if not stillHere(character)then
-                if not walk(position,math.min(6,prompt.MaxActivationDistance or 14))then return false,'cannot approach prompt' end
+                local _,_,targetObject=chest(prompt)
+                if not walk(position,math.min(6,prompt.MaxActivationDistance or 14),nil,targetObject)then return false,'cannot approach prompt' end
                 character=player.Character
             end
             local focused=false;pcall(function()focused=UIS:GetFocusedTextBox()~=nil end)
@@ -2343,12 +2388,12 @@ do
             checkF()
             scanPrompts()
             local _,root=body();if not root then h.status='Waiting for character';return end
-            local best,position,nearest
+            local best,position,nearest,bestTarget
             local filtered={opened=0,disabled=0,noPart=0,failed=0,eligible=0}
             for prompt in pairs(prompts)do
                 if not prompt:IsDescendantOf(Workspace)then prompts[prompt]=nil
                 else
-                    local pos,reason=chest(prompt)
+                    local pos,reason,targetObject=chest(prompt)
                     if reason=='disabled'then filtered.disabled=filtered.disabled+1
                     elseif reason=='no part'then filtered.noPart=filtered.noPart+1
                     elseif pos then
@@ -2357,7 +2402,7 @@ do
                         else
                             filtered.eligible=filtered.eligible+1
                             local d=(root.Position-pos).Magnitude
-                            if prompt==h.pendingChest or ((best==nil or best~=h.pendingChest)and (not nearest or d<nearest))then best=prompt;position=pos;nearest=d end
+                            if prompt==h.pendingChest or ((best==nil or best~=h.pendingChest)and (not nearest or d<nearest))then best=prompt;position=pos;nearest=d;bestTarget=targetObject end
                         end
                     end
                 end
@@ -2368,7 +2413,7 @@ do
                 return
             end
             h.status='Walking to chest '..(h.count+1)..' / '..target
-            if not walk(position,math.min(6,best.MaxActivationDistance or 14))then
+            if not walk(position,math.min(6,best.MaxActivationDistance or 14),nil,bestTarget)then
                 failures[best]=true
                 h.status='Route blocked after recovery — trying another reachable chest';redraw()
             else
