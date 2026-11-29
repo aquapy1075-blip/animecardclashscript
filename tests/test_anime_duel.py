@@ -3039,3 +3039,174 @@ end
 for title in pairs(expected)do assert(found[title],title)end
 app.destroy()
 ''')
+# Real body parts, accessory streaming and a pre-physics signal exercise temporary noclip.
+noclip_body_mock=r'''
+local stepped=signal();services.RunService={PreSimulation=stepped}
+root.CanCollide=true;function root:IsA(kind)return kind=='BasePart'end
+local torso={CanCollide=true,Parent=character,IsA=function(_,kind)return kind=='BasePart'end}
+local decoration={CanCollide=false,Parent=character,IsA=function(_,kind)return kind=='BasePart'end}
+local mapPart={CanCollide=true,IsA=function(_,kind)return kind=='BasePart'end}
+local parts={root,torso,decoration}
+function character:GetDescendants()return parts end
+character.DescendantAdded=signal();humanoid.AutoRotate=true
+'''
+run_case('Dungeon underground reaches all twenty guards within server range without returning to the surface between rooms',mock+dungeon_mock+walk_mock+noclip_body_mock+r'''
+Vector3={new=vec}
+local previous=dr.InvokeServer
+function dr:InvokeServer(name,payload)
+ if name=='Fight'then
+  assert(root.Position.Y==-11 and not root.CanCollide and not torso.CanCollide)
+  assert(decoration.CanCollide==false and mapPart.CanCollide,'only avatar collisions change')
+ end
+ return previous(self,name,payload)
+end
+''',r'''
+local app=env.AnimeDuelScript;app.config.dungeonMovement='Underground (11)'
+app.start('dungeon');schedule(.1,dstate)
+local function frame()
+ stepped:Fire();if app.dungeon.enabled then schedule(.01,frame)end
+end
+schedule(.01,frame);drain()
+local fights=0;for _,entry in ipairs(dcalls)do if entry[1]=='Fight'then fights=fights+1 end end
+assert(fights==20 and starts==2 and app.dungeon.status=='Stopped',app.dungeon.status)
+assert(not app.dungeon.underground and root.CanCollide and torso.CanCollide and not decoration.CanCollide)
+assert(humanoid.AutoRotate==true and mapPart.CanCollide and not app.undergroundPhysics.current)
+assert(now<26,'underground must not add one fixed wait per frame')
+app.destroy()
+''')
+run_case('Underground noclip includes newly streamed accessories and restores exact original collisions on Stop',mock+dungeon_mock+walk_mock+noclip_body_mock+r'''
+Vector3={new=vec}
+''',r'''
+local app=env.AnimeDuelScript;app.config.dungeonMovement='Underground (11)';app.start('dungeon')
+schedule(.1,dstate)
+schedule(.3,function()
+ assert(app.dungeon.underground and not root.CanCollide and not torso.CanCollide)
+ local hat={CanCollide=true,Parent=character,IsA=function(_,kind)return kind=='BasePart'end}
+ character.DescendantAdded:Fire(hat);assert(not hat.CanCollide)
+ torso.CanCollide=true;stepped:Fire();assert(not torso.CanCollide,'reassert before the next physics step')
+ app.stop('dungeon')
+ assert(root.CanCollide and torso.CanCollide and hat.CanCollide and not decoration.CanCollide)
+ assert(humanoid.AutoRotate and not app.undergroundPhysics.current and root.Position.Y==3)
+ stepped:Fire();assert(root.CanCollide,'disconnected updater cannot reapply noclip')
+end)
+drain();app.destroy()
+''')
+run_case('Stationary underground session zeros velocity without rewriting its CFrame every physics tick',mock+underground_mock+noclip_body_mock,r'''
+local app=env.AnimeDuelScript
+app.setBurrow(true)
+schedule(.1,function()
+ assert(root.Position.Y==-11 and not root.CanCollide and not torso.CanCollide)
+ local writes=#teleports
+ for i=1,30 do stepped:Fire()end
+ assert(#teleports==writes,'no repeated CFrame writes while stationary')
+ root.Position=vec(0,-10,0);stepped:Fire()
+ assert(root.Position.Y==-11 and #teleports==writes+1,'correct actual displacement')
+ assert(root.AssemblyLinearVelocity.Magnitude==0 and root.AssemblyAngularVelocity.Magnitude==0)
+ app.setBurrow(false)
+ assert(root.CanCollide and torso.CanCollide and not decoration.CanCollide and root.CFrame==surfaceFrame)
+end)
+Workspace.Raycast=function()return {Position=vec(0,0,0)}end
+drain();app.destroy()
+''')
+run_case('Respawn restores old body collisions without moving or changing the new character',mock+manual_burrow_mock+noclip_body_mock,r'''
+local app=env.AnimeDuelScript;app.setBurrow(true)
+schedule(.1,function()
+ assert(not root.CanCollide)
+ local newBody={};player.Character=newBody
+ stepped:Fire()
+ assert(root.CanCollide and torso.CanCollide and not decoration.CanCollide)
+ assert(not app.undergroundPhysics.current,'old frame connection released')
+end)
+drain();app.destroy()
+''')
+run_case('Frenzy underground uses noclip through claims and restores it before Dungeon resumes',mock+underground_mock+noclip_body_mock,r'''
+local app=env.AnimeDuelScript;app.config.autoFrenzy=true;app.config.frenzyTiming='Each wave';app.config.frenzyMovement='Underground (11)'
+env.fireproximityprompt=function(p)
+ assert(not root.CanCollide and not torso.CanCollide and not humanoid.AutoRotate)
+ p:InputHoldBegin();p:InputHoldEnd()
+end
+task.spawn(app.frenzy.tick);drain()
+assert(record.Count==8 and root.CanCollide and torso.CanCollide and humanoid.AutoRotate)
+assert(not decoration.CanCollide and not app.undergroundPhysics.current and root.CFrame==surfaceFrame)
+app.destroy()
+''')
+run_case('An ending Frenzy underground session returns to the surface and removes noclip',mock+underground_mock+noclip_body_mock,r'''
+local app=env.AnimeDuelScript;app.config.autoFrenzy=true;app.config.frenzyTiming='Each wave';app.config.frenzyMovement='Underground (11)'
+env.fireproximityprompt=function()end
+task.spawn(app.frenzy.tick)
+schedule(.3,function()shift=900;stepped:Fire()end);drain()
+assert(not app.undergroundPhysics.current and root.CanCollide and torso.CanCollide and root.CFrame==surfaceFrame)
+assert(not app.frenzy.worker and not app.frenzy.active)
+app.destroy()
+''')
+run_case('Server teleport to another area is not undone by underground Stop cleanup',mock+dungeon_mock+walk_mock+noclip_body_mock+r'''
+Vector3={new=vec}
+''',r'''
+local app=env.AnimeDuelScript;app.config.dungeonMovement='Underground (11)';app.start('dungeon');schedule(.1,dstate)
+schedule(.3,function()
+ assert(app.dungeon.underground)
+ root.Position=vec(9000,0,0)
+ app.stop('dungeon')
+ assert(root.Position.X==9000,'never restore an old room position after the server changes area')
+ assert(root.CanCollide and torso.CanCollide)
+end)
+drain();app.destroy()
+''')
+run_case('Dungeon underground movement setting is validated and persists without changing default surface mode',mock+file_mock,r'''
+local app=env.AnimeDuelScript;assert(app.config.dungeonMovement=='Surface')
+app.config.dungeonMovement='Underground (11)';assert(app.saveProfile('UnderDungeon'))
+app.config.dungeonMovement='Surface';assert(app.loadProfile('UnderDungeon'))
+assert(app.config.dungeonMovement=='Underground (11)')
+local data=HttpService:JSONDecode(files['AnimeDuelScript/42/profiles/UnderDungeon.json'])
+data.config.dungeonMovement='invalid';files['AnimeDuelScript/42/profiles/UnderDungeon.json']=HttpService:JSONEncode(data)
+app.config.dungeonMovement='Surface';assert(app.loadProfile('UnderDungeon')and app.config.dungeonMovement=='Surface')
+app.destroy()
+''')
+run_case('Unload immediately restores Dungeon underground collisions and surface position',mock+dungeon_mock+walk_mock+noclip_body_mock+r'''
+Vector3={new=vec}
+''',r'''
+local app=env.AnimeDuelScript;app.config.dungeonMovement='Underground (11)';app.start('dungeon');schedule(.1,dstate)
+schedule(.3,function()
+ assert(app.dungeon.underground and not root.CanCollide)
+ app.destroy()
+ assert(not app.alive and root.CanCollide and torso.CanCollide and not decoration.CanCollide and root.Position.Y==3)
+ assert(not app.undergroundPhysics.current)
+end)
+drain()
+''')
+run_case('Dungeon releases its underground position while yielding to a priority activity',mock+dungeon_mock+walk_mock+noclip_body_mock+r'''
+Vector3={new=vec}
+''',r'''
+local app=env.AnimeDuelScript;app.config.dungeonMovement='Underground (11)';app.start('dungeon');schedule(.1,dstate)
+schedule(.3,function()assert(app.dungeon.underground);app.setBossActive('world',true)end)
+schedule(.6,function()
+ assert(not app.dungeon.underground and root.CanCollide and torso.CanCollide)
+ assert(app.dungeon.enabled,'yielding does not turn the saved mode off')
+ app.setBossActive('world',false);app.stop('dungeon')
+end)
+drain();app.destroy()
+''')
+run_case('A pending room transition keeps the underground spot stable but releases a server area transfer',mock+underground_mock+noclip_body_mock,r'''
+local app=env.AnimeDuelScript
+local session={character=character,root=root,humanoid=humanoid,target=CFrame.new(0,-11,0),returnFrame=surfaceFrame}
+assert(app.undergroundPhysics.start(session));session.paused=true
+root.Position=vec(0,-10.5,0);stepped:Fire();assert(root.Position.Y==-11,'pending acknowledgement cannot leave the character falling')
+root.Position=vec(800,0,0);stepped:Fire()
+assert(session.physicsClosed and root.Position.X==800 and root.CanCollide and torso.CanCollide)
+app.destroy()
+''')
+run_case('Dungeon remains safely held underground while the next rooms guard is still streaming',mock+dungeon_mock+missing_guard+noclip_body_mock+r'''
+Vector3={new=vec}
+''',r'''
+local app=env.AnimeDuelScript;app.config.dungeonMovement='Underground (11)';app.start('dungeon');schedule(.1,dstate)
+local function frame()stepped:Fire();if app.dungeon.enabled then schedule(.02,frame)end end
+schedule(.02,frame)
+schedule(3,function()
+ assert(dv.run.room==2 and app.dungeon.underground and not root.CanCollide and not torso.CanCollide)
+ assert(root.Position.Y==-11,'missing next guard does not release the avatar into the void')
+ app.stop('dungeon');assert(root.CanCollide and torso.CanCollide)
+end)
+drain()
+for _,c in ipairs(dcalls)do if c[1]=='Fight'then assert(c[2]==1,'no Fight at an unstreamed guard')end end
+app.destroy()
+''')
