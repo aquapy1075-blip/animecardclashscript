@@ -465,9 +465,12 @@ end
 app.rush={enabled=false,worker=false,status='Ready',version=0,busy=false,ended={},history={},historySeen={}}
 local function acceptRushState(value,explicit)
     if type(value)~='table' then return false end
-    local raw=value.BossRush
+    local raw=value.BossRush or value.bossRush
     local view
     if type(raw)=='table' then
+        if type(raw.marks)=='number' and (type(raw.best)=='number' or type(raw.run)=='table' or type(raw.clears)=='number')then
+            view=raw
+        else
         local run=raw.Run
         local r
         if type(run)=='table' and type(run.Id)=='number' and type(run.Step)=='number' then
@@ -475,7 +478,8 @@ local function acceptRushState(value,explicit)
                 fighting=type(run.Fight)=='table',away=type(run.Away)=='table',earned=run.Earned}
         elseif run~=nil and run~=false then return false end
         view={run=r,marks=value.Currencies and value.Currencies.bounty}
-    elseif explicit or (type(value.run)=='table' and type(value.run.step)=='number' and value.marks~=nil) then
+        end
+    elseif explicit or (type(value.marks)=='number' and (type(value.best)=='number' or type(value.runs)=='number' or type(value.clears)=='number' or (type(value.run)=='table' and type(value.run.step)=='number'))) then
         view=value
     else return false end
     local run=view.run
@@ -1806,13 +1810,44 @@ local function runRushLoop()
     end)
     if not ok or type(cfg)~='table' or type(cfg.AutoBoon)~='function' then error('BossRushConfig unavailable; waiting for the game to load.',0)end
     local lastRead=-math.huge
+    local function readState(values)
+        if not values[1]or values[2]==false then return false end
+        for i=2,values.n do
+            local data=values[i]
+            if type(data)=='table' and data.ok~=false then
+                if acceptRushState(data,false)then h.syncStatus=nil;return true end
+                for _,key in ipairs({'state','view','snapshot'})do
+                    if acceptRushState(data[key],false)then h.syncStatus=nil;return true end
+                end
+            end
+        end
+        return false
+    end
     local function sync(force)
         if not force and os.clock()-lastRead<2 then return end
-        local getter=findRemote('GetSnapshot');if not getter or app.requestBusy then return end
-        lastRead=os.clock();check();app.requestBusy=true
-        local valid,data=pcall(function()return getter:InvokeServer()end)
+        if app.requestBusy then return end
+        lastRead=os.clock();check()
+        local getter=findRemote('GetSnapshot')
+        if getter then
+            app.requestBusy=true
+            local values=table.pack(pcall(function()return getter:InvokeServer()end))
+            app.requestBusy=false;check()
+            if readState(values)then return end
+        end
+        -- A mobile client may not receive its Boss Rush view until its UI asks
+        -- for it. Request read-only State, never Start/Fight with unknown state.
+        check()
+        if app.requestBusy then return end
+        app.requestBusy=true
+        local values=table.pack(pcall(function()return remote:InvokeServer('State',nil)end))
         app.requestBusy=false;check()
-        if valid then acceptRushState(data,false)end
+        if readState(values)then return end
+        if h.view then return end -- State may have arrived through BossRushEvent.
+        local response=values[2]
+        if values[1]and response==false then h.syncStatus=tostring(values[3]or'State request rejected')
+        elseif type(response)=='table' and response.ok==false then h.syncStatus=tostring(response.reason or response.message or'State request rejected')
+        elseif not values[1]then h.syncStatus='State request failed: '..tostring(response)
+        else h.syncStatus='State requested — waiting for server reply'end
     end
     local function mutate(name,arg,confirmed)
         local before=h.version
@@ -1833,7 +1868,7 @@ local function runRushLoop()
     while h.enabled do
         check()
         if not h.view then
-            setStatus('Waiting for Boss Rush State');sync(false);task.wait(.1)
+            setStatus(h.syncStatus or 'Requesting initial Boss Rush State');sync(false);task.wait(.1)
         else
             local view=h.view;local run=view.run
             if h.nativeAuto==true or h.nativeAutoRunning==true then
