@@ -2682,3 +2682,65 @@ task.spawn(app.frenzy.tick);drain()
 assert(record.Count==8 and jumps>0,app.frenzy.status)
 app.destroy()
 ''')
+run_case('Explicit-target prompt activation avoids the keyboard E backend while preserving claim confirmation',mock+frenzy_mock,r'''
+local app=env.AnimeDuelScript;app.config.autoFrenzy=true;app.config.frenzyTiming='Each wave'
+local fires=0
+env.fireproximityprompt=function(prompt,duration)
+ fires=fires+1;assert(duration>=.5)
+ prompt:InputHoldBegin();prompt:InputHoldEnd()
+end
+services.VirtualInputManager={SendKeyEvent=function()error('keyboard should not be used with a working targeted prompt')end}
+task.spawn(app.frenzy.tick);drain()
+assert(record.Count==8 and fires==8 and app.frenzy.promptBackend=='Targeted prompt',app.frenzy.status)
+app.destroy()
+''')
+run_case('Targeted prompt success return alone does not falsely confirm a chest reward',mock+frenzy_mock,r'''
+local app=env.AnimeDuelScript;app.config.autoFrenzy=true;app.config.frenzyTiming='Each wave'
+local fires=0;env.fireproximityprompt=function()fires=fires+1 end
+task.spawn(app.frenzy.tick);drain()
+assert(record.Count==0 and app.frenzy.count==0 and fires==3 and app.frenzy.pendingChest)
+app.destroy()
+''')
+run_case('Unsupported targeted prompt operation falls back to normal prompt input',mock+frenzy_mock,r'''
+local app=env.AnimeDuelScript;app.config.autoFrenzy=true;app.config.frenzyTiming='Each wave'
+env.fireproximityprompt=function()error('not supported')end
+task.spawn(app.frenzy.tick);drain()
+assert(record.Count==8 and holds==8,app.frenzy.status)
+app.destroy()
+''')
+low_obstacle_mock=jump_state_mock.replace('Position=self.from,Action=Enum.PathWaypointAction.Jump','Position=self.from')+r'''
+local firstJump
+local originalJump=humanoid.ChangeState
+function humanoid:ChangeState(nextState)firstJump=firstJump or now;return originalJump(self,nextState)end
+local obstacle={CanCollide=true,IsDescendantOf=function()return false end}
+Workspace.Raycast=function(_,origin,direction,params)
+ if jumps==0 and origin.Y<root.Position.Y-.5 then return {Instance=obstacle,Position=vec(root.Position.X+2,origin.Y,0)}end
+end
+'''
+run_case('A low obstacle with headroom triggers a jump before waiting for a stalled route',mock+low_obstacle_mock,r'''
+local app=env.AnimeDuelScript;app.config.autoFrenzy=true;app.config.frenzyTiming='Each wave'
+task.spawn(app.frenzy.tick);drain()
+assert(record.Count==8 and firstJump and firstJump<.5,app.frenzy.status)
+app.destroy()
+''')
+run_case('Unwalkable chest routes are cooled down across collection trips rather than immediately retargeted',mock+frenzy_mock,r'''
+local app=env.AnimeDuelScript;app.config.autoFrenzy=true;app.config.frenzyTiming='Each wave'
+root.Position=vec(-200,0,0)
+services.PathfindingService={CreatePath=function()return {Status='NoPath',ComputeAsync=function()end}end}
+task.spawn(app.frenzy.tick);drain()
+assert(app.frenzy.nextTry>now+20 and app.frenzy.routeRetryAt[promptList[1]]>now)
+local previousMoves=moves;now=app.frenzy.nextTry-.1
+task.spawn(app.frenzy.tick);drain();assert(moves==previousMoves and holds==0)
+app.destroy()
+''')
+run_case('Explicit-target server removal can confirm a nearby chest without a synthetic local Triggered event',mock+missing_count_mock,r'''
+local app=env.AnimeDuelScript;app.config.autoFrenzy=true;app.config.frenzyTiming='Each wave'
+local fires=0
+env.fireproximityprompt=function(prompt,duration)
+ fires=fires+1
+ prompt.IsDescendantOf=function()return false end
+end
+task.spawn(app.frenzy.tick);drain()
+assert(fires==8 and app.frenzy.count==8 and app.frenzy.countSource=='prompt',app.frenzy.status)
+app.destroy()
+''')
