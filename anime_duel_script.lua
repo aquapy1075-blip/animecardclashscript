@@ -725,7 +725,7 @@ local function priorityReason()
     if app.bosses.world or app.bosses.raid then return 'Paused — waiting for World/Raid boss death' end
     local ctx=controller();local p=app.priority
     local capacity,_,free=app.battleSlots();local spare=free>0
-    if app.frenzy.active and (ctx==app.dungeon or ctx==app.rush)then return 'Paused — walking to Treasure Frenzy chests' end
+    if app.frenzy.active and ctx==app.dungeon then return 'Paused — walking to Treasure Frenzy chests' end
     if not spare and ctx~=app.rush and app.rush.enabled and (app.rush.busy or app.rush.inFlight) then return 'Paused — Boss Rush battle in progress' end
     if ctx==app.rush then
         local dr=app.dungeon.view and app.dungeon.view.run
@@ -1914,6 +1914,7 @@ do
     end
     function h.cancel()
         if h.release then pcall(h.release);h.release=nil end
+        if h.triggerConnection then h.triggerConnection:Disconnect();h.triggerConnection=nil end
         stopWalk()
     end
     local function walk(position,range,arrived)
@@ -1931,13 +1932,16 @@ do
             if not ok then return distance<=2 end
             return not hit or (hit.Position-position).Magnitude<=3
         end
-        local totalDeadline=os.clock()+60
-        for attempt=1,4 do
+        local totalDeadline=os.clock()+90
+        local offsets={{0,0},{1,0},{-1,0},{0,1},{0,-1},{.7,.7},{-.7,.7},{.7,-.7}}
+        for attempt=1,8 do
             checkF();stopWalk()
             if (arrived and arrived())or reached()then return true end
             local ok,path=pcall(function()
-                local p=game:GetService('PathfindingService'):CreatePath({AgentRadius=2,AgentHeight=5,AgentCanJump=true,WaypointSpacing=4})
-                p:ComputeAsync(root.Position,position);return p
+                local p=game:GetService('PathfindingService'):CreatePath({AgentRadius=1.75,AgentHeight=5,AgentCanJump=true,WaypointSpacing=3})
+                local offset=offsets[attempt];local radius=math.min(4,range*.65)
+                local destination=attempt==1 and position or Vector3.new(position.X+offset[1]*radius,position.Y,position.Z+offset[2]*radius)
+                p:ComputeAsync(root.Position,destination);return p
             end)
             checkF()
             if ok and path.Status==Enum.PathStatus.Success then
@@ -1953,27 +1957,33 @@ do
                     if blockedAt and blockedAt>=index then replan=true;break end
                     if point.Action==Enum.PathWaypointAction.Jump then humanoid.Jump=true end
                     humanoid:MoveTo(point.Position)
-                    local deadline,lastProgress=os.clock()+7,os.clock()
+                    local deadline,lastProgress=os.clock()+8,os.clock()
+                    local recovered=false
                     local previous=(root.Position-point.Position).Magnitude
-                    while (root.Position-point.Position).Magnitude>3 do
+                    while (root.Position-point.Position).Magnitude>1.25 do
                         sleep(.05)
                         if player.Character~=character or humanoid.Health<=0 or not root.Parent then stopWalk();return false end
                         if (arrived and arrived())or reached()then stopWalk();return true end
                         local distance=(root.Position-point.Position).Magnitude
                         if distance<previous-.5 then lastProgress=os.clock();previous=distance end
-                        if (blockedAt and blockedAt>=index)or os.clock()-lastProgress>1.5 or os.clock()>deadline then replan=true;break end
+                        if os.clock()-lastProgress>1 and not recovered then
+                            h.status='Obstacle detected — jump recovery and path retry';redraw()
+                            humanoid.Jump=true;humanoid:MoveTo(point.Position);recovered=true;lastProgress=os.clock()
+                        elseif (blockedAt and blockedAt>=index)or os.clock()-lastProgress>1.5 or os.clock()>deadline then
+                            replan=true;break
+                        end
                         if os.clock()>totalDeadline then stopWalk();return false end
                     end
                     if replan then break end
                 end
                 stopWalk()
                 if (arrived and arrived())or reached()then return true end
-                h.status='Path blocked — recalculating ('..attempt..'/4)'
+                h.status='Path blocked — recalculating ('..attempt..'/8)'
             else
-                h.status='No walkable path — recalculating ('..attempt..'/4)'
+                h.status='No walkable path — recalculating ('..attempt..'/8)'
             end
             if os.clock()>totalDeadline then return false end
-            sleep(.3)
+            redraw();sleep(.3)
         end
         stopWalk();return false
     end
@@ -2131,6 +2141,78 @@ do
         h.status='Lobby reached; no unopened chests streamed after 25s — retrying later'
         return false
     end
+    local function claimChest(prompt,position,slot,target)
+        local function stillHere(character)
+            local _,root,humanoid=body()
+            return player.Character==character and root and humanoid and humanoid.Health>0
+                and (root.Position-position).Magnitude<=math.min(12,prompt.MaxActivationDistance or 14)
+        end
+        for attempt=1,3 do
+            checkF();sync(true)
+            if h.count>=target then return true end
+            local before=h.count
+            local character=player.Character
+            if not stillHere(character)then
+                if not walk(position,math.min(6,prompt.MaxActivationDistance or 14))then return false,'cannot approach prompt' end
+                character=player.Character
+            end
+            local focused=false;pcall(function()focused=UIS:GetFocusedTextBox()~=nil end)
+            if focused then return false,'text input focused' end
+            stopWalk();sleep(.25)
+            if not stillHere(character)then return false,'character moved out of range' end
+            local triggered=false
+            local triggerConnection
+            if prompt.Triggered then
+                triggerConnection=prompt.Triggered:Connect(function(who)
+                    if who==nil or who==player then triggered=true end
+                end)
+                h.triggerConnection=triggerConnection
+            end
+            h.status='Holding E — chest '..(before+1)..' / '..target..' ('..attempt..'/3)';redraw()
+            local held=false
+            if attempt~=2 then held=pcall(function()
+                local virtual=game:GetService('VirtualInputManager')
+                h.release=function()virtual:SendKeyEvent(false,Enum.KeyCode.E,false,game)end
+                virtual:SendKeyEvent(true,Enum.KeyCode.E,false,game)
+            end)end
+            if not held then
+                if h.release then pcall(h.release);h.release=nil end
+                h.release=function()prompt:InputHoldEnd()end
+                held=pcall(function()prompt:InputHoldBegin()end)
+            end
+            if held then sleep(math.max(.5,prompt.HoldDuration or .5)+.35)end
+            if h.release then pcall(h.release);h.release=nil end
+            local untilAt=os.clock()+8
+            local closedAt
+            local confirmed=false
+            repeat
+                sync(true)
+                if h.count>before then confirmed=true;break end
+                local alive=prompt:IsDescendantOf(Workspace)
+                local closed=not alive or not prompt.Enabled
+                -- Disabled during input is not a reward receipt. For the visual
+                -- fallback require a local trigger plus persistent closure/removal.
+                if held and triggered and stillHere(character)and closed then
+                    closedAt=closedAt or os.clock()
+                    if os.clock()-closedAt>=1.5 then confirmed=true;break end
+                else closedAt=nil end
+                h.status='Waiting for chest claim confirmation ('..attempt..'/3)';redraw()
+                sleep(.25)
+            until os.clock()>untilAt
+            if triggerConnection then triggerConnection:Disconnect();h.triggerConnection=nil end
+            if confirmed then
+                h.opened[prompt]=slot
+                if h.count<=before then
+                    h.localCount=math.max(h.localCount or 0,before)+1
+                    h.count=math.max(h.localCount,h.serverCount or 0);h.countSource='prompt'
+                else h.localCount=math.max(h.localCount or 0,h.count)end
+                return true
+            end
+            h.status='Claim not confirmed — retrying this same chest';redraw()
+            sleep(.5)
+        end
+        return false,'claim not confirmed after 3 holds'
+    end
     local function collect(slot,wave,target)
         sync(true) -- Count is optional: visible chest prompts can confirm opening too.
         if h.count>=target then return end
@@ -2141,7 +2223,7 @@ do
         app.dungeon.needsReenter=true
         if not returnToLobby()then return end
         if not waitForLobbyChests()then return end
-        local untilAt=os.clock()+100
+        local untilAt=os.clock()+240
         local failures=setmetatable({},{__mode='k'})
         while h.count<target and os.clock()<untilAt do
             checkF()
@@ -2161,7 +2243,7 @@ do
                         else
                             filtered.eligible=filtered.eligible+1
                             local d=(root.Position-pos).Magnitude
-                            if not nearest or d<nearest then best=prompt;position=pos;nearest=d end
+                            if prompt==h.pendingChest or ((best==nil or best~=h.pendingChest)and (not nearest or d<nearest))then best=prompt;position=pos;nearest=d end
                         end
                     end
                 end
@@ -2172,59 +2254,18 @@ do
                 return
             end
             h.status='Walking to chest '..(h.count+1)..' / '..target
-            if not walk(position,math.min(10,best.MaxActivationDistance or 14))then failures[best]=true
+            if not walk(position,math.min(6,best.MaxActivationDistance or 14))then
+                failures[best]=true
+                h.status='Route blocked after recovery — trying another reachable chest';redraw()
             else
-                checkF()
-                local _,currentRoot=body()
-                local pos=best.Parent and chest(best)
-                local focused=false;pcall(function()focused=UIS:GetFocusedTextBox()~=nil end)
-                if not pos or not currentRoot or focused or (currentRoot.Position-pos).Magnitude>math.min(14,best.MaxActivationDistance or 14)then failures[best]=true
-                else
-                    sync(true);if h.count>=target then break end
-                    local before=h.count
-                    local heldCharacter=player.Character
-                    h.status='Holding E — chest '..(before+1)..' / '..target
-                    h.release=function()best:InputHoldEnd()end
-                    local held=pcall(function()best:InputHoldBegin()end)
-                    if not held then
-                        held=pcall(function()
-                            local virtual=game:GetService('VirtualInputManager')
-                            h.release=function()virtual:SendKeyEvent(false,Enum.KeyCode.E,false,game)end
-                            virtual:SendKeyEvent(true,Enum.KeyCode.E,false,game)
-                        end)
-                    end
-                    if held then sleep(math.max(.5,best.HoldDuration or .5)+.1)end
-                    pcall(h.release);h.release=nil
-                    local confirm=os.clock()+4
-                    local closedAt
-                    local promptConfirmed=false
-                    repeat
-                        sync(true)
-                        if h.count>before then break end
-                        local _,currentRoot,humanoid=body()
-                        local sameCharacter=player.Character==heldCharacter and currentRoot and humanoid and humanoid.Health>0
-                        local closed=not best:IsDescendantOf(Workspace)or not best.Enabled
-                        -- Do not count merely pressing E. A nearby prompt must stay closed
-                        -- after the completed hold; transient input/UI changes are ignored.
-                        if held and sameCharacter and (currentRoot.Position-position).Magnitude<=18 and closed then
-                            closedAt=closedAt or os.clock()
-                            if os.clock()-closedAt>=.5 then promptConfirmed=true;break end
-                        else closedAt=nil end
-                        sleep(.25)
-                    until os.clock()>confirm
-                    if h.count>before then
-                        h.opened[best]=slot
-                        h.localCount=math.max(h.localCount or 0,h.count)
-                    elseif promptConfirmed then
-                        h.opened[best]=slot
-                        h.localCount=math.max(h.localCount or 0,before)+1
-                        h.count=math.max(h.localCount,h.serverCount or 0)
-                        h.countSource='prompt'
-                    else
-                        failures[best]=true
-                        h.status='Chest did not confirm opening — trying another visible chest'
-                    end
+                local claimed,reason=claimChest(best,position,slot,target)
+                if not claimed then
+                    -- Do not silently skip an unclaimed chest or count a failed hold.
+                    h.status='Chest claim unresolved: '..tostring(reason)..' — collector paused for retry'
+                    h.pendingChest=best
+                    return
                 end
+                h.pendingChest=nil
             end
             sync(false);redraw()
         end
