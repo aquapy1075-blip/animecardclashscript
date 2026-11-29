@@ -2075,3 +2075,149 @@ re.OnClientEvent:Fire('Result',{summary={id=1,cleared=false,wave=1,seconds=12.5}
 assert(#app.rush.history==1 and app.rush.history[1].seconds==12.5)
 app.destroy()
 ''')
+
+slots_mock=r'''
+local bs={OnClientEvent=signal()};local be={OnClientEvent=signal()}
+local attrs={Passes='pass_multi_battle',BattleSeal=true}
+function player:GetAttribute(key)return attrs[key]end
+local oldFind=remotes.FindFirstChild
+remotes.FindFirstChild=function(self,name)
+ if name=='BattleState' then return bs elseif name=='BattleEvent' then return be end
+ return oldFind and oldFind(self,name)
+end
+'''
+run_case('Multi Battle capacity and active lanes permit Dungeon alongside Boss Rush',mock+dungeon_mock+slots_mock,r'''
+local app=env.AnimeDuelScript
+app.rush.enabled=true;app.rush.busy=true
+bs.OnClientEvent:Fire({active=true,battleId='rush',lane=1,mode='bossrush'})
+local capacity,used,free=app.battleSlots();assert(capacity==3 and used==1 and free==2)
+app.config.dungeonWalk=false;app.start('dungeon');drain()
+assert(starts==2 and app.rush.enabled,'Dungeon completes without stopping Rush')
+app.destroy()
+''')
+run_case('Dungeon waits for all battle slots then uses a released lane',mock+dungeon_mock+slots_mock,r'''
+local app=env.AnimeDuelScript;app.config.dungeonWalk=false
+for i=1,3 do bs.OnClientEvent:Fire({active=true,battleId='battle'..i,lane=i,mode='other'..i})end
+assert(select(3,app.battleSlots())==0)
+app.start('dungeon')
+schedule(.5,function()assert(starts==0);be.OnClientEvent:Fire({type='BattleEnd',battleId='battle2'})end)
+drain();assert(starts==2 and app.dungeon.status=='Stopped',app.dungeon.status)
+app.destroy()
+''')
+run_case('Missing battle mode labels do not double count the same occupied lane',mock+slots_mock,r'''
+local app=env.AnimeDuelScript;app.rush.busy=true
+bs.OnClientEvent:Fire({active=true,battleId='r',lane=1})
+local capacity,used,free=app.battleSlots();assert(capacity==3 and used==1 and free==2)
+app.destroy()
+''')
+
+frenzy_mock=r'''
+local vectorMeta={}
+local function vec(x,y,z)return setmetatable({X=x,Y=y,Z=z},vectorMeta)end
+vectorMeta.__sub=function(a,b)return vec(a.X-b.X,a.Y-b.Y,a.Z-b.Z)end
+vectorMeta.__index=function(v,k)if k=='Magnitude'then return math.sqrt(v.X*v.X+v.Y*v.Y+v.Z*v.Z)end end
+local character={};local root={Position=vec(0,0,0),Parent=character}
+setmetatable(root,{__newindex=function(t,k,v)assert(k~='CFrame','chest collection must never teleport');rawset(t,k,v)end})
+local moves=0;local holds=0;local releases=0;local shift=0
+local record={Slot=0,Count=0};local opened={};local rejectChest=false
+local humanoid={Health=100,MoveTo=function(_,pos)moves=moves+1;root.Position=pos end}
+function character:FindFirstChild(name)if name=='HumanoidRootPart'then return root end end
+function character:FindFirstChildOfClass(name)if name=='Humanoid'then return humanoid end end
+player.Character=character
+Workspace.GetServerTimeNow=function()return shift+now end
+Workspace.DescendantAdded=signal()
+local promptList={}
+for i=1,24 do
+ local index=i
+ local part={Position=vec(i*10,0,0),Parent=Workspace,Name='Chest'..i,IsA=function(_,kind)return kind=='BasePart'end}
+ local prompt={Parent=part,Enabled=true,MaxActivationDistance=14,HoldDuration=.5,ObjectText='Treasure Chest',ActionText='Open',Name='OpenChest'}
+ function prompt:IsA(kind)return kind=='ProximityPrompt'end
+ function prompt:IsDescendantOf(parent)return parent==Workspace end
+ function prompt:InputHoldBegin()
+  assert((root.Position-part.Position).Magnitude<=14);assert(env.AnimeDuelScript.frenzy.active,'movement lease required')
+  holds=holds+1
+ end
+ function prompt:InputHoldEnd()
+  releases=releases+1
+  if not opened[index] and not rejectChest then opened[index]=true;record.Count=record.Count+1 end
+ end
+ promptList[#promptList+1]=prompt
+end
+Workspace.GetDescendants=function()return promptList end
+local getter={InvokeServer=function()return {Frenzy=record,Cards={}}end}
+local oldFind=remotes.FindFirstChild
+remotes.FindFirstChild=function(self,name)
+ if name=='GetSnapshot'then return getter end
+ return oldFind and oldFind(self,name)
+end
+'''
+run_case('Frenzy walks, holds prompts and collects eight at each server wave before yielding movement',mock+frenzy_mock,r'''
+local app=env.AnimeDuelScript;app.config.autoFrenzy=true;app.dungeon.enabled=true
+for wave=1,3 do
+ shift=(wave-1)*300
+ task.spawn(app.frenzy.tick);drain()
+ assert(record.Count==wave*8 and not app.frenzy.active and not app.frenzy.worker,app.frenzy.status)
+ assert(app.dungeon.enabled and app.dungeon.needsReenter,'Dungeon toggle and run preserved')
+end
+assert(holds==24 and releases==24 and moves>0)
+shift=900;task.spawn(app.frenzy.tick);drain();assert(holds==24)
+app.destroy()
+''')
+run_case('Frenzy schedule only selects the three waves inside the fifteen-minute window',mock,r'''
+local f=env.AnimeDuelScript.frenzy
+for _,test in ipairs({{0,1,8},{299,1,8},{300,2,16},{600,3,24},{899,3,24}})do
+ local slot,wave,target=f.schedule(3600+test[1]);assert(slot==1 and wave==test[2] and target==test[3])
+end
+assert(f.schedule(4500)==nil)
+env.AnimeDuelScript.destroy()
+''')
+run_case('Frenzy disable releases held input and movement ownership without stopping Dungeon',mock+frenzy_mock,r'''
+local app=env.AnimeDuelScript;app.config.autoFrenzy=true;app.dungeon.enabled=true
+ task.spawn(app.frenzy.tick)
+ schedule(.2,function()app.config.autoFrenzy=false end)
+ drain()
+ assert(not app.frenzy.active and not app.frenzy.worker and app.frenzy.release==nil)
+ assert(app.dungeon.enabled)
+app.destroy()
+''')
+run_case('Frenzy without visible chests releases Dungeon instead of waiting five minutes',mock+frenzy_mock,r'''
+local app=env.AnimeDuelScript;Workspace.GetDescendants=function()return {}end
+app.config.autoFrenzy=true;app.dungeon.enabled=true
+ task.spawn(app.frenzy.tick);drain()
+ assert(holds==0 and not app.frenzy.active and app.dungeon.enabled)
+app.destroy()
+''')
+run_case('Auto chest preference is saved with the existing profile',mock+file_mock,r'''
+local app=env.AnimeDuelScript;app.config.autoFrenzy=true
+assert(app.saveProfile('Chests'));app.config.autoFrenzy=false
+assert(app.loadProfile('Chests')and app.config.autoFrenzy)
+app.destroy()
+''')
+run_case('Frenzy walking lease pauses Dungeon and resumes the same run after collection',mock+dungeon_mock+frenzy_mock,r'''
+local app=env.AnimeDuelScript;app.config.dungeonWalk=false;app.config.autoFrenzy=true
+local original=dr.InvokeServer
+function dr:InvokeServer(name,payload)
+ assert(not app.frenzy.active,'Dungeon cannot send actions or Enter while chest movement owns character')
+ return original(self,name,payload)
+end
+app.start('dungeon')
+schedule(.1,function()app.frenzy.tick()end)
+drain()
+assert(record.Count==8 and starts==2 and app.dungeon.status=='Stopped',app.dungeon.status)
+local entries=0;for _,call in ipairs(dcalls)do if call[1]=='Enter'then entries=entries+1 end end
+assert(entries>=2,'Dungeon re-enters its existing run after walking back')
+app.destroy()
+''')
+run_case('Unconfirmed chest holds do not increase the confirmed chest counter',mock+frenzy_mock,r'''
+local app=env.AnimeDuelScript;app.config.autoFrenzy=true;rejectChest=true
+ task.spawn(app.frenzy.tick);drain()
+ assert(app.frenzy.count==0 and record.Count==0 and not app.frenzy.active)
+ assert(holds<=24,'failed prompts are not spammed repeatedly in the same trip')
+ app.destroy()
+''')
+run_case('Private servers do not interrupt Dungeon to hunt unavailable Frenzy chests',mock+frenzy_mock,r'''
+local app=env.AnimeDuelScript;app.config.autoFrenzy=true;game.PrivateServerId='private'
+ task.spawn(app.frenzy.tick);drain()
+ assert(holds==0 and moves==0 and not app.frenzy.active)
+ app.destroy()
+''')
