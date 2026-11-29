@@ -2527,3 +2527,59 @@ assert(controls.controlsEnabled and enables==1 and not app.frenzy.movementOwned)
 assert(not app.frenzy.release and not app.frenzy.holdConnection and not app.frenzy.triggerConnection)
 app.destroy()
 ''')
+mobile_rush_mock=rush_mock.replace('return {BossRush=raw}','return {}')+r'''
+local stateReads=0
+local originalRush=rr.InvokeServer
+function rr:InvokeServer(name,arg)
+ if name=='State'then stateReads=stateReads+1;local v=rview();v.best=0;return true,v end
+ return originalRush(self,name,arg)
+end
+'''
+run_case('Mobile Boss Rush requests initial State without opening the native UI or sending blind Start',mock+mobile_rush_mock,r'''
+local app=env.AnimeDuelScript;assert(not app.rush.view)
+app.start('rush');drain()
+assert(stateReads>=1 and rstarts==2 and rfights==21,app.rush.status)
+assert(app.rush.status=='Stopped')
+app.destroy()
+''')
+run_case('Mobile existing Boss Rush run is resumed from read-only State instead of restarted',mock+mobile_rush_mock+r'''
+rrun={Id=77,Step=19,Phase='fight',Boons={},Earned=0};raw.Run=rrun
+''',r'''
+local app=env.AnimeDuelScript;app.start('rush')
+schedule(.5,function()app.stop('rush')end);drain()
+assert(stateReads>=1 and rstarts==0 and rfights>0,'existing run must not receive Start')
+assert(rcalls[1][1]=='Fight')
+app.destroy()
+''')
+run_case('Mobile State delivered as an event initializes auto even with only a generic return acknowledgement',mock+rush_mock.replace('return {BossRush=raw}','return {}')+r'''
+local originalRush=rr.InvokeServer
+function rr:InvokeServer(name,arg)
+ if name=='State'then rstate();return {ok=true}end
+ return originalRush(self,name,arg)
+end
+''',r'''
+local app=env.AnimeDuelScript;app.start('rush');drain()
+assert(rstarts==2 and rfights==21,app.rush.status)
+app.destroy()
+''')
+run_case('Rejected initial State never causes a blind Start or Fight',mock+rush_mock.replace('return {BossRush=raw}','return {}')+r'''
+local originalRush=rr.InvokeServer
+function rr:InvokeServer(name,arg)
+ if name=='State'then return false,'State unavailable'end
+ return originalRush(self,name,arg)
+end
+''',r'''
+local app=env.AnimeDuelScript;app.start('rush')
+schedule(3,function()app.stop('rush')end);drain()
+assert(rstarts==0 and rfights==0)
+app.destroy()
+''')
+run_case('Snapshot containing a nested Boss Rush view retains an existing run',mock+rush_mock+r'''
+rrun={Id=9,Step=19,Phase='fight',Boons={},Earned=0}
+function snap:InvokeServer()local v=rview();v.best=20;return true,{BossRush=v}end
+''',r'''
+local app=env.AnimeDuelScript;app.start('rush')
+schedule(.5,function()app.stop('rush')end);drain()
+assert(rstarts==0 and rfights>0,'view format cannot be mistaken for an idle saved record')
+app.destroy()
+''')
