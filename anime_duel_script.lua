@@ -1958,6 +1958,26 @@ do
         w.jumpUntil=os.clock()+.65
         performJump(w)
     end
+    h.routeRetryAt=setmetatable({},{__mode='k'})
+    local function probeObstacle(w)
+        if os.clock()-(w.lastProbe or -math.huge)<.2 then return end
+        w.lastProbe=os.clock()
+        local dx=w.destination.X-w.root.Position.X
+        local dz=w.destination.Z-w.root.Position.Z
+        local length=math.sqrt(dx*dx+dz*dz)
+        if length<2 or os.clock()-(w.lastJump or -math.huge)<.75 then return end
+        pcall(function()
+            local params=RaycastParams.new();params.FilterType=Enum.RaycastFilterType.Exclude
+            params.FilterDescendantsInstances={w.character}
+            local direction=Vector3.new(dx/length*2.5,0,dz/length*2.5)
+            local pos=w.root.Position
+            local low=Workspace:Raycast(Vector3.new(pos.X,pos.Y-1.5,pos.Z),direction,params)
+            if not low or low.Instance.CanCollide==false then return end
+            if w.targetObject and (low.Instance==w.targetObject or low.Instance:IsDescendantOf(w.targetObject))then return end
+            local head=Workspace:Raycast(Vector3.new(pos.X,pos.Y+1,pos.Z),direction,params)
+            if not head then requestJump(w)end
+        end)
+    end
     local motionName='AquaFrenzyWalk_'..tostring(player.UserId)
     function h.acquireMovement()
         if h.movementOwned then return end
@@ -1982,6 +2002,7 @@ do
                     local w=h.walking
                     if not h.active or not w or not w.destination or player.Character~=w.character
                         or not w.root.Parent or w.humanoid.Health<=0 then return end
+                    probeObstacle(w)
                     if w.jumpUntil and os.clock()<w.jumpUntil and os.clock()-(w.lastJump or 0)>.12 then performJump(w)end
                     if not w.atWaypoint and w.reachedCheck and w.reachedCheck()then w.atWaypoint=true end
                     local dx=w.destination.X-w.root.Position.X
@@ -2046,6 +2067,7 @@ do
             return (hit.Position-position).Magnitude<=1
         end
         local totalDeadline=os.clock()+90
+        local stalls=0
         local offsets={{0,0},{1,0},{-1,0},{0,1},{0,-1},{.7,.7},{-.7,.7},{.7,-.7}}
         for attempt=1,8 do
             checkF();stopWalk()
@@ -2063,7 +2085,7 @@ do
                 local waypoints=path:GetWaypoints()
                 local blockedAt
                 if path.Blocked then h.pathConnection=path.Blocked:Connect(function(index)blockedAt=index end)end
-                h.walking={root=root,humanoid=humanoid,character=character}
+                h.walking={root=root,humanoid=humanoid,character=character,targetObject=targetObject}
                 local replan=false
                 for index,point in ipairs(waypoints)do
                     checkF()
@@ -2100,6 +2122,7 @@ do
                         sleep(.05)
                         if player.Character~=character or humanoid.Health<=0 or not root.Parent then stopWalk();return false end
                         if (arrived and arrived())or reached()then stopWalk();return true end
+                        probeObstacle(h.walking)
                         local distance=waypointDistance(point.Position)
                         if distance<previous-.5 then lastProgress=os.clock();previous=distance end
                         if os.clock()-lastProgress>1 and not recovered then
@@ -2116,6 +2139,10 @@ do
                 end
                 stopWalk()
                 if (arrived and arrived())or reached()then return true end
+                if replan then
+                    stalls=stalls+1
+                    if stalls>=3 then h.status='Repeated obstruction — skipping this route for now';return false end
+                end
                 h.status='Path blocked — recalculating ('..attempt..'/8)'
             else
                 h.status=not routeFresh and 'Position changed — discarding old waypoints' or ('No walkable path — recalculating ('..attempt..'/8)')
@@ -2315,7 +2342,14 @@ do
             end
             h.status='Holding E — chest '..(before+1)..' / '..target..' ('..attempt..'/3)';redraw()
             local held=false
-            if attempt~=2 then held=pcall(function()
+            local direct=false
+            local fire=env.fireproximityprompt or fireproximityprompt
+            if type(fire)=='function' then
+                local success,result=pcall(function()return fire(prompt,math.max(.5,tonumber(prompt.HoldDuration)or .5))end)
+                direct=success and result~=false;held=direct
+                if direct then h.promptBackend='Targeted prompt';h.status='Selected chest activated — waiting for claim receipt';redraw()end
+            end
+            if not held and attempt~=2 then held=pcall(function()
                 local virtual=game:GetService('VirtualInputManager')
                 h.release=function()virtual:SendKeyEvent(false,Enum.KeyCode.E,false,game)end
                 local key=prompt.KeyboardKeyCode
@@ -2328,7 +2362,7 @@ do
                 h.release=function()prompt:InputHoldEnd()end
                 held=pcall(function()prompt:InputHoldBegin()end)
             end
-            if held then
+            if held and not direct then
                 local required=math.max(1.5,tonumber(prompt.HoldDuration)or 0)+.35
                 local holdLimit=os.clock()+math.max(5,required+3)
                 repeat
@@ -2349,8 +2383,8 @@ do
                 local alive=prompt:IsDescendantOf(Workspace)
                 local closed=not alive or not prompt.Enabled
                 -- Disabled during input is not a reward receipt. For the visual
-                -- fallback require a local trigger plus persistent closure/removal.
-                if held and triggered and stillHere(character)and closed then
+                -- fallback requires trigger plus closure, or explicit-target removal.
+                if held and (triggered or (direct and not alive))and stillHere(character)and closed then
                     closedAt=closedAt or os.clock()
                     if os.clock()-closedAt>=1.5 then confirmed=true;break end
                 else closedAt=nil end
@@ -2398,7 +2432,10 @@ do
                     elseif reason=='no part'then filtered.noPart=filtered.noPart+1
                     elseif pos then
                         if h.opened[prompt]==slot then filtered.opened=filtered.opened+1
-                        elseif failures[prompt]then filtered.failed=filtered.failed+1
+                        elseif failures[prompt]or os.clock()<(h.routeRetryAt[prompt]or 0)then
+                            filtered.failed=filtered.failed+1
+                            local retry=h.routeRetryAt[prompt]
+                            if retry and retry>os.clock()then h.retryAfter=math.min(h.retryAfter or retry,retry)end
                         else
                             filtered.eligible=filtered.eligible+1
                             local d=(root.Position-pos).Magnitude
@@ -2414,7 +2451,7 @@ do
             end
             h.status='Walking to chest '..(h.count+1)..' / '..target
             if not walk(position,math.min(6,best.MaxActivationDistance or 14),nil,bestTarget)then
-                failures[best]=true
+                failures[best]=true;h.routeRetryAt[best]=os.clock()+90
                 h.status='Route blocked after recovery — trying another reachable chest';redraw()
             else
                 local claimed,reason=claimChest(best,position,slot,target)
@@ -2443,7 +2480,7 @@ do
         if h.count>=target then h.status='Collected '..h.count..' — waiting for next chest wave';return end
         h.worker=true
         local ok,err=pcall(collect,slot,wave,target)
-        h.cancel();h.active=false;h.worker=false;h.nextTry=os.clock()+20
+        h.cancel();h.active=false;h.worker=false;h.nextTry=math.max(os.clock()+20,h.retryAfter or 0);h.retryAfter=nil
         if not ok then
             h.status=tostring(err)=='__FRENZY_STOP__' and (app.config.autoFrenzy and 'Frenzy closed — Dungeon resumes' or 'Off') or ('Chest collection: '..tostring(err))
         end
