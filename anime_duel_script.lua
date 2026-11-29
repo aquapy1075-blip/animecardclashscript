@@ -1933,8 +1933,13 @@ do
         local wave=math.floor(elapsed/300)+1
         return math.floor(now/3600),wave,wave*8
     end
+    local function targetObserved(target)
+        if h.serverKnown then return h.count>=target end
+        return (h.localCount or 0)>=target
+    end
     local function checkF()
         if not app.alive or not app.config.autoFrenzy or app.burrow.enabled then error('__FRENZY_STOP__',0)end
+        if h.readNativeCount then h.readNativeCount(h.count>=24)end
         if h.count>=24 then error('__FRENZY_COMPLETE__',0)end
         local now=clock()
         if not now or not h.schedule(now)then error('__FRENZY_STOP__',0)end
@@ -2368,27 +2373,127 @@ do
         end
         return position,nil,target
     end
+    local historyFile=storage..'/frenzy_history.json'
+    h.history={}
+    local savedHistory=readJson(historyFile)
+    if type(savedHistory)=='table' and savedHistory.version==1 and type(savedHistory.rows)=='table'then
+        local slots={}
+        for _,row in ipairs(savedHistory.rows)do
+            if type(row)=='table' and type(row.slot)=='number' and row.slot%1==0 and not slots[row.slot]then
+                local count=tonumber(row.confirmed)
+                if count and(count~=count or count<0 or count>24 or count%1~=0)then count=nil end
+                h.history[#h.history+1]={slot=row.slot,confirmed=count,observed=math.clamp(tonumber(row.observed)or 0,0,24)}
+                slots[row.slot]=true
+            end
+        end
+        table.sort(h.history,function(a,b)return a.slot>b.slot end)
+        while #h.history>168 do table.remove(h.history)end
+    end
+    function h.recordHistory()
+        if h.slot==nil then return end
+        local row
+        for _,entry in ipairs(h.history)do if entry.slot==h.slot then row=entry;break end end
+        local created=not row
+        if not row then row={slot=h.slot,observed=0};h.history[#h.history+1]=row end
+        local oldCount,oldObserved=row.confirmed,row.observed
+        if h.serverKnown then row.confirmed=h.serverCount or 0 end
+        row.observed=math.max(row.observed or 0,h.localCount or 0)
+        table.sort(h.history,function(a,b)return a.slot>b.slot end)
+        while #h.history>168 do table.remove(h.history)end
+        if created or oldCount~=row.confirmed or oldObserved~=row.observed then
+            h.historySaved=writeJson(historyFile,{version=1,rows=h.history})
+        end
+    end
+    function h.historyTotals()
+        local total,recent,unknown=0,0,0
+        local now=clock()or 0
+        for _,row in ipairs(h.history)do
+            if row.confirmed~=nil then
+                total=total+row.confirmed
+                if row.slot*3600>now-12*3600 then recent=recent+row.confirmed end
+            else unknown=unknown+1 end
+        end
+        return total,recent,unknown
+    end
+    local function resetChestSlot(slot)
+        h.slot=slot;h.count=0;h.localCount=0;h.serverCount=0;h.serverKnown=false;h.countSource='unknown'
+        h.opened=setmetatable({},{__mode='k'});h.openedTargets={};h.visualSeen={};h.tripTargets={}
+    end
+    local lastNativeRead=-math.huge
+    function h.readNativeCount(force)
+        if not force and os.clock()-lastNativeRead<.5 then return false end
+        lastNativeRead=os.clock()
+        local now=clock();if not now or now%3600>=900 then return false end
+        local ok,objects=pcall(function()return playerGui:GetDescendants()end)
+        if not ok then return false end
+        local function own(obj)return app.Root and obj:IsDescendantOf(app.Root)end
+        local function visible(obj)
+            local node=obj
+            while node and node~=playerGui do
+                if node:IsA('ScreenGui')and node.Enabled==false then return false end
+                if node:IsA('GuiObject')and node.Visible==false then return false end
+                node=node.Parent
+            end
+            return true
+        end
+        local scopes={}
+        for _,obj in ipairs(objects)do
+            if not own(obj)and visible(obj)and(obj:IsA('TextLabel')or obj:IsA('TextButton'))then
+                local text=tostring(obj.Text):gsub('<.->',''):lower()
+                if text:find('treasure frenzy',1,true)or text:find('treasure hunter',1,true)then
+                    if obj.Parent then scopes[obj.Parent]=true end
+                    if obj.Parent and obj.Parent.Parent and obj.Parent.Parent~=playerGui then scopes[obj.Parent.Parent]=true end
+                end
+            end
+        end
+        local found
+        for _,obj in ipairs(objects)do
+            if not own(obj)and visible(obj)and(obj:IsA('TextLabel')or obj:IsA('TextButton'))then
+                local scoped=false;local node=obj
+                while node and node~=playerGui do
+                    local name=node.Name:lower()
+                    if scopes[node]or name:find('frenzy',1,true)or name:find('treasurehunter',1,true)or name:find('treasure hunter',1,true)then scoped=true;break end
+                    node=node.Parent
+                end
+                if scoped then
+                    local text=tostring(obj.Text):gsub('<.->','')
+                    local count=tonumber(text:match('(%d+)%s*/%s*24%f[%D]'))
+                    if count and count>=0 and count<=24 then
+                        if found~=nil and found~=count then return false end
+                        found=count
+                    end
+                end
+            end
+        end
+        if found==nil then return false end
+        local slot=math.floor(now/3600)
+        if h.slot~=slot then resetChestSlot(slot)end
+        h.guiSlot=slot;h.guiCount=found;h.guiAt=now
+        h.serverCount=found;h.count=found;h.serverKnown=true;h.countSource='game UI'
+        h.recordHistory();return true
+    end
     local lastRead=-math.huge
     function h.acceptSnapshot(data,explicit)
         if type(data)~='table' then return false end
         local record=data.Frenzy or data.frenzy
         if type(record)~='table' and explicit then record=data end
+        if type(record)=='table' then record=record.state or record.view or record end
         if type(record)~='table' then return false end
-        local now=clock();local slot=now and h.schedule(now)
+        local now=clock();local slot=now and now%3600<900 and math.floor(now/3600)or nil
         if slot==nil then return false end
         local recordSlot=record.Slot or record.slot
         if recordSlot~=nil and recordSlot~=slot then return false end
         local count=tonumber(record.Count or record.count)
         if not count or count~=count or count<0 or count>24 or count%1~=0 then return false end
-        if h.slot~=slot then h.slot=slot;h.count=0;h.localCount=0;h.serverCount=0;h.opened=setmetatable({},{__mode='k'})end
+        if h.slot~=slot then resetChestSlot(slot)end
         h.serverCount=math.max(h.serverCount or 0,count)
-        h.count=math.max(h.localCount or 0,h.serverCount)
-        h.countSource=h.serverCount>=(h.localCount or 0)and 'server' or 'prompt'
+        h.count=h.serverCount;h.serverKnown=true;h.countSource='server'
+        if not h.readNativeCount(true)then h.recordHistory()end
         return true
     end
     local frenzyEvent=findRemote('FrenzyEvent')
     if frenzyEvent and frenzyEvent.OnClientEvent then track(frenzyEvent.OnClientEvent,function(kind,data)
-        if kind=='State' then h.acceptSnapshot(data,true)end
+        if kind=='State' or(type(data)=='table' and(data.Slot~=nil or data.slot~=nil))then h.acceptSnapshot(data,true)end
     end)end
     local function sync(force)
         if not force and os.clock()-lastRead<1 then return false end
@@ -2491,6 +2596,8 @@ do
         return false
     end
     local function claimChest(prompt,position,slot,target)
+        local _,_,claimTarget=chest(prompt)
+        claimTarget=claimTarget or prompt.Parent or prompt
         local function stillHere(character)
             local _,root,humanoid=body()
             return player.Character==character and root and humanoid and humanoid.Health>0
@@ -2498,7 +2605,7 @@ do
         end
         for attempt=1,3 do
             checkF();sync(true)
-            if h.count>=target then return true end
+            if targetObserved(target)then return true end
             local before=h.count
             local character=player.Character
             if not stillHere(character)then
@@ -2579,11 +2686,16 @@ do
             until os.clock()>untilAt
             if triggerConnection then triggerConnection:Disconnect();h.triggerConnection=nil end
             if confirmed then
-                h.opened[prompt]=slot
-                if h.count<=before then
-                    h.localCount=math.max(h.localCount or 0,before)+1
-                    h.count=math.max(h.localCount,h.serverCount or 0);h.countSource='prompt'
-                else h.localCount=math.max(h.localCount or 0,h.count)end
+                local chestTarget=claimTarget
+                h.openedTargets=h.openedTargets or {};h.visualSeen=h.visualSeen or {};h.tripTargets=h.tripTargets or {}
+                h.tripTargets[chestTarget]=true
+                if h.count>before then h.opened[prompt]=slot;h.openedTargets[chestTarget]=slot end
+                if not h.visualSeen[chestTarget]then
+                    h.visualSeen[chestTarget]=true;h.localCount=math.min(24,(h.localCount or 0)+1)
+                end
+                -- A closed/triggered prompt is an observation, not proof that the
+                -- reward was awarded. Only the server count drives totals and 24/24.
+                h.recordHistory()
                 return true
             end
             h.status='Claim not confirmed — retrying this same chest';redraw()
@@ -2596,8 +2708,10 @@ do
         return false,'claim not confirmed after 3 holds'
     end
     local function collect(slot,wave,target)
-        sync(true) -- Count is optional: visible chest prompts can confirm opening too.
-        if h.count>=target then return end
+        sync(true)
+        h.tripTargets={}
+        h.recordHistory()
+        if targetObserved(target)then return end
         h.active=true;h.status='Waiting for Dungeon movement to finish'
         local deadline=os.clock()+15
         -- Existing fights can finish; no new Dungeon movement while active.
@@ -2608,7 +2722,7 @@ do
         if not waitForLobbyChests()then return end
         local untilAt=os.clock()+240
         local failures=setmetatable({},{__mode='k'})
-        while h.count<target and os.clock()<untilAt do
+        while not targetObserved(target)and os.clock()<untilAt do
             checkF()
             scanPrompts()
             local _,root=body();if not root then h.status='Waiting for character';return end
@@ -2621,7 +2735,7 @@ do
                     if reason=='disabled'then filtered.disabled=filtered.disabled+1
                     elseif reason=='no part'then filtered.noPart=filtered.noPart+1
                     elseif pos then
-                        if h.opened[prompt]==slot then filtered.opened=filtered.opened+1
+                        if h.opened[prompt]==slot or(h.openedTargets and h.openedTargets[targetObject]==slot)or h.tripTargets[targetObject]then filtered.opened=filtered.opened+1
                         elseif failures[prompt]or (app.config.frenzyMovement=='Walk'and os.clock()<(h.routeRetryAt[prompt]or 0))then
                             filtered.failed=filtered.failed+1
                             local retry=h.routeRetryAt[prompt]
@@ -2659,10 +2773,11 @@ do
             end
             sync(false);redraw()
         end
-        h.status=h.count>=target and ('Opened '..h.count..' / '..target..(h.countSource=='prompt' and ' (prompt confirmed)' or '')..' — Dungeon resumes')or'Collection window ended — Dungeon resumes'
+        h.status=h.serverKnown and h.count>=target and ('Server confirmed '..h.count..' / '..target..' — Dungeon resumes')or targetObserved(target)and ('Observed '..h.localCount..' prompt receipts; awaiting game count — Dungeon resumes')or'Collection window ended — Dungeon resumes'
     end
     function h.tick()
         if not app.alive or h.worker then return end
+        h.readNativeCount(true)
         if app.burrow.enabled then h.status='Paused — underground visibility test';return end
         if not app.config.autoFrenzy then h.status='Off';return end
         if type(game.PrivateServerId)=='string' and game.PrivateServerId~='' then h.status='Treasure Frenzy needs a public server';return end
@@ -2671,9 +2786,12 @@ do
         if not slot then h.status=now and now%3600<600 and app.config.frenzyTiming=='After xx:10' and 'Waiting for xx:10 lobby collection' or 'Waiting for next Treasure Frenzy';return end
         if h.wave~=wave or h.slot~=slot then h.nextTry=0;h.wave=wave end
         if os.clock()<h.nextTry then return end
-        if h.slot~=slot then h.slot=slot;h.count=0;h.localCount=0;h.serverCount=0;h.countSource=nil;h.opened=setmetatable({},{__mode='k'})end
+        if h.slot~=slot then resetChestSlot(slot)end
         if h.count>=24 then h.status='Collected 24/24 — waiting for next hourly Frenzy';return end
-        if h.count>=target then h.status='Collected '..h.count..' — waiting for next chest wave';return end
+        if targetObserved(target)then
+            h.status=h.serverKnown and ('Collected '..h.count..' — waiting for next chest wave')or('Observed '..h.localCount..' prompt receipts; server count unavailable')
+            return
+        end
         h.worker=true
         local ok,err=pcall(collect,slot,wave,target)
         h.cancel();h.active=false;h.worker=false;h.nextTry=math.max(os.clock()+20,h.retryAfter or 0);h.retryAfter=nil
@@ -2684,7 +2802,7 @@ do
     end
     function h.monitor()
         if not app.alive then return end
-        h.tick();redraw()
+        h.readNativeCount(false);h.tick();redraw()
         if app.alive then task.delay(1,h.monitor)end
     end
 end
@@ -3051,7 +3169,7 @@ local body=make('Frame',main,{
 local selectedTab='Boss'
 local navButtons={}
 local tabPages={}
-local tabNames={'Boss','Dungeon','Boss Rush','Hardcore','Hunt','Config','Settings'}
+local tabNames={'Boss','Dungeon','Boss Rush','Frenzy','Hardcore','Hunt','Config','Settings'}
 for i,name in ipairs(tabNames) do
     local tab=uiButton(sidebar,name,UDim2.new(1,-20,0,39))
     tab.Name='Nav'..name;tab.TextSize=15;tab.Font=Enum.Font.GothamMedium
@@ -3708,14 +3826,19 @@ section('Settings','Server')
 addAction('Settings','Rejoin server','REJOIN',ctx.rejoinServer)
 addToggle('Settings','Anti-AFK','antiAfk')
 addToggle('Settings','Auto execute after hop','autoExecuteOnHop')
-section('Settings','Treasure Frenzy')
-addToggle('Settings','Auto collect chests','autoFrenzy')
-addDropdown('Settings','Chest movement','frenzyMovement',{'Walk','Underground (11)'})
-addToggle('Settings','Dash on clear paths (Q)','frenzyDash')
-addDropdown('Settings','Chest collection time','frenzyTiming',{'After xx:10','Each wave'})
-local frenzyLive=addStatus('Settings','Chest collection','Off')
-addToggle('Settings','Underground visibility test (11 studs)','ManualUnderground')
-local burrowLive=addStatus('Settings','Underground test','Off')
+section('Frenzy','Treasure Frenzy')
+addToggle('Frenzy','Auto collect chests','autoFrenzy')
+addDropdown('Frenzy','Chest movement','frenzyMovement',{'Walk','Underground (11)'})
+addToggle('Frenzy','Dash on clear paths (Q)','frenzyDash')
+addDropdown('Frenzy','Chest collection time','frenzyTiming',{'After xx:10','Each wave'})
+local frenzyLive=addStatus('Frenzy','Chest collection','Off')
+addToggle('Frenzy','Underground visibility test (11 studs)','ManualUnderground')
+local burrowLive=addStatus('Frenzy','Underground test','Off')
+local frenzyCount=addStatus('Frenzy','Current hourly event','Waiting for server count')
+section('Frenzy','History')
+local frenzyTotals=addStatus('Frenzy','Confirmed totals','0')
+local frenzyHistory={}
+for i=1,12 do frenzyHistory[i]=addStatus('Frenzy','Event #'..i,i==1 and 'No recorded events yet' or '--')end
 section('Settings','Realm potions')
 addToggle('Settings','Auto Realm potion','autoRealm')
 addDropdown('Settings','Realm potion','realmPotion',{'Random','Ice','Flame','Hunter','Kimetsu','TYBW','Dragon'})
@@ -4019,6 +4142,18 @@ local function refreshOverview()
     showStatus(priorityLive,ctx.app.priority.status)
     showStatus(burrowLive,app.burrow.status)
     showStatus(frenzyLive,app.frenzy.status)
+    local f=app.frenzy
+    showStatus(frenzyCount,(f.serverKnown and (f.count..' / 24 confirmed by server')or'Server count unavailable')..' / '..tostring(f.localCount or 0)..' prompt receipts (estimate)')
+    local total,recent,unknown=f.historyTotals()
+    showStatus(frenzyTotals,total..' recorded / '..recent..' in last 12h / '..unknown..' events without server count'..(f.historySaved==false and ' / Session only: file storage unavailable' or ''))
+    for i,label in ipairs(frenzyHistory)do
+        local item=f.history[i]
+        label.Parent.Visible=item~=nil or i==1
+        if item then
+            local stamp=os.date('!%d/%m %H:%M',item.slot*3600+7*3600)..' VN'
+            showStatus(label,stamp..' / '..(item.confirmed~=nil and (item.confirmed..' / 24 confirmed')or'Unknown server count')..' / '..item.observed..' prompt receipts')
+        else showStatus(label,i==1 and 'No recorded events yet' or '--')end
+    end
     local capacity,used,free=app.battleSlots()
     showStatus(slotsLive,used..' / '..capacity..' busy · '..free..' free')
     showStatus(realmLive,app.realm.status)
