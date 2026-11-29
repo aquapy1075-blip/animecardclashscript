@@ -2744,3 +2744,57 @@ task.spawn(app.frenzy.tick);drain()
 assert(fires==8 and app.frenzy.count==8 and app.frenzy.countSource=='prompt',app.frenzy.status)
 app.destroy()
 ''')
+underground_mock=frenzy_mock+r'''
+CFrame={new=function(x,y,z)return {Position=vec(x,y,z)}end}
+local surfaceFrame=CFrame.new(0,0,0);local currentFrame=surfaceFrame
+local teleports={}
+setmetatable(root,{
+ __index=function(_,key)if key=='CFrame'then return currentFrame end end,
+ __newindex=function(t,key,value)
+  if key=='CFrame'then currentFrame=value;rawset(t,'Position',value.Position);teleports[#teleports+1]=value.Position
+  else rawset(t,key,value)end
+ end,
+})
+services.PathfindingService={CreatePath=function()error('underground mode must not pathfind to chests')end}
+'''
+run_case('Experimental underground mode teleports 11 studs below each prompt, confirms claims and restores the lobby position',mock+underground_mock,r'''
+local app=env.AnimeDuelScript;app.config.autoFrenzy=true;app.config.frenzyTiming='Each wave';app.config.frenzyMovement='Underground (11)'
+local opens=0
+env.fireproximityprompt=function(prompt,duration)
+ opens=opens+1
+ local pos=prompt.Parent.Position
+ assert(root.Position.X==pos.X and root.Position.Z==pos.Z and math.abs(root.Position.Y-(pos.Y-11))<.01)
+ assert((root.Position-pos).Magnitude<=14)
+ prompt:InputHoldBegin();prompt:InputHoldEnd()
+end
+task.spawn(app.frenzy.tick);drain()
+assert(record.Count==8 and opens==8 and #teleports>=8,app.frenzy.status)
+assert(not app.frenzy.underground and root.CFrame==surfaceFrame,'restore surface after collection')
+assert(not app.frenzy.active and not app.frenzy.motionService)
+app.destroy()
+''')
+run_case('Underground test does not count rejected claims and restores surface before yielding Dungeon',mock+underground_mock,r'''
+local app=env.AnimeDuelScript;app.config.autoFrenzy=true;app.config.frenzyTiming='Each wave';app.config.frenzyMovement='Underground (11)'
+app.dungeon.enabled=true
+env.fireproximityprompt=function()end
+task.spawn(app.frenzy.tick);drain()
+assert(record.Count==0 and app.frenzy.count==0)
+assert(app.frenzy.status:find('11-stud depth',1,true),app.frenzy.status)
+assert(root.CFrame==surfaceFrame and app.dungeon.enabled and not app.frenzy.underground)
+app.destroy()
+''')
+run_case('Cancelling the underground test restores the original surface and stops position maintenance',mock+underground_mock,r'''
+local app=env.AnimeDuelScript;app.config.autoFrenzy=true;app.config.frenzyTiming='Each wave';app.config.frenzyMovement='Underground (11)'
+task.spawn(app.frenzy.tick)
+schedule(.3,function()app.config.autoFrenzy=false end);drain()
+assert(root.CFrame==surfaceFrame and not app.frenzy.underground and not app.frenzy.worker)
+local previous=#teleports;now=now+1;assert(#teleports==previous)
+app.destroy()
+''')
+run_case('Underground choice persists in profiles without changing the default walking mode',mock+file_mock,r'''
+local app=env.AnimeDuelScript;assert(app.config.frenzyMovement=='Walk')
+app.config.frenzyMovement='Underground (11)';assert(app.saveProfile('Below'))
+app.config.frenzyMovement='Walk';assert(app.loadProfile('Below'))
+assert(app.config.frenzyMovement=='Underground (11)')
+app.destroy()
+''')
