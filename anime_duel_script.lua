@@ -594,6 +594,7 @@ local function loadRiftConfig()
     return riftConfig
 end
 local function acceptPrioritySnapshot(snapshot)
+    if app.frenzy and app.frenzy.acceptSnapshot then app.frenzy.acceptSnapshot(snapshot,false)end
     acceptRushState(snapshot,false)
     acceptHuntState(snapshot,false)
     if type(snapshot)~='table' then return end
@@ -1963,24 +1964,48 @@ do
         return match and position or nil
     end
     local lastRead=-math.huge
+    function h.acceptSnapshot(data,explicit)
+        if type(data)~='table' then return false end
+        local record=data.Frenzy or data.frenzy
+        if type(record)~='table' and explicit then record=data end
+        if type(record)~='table' then return false end
+        local now=clock();local slot=now and h.schedule(now)
+        if slot==nil then return false end
+        local recordSlot=record.Slot or record.slot
+        if recordSlot~=nil and recordSlot~=slot then return false end
+        local count=tonumber(record.Count or record.count)
+        if not count or count~=count or count<0 or count>24 or count%1~=0 then return false end
+        if h.slot~=slot then h.slot=slot;h.count=0;h.localCount=0;h.serverCount=0;h.opened=setmetatable({},{__mode='k'})end
+        h.serverCount=math.max(h.serverCount or 0,count)
+        h.count=math.max(h.localCount or 0,h.serverCount)
+        h.countSource=h.serverCount>=(h.localCount or 0)and 'server' or 'prompt'
+        return true
+    end
+    local frenzyEvent=findRemote('FrenzyEvent')
+    if frenzyEvent and frenzyEvent.OnClientEvent then track(frenzyEvent.OnClientEvent,function(kind,data)
+        if kind=='State' then h.acceptSnapshot(data,true)end
+    end)end
     local function sync(force)
         if not force and os.clock()-lastRead<1 then return false end
         if app.requestBusy then return false end
         local getter=findRemote('GetSnapshot');if not getter then return false end
         app.requestBusy=true;lastRead=os.clock()
-        local ok,data=pcall(function()return getter:InvokeServer()end)
+        local values=table.pack(pcall(function()return getter:InvokeServer()end))
         app.requestBusy=false;checkF()
-        local record=ok and type(data)=='table' and data.Frenzy
-        if type(record)~='table' then
-            if ok and type(data)=='table' and type(data.Cards)=='table' and record==nil then h.count=0;return true end
-            return false
+        if not values[1]then return false end
+        for i=2,values.n do
+            local data=values[i]
+            if h.acceptSnapshot(data,false)then return true end
+            if type(data)=='table' then
+                for _,key in ipairs({'state','view','snapshot'})do
+                    if h.acceptSnapshot(data[key],false)then return true end
+                end
+            end
         end
-        local slot=h.schedule(clock())
-        h.count=record.Slot==slot and math.max(0,math.floor(tonumber(record.Count)or 0))or 0
-        return true
+        return false
     end
     local function collect(slot,wave,target)
-        if not sync(true)then h.status='Waiting for Frenzy chest count';return end
+        sync(true) -- Count is optional: visible chest prompts can confirm opening too.
         if h.count>=target then return end
         h.active=true;h.status='Waiting for Dungeon movement to finish'
         local deadline=os.clock()+15
@@ -2028,7 +2053,9 @@ do
                 local focused=false;pcall(function()focused=UIS:GetFocusedTextBox()~=nil end)
                 if not pos or not currentRoot or focused or (currentRoot.Position-pos).Magnitude>math.min(14,best.MaxActivationDistance or 14)then failures[best]=true
                 else
-                    sync(true);local before=h.count
+                    sync(true);if h.count>=target then break end
+                    local before=h.count
+                    local heldCharacter=player.Character
                     h.status='Holding E — chest '..(before+1)..' / '..target
                     h.release=function()best:InputHoldEnd()end
                     local held=pcall(function()best:InputHoldBegin()end)
@@ -2042,13 +2069,39 @@ do
                     if held then sleep(math.max(.5,best.HoldDuration or .5)+.1)end
                     pcall(h.release);h.release=nil
                     local confirm=os.clock()+4
-                    repeat sync(true);if h.count>before then break end;sleep(.25)until os.clock()>confirm
-                    if h.count>before then h.opened[best]=slot else failures[best]=true end
+                    local closedAt
+                    local promptConfirmed=false
+                    repeat
+                        sync(true)
+                        if h.count>before then break end
+                        local _,currentRoot,humanoid=body()
+                        local sameCharacter=player.Character==heldCharacter and currentRoot and humanoid and humanoid.Health>0
+                        local closed=not best:IsDescendantOf(Workspace)or not best.Enabled
+                        -- Do not count merely pressing E. A nearby prompt must stay closed
+                        -- after the completed hold; transient input/UI changes are ignored.
+                        if held and sameCharacter and (currentRoot.Position-position).Magnitude<=18 and closed then
+                            closedAt=closedAt or os.clock()
+                            if os.clock()-closedAt>=.5 then promptConfirmed=true;break end
+                        else closedAt=nil end
+                        sleep(.25)
+                    until os.clock()>confirm
+                    if h.count>before then
+                        h.opened[best]=slot
+                        h.localCount=math.max(h.localCount or 0,h.count)
+                    elseif promptConfirmed then
+                        h.opened[best]=slot
+                        h.localCount=math.max(h.localCount or 0,before)+1
+                        h.count=math.max(h.localCount,h.serverCount or 0)
+                        h.countSource='prompt'
+                    else
+                        failures[best]=true
+                        h.status='Chest did not confirm opening — trying another visible chest'
+                    end
                 end
             end
             sync(false);redraw()
         end
-        h.status=h.count>=target and ('Collected '..h.count..' / '..target..' — Dungeon resumes')or'Collection window ended — Dungeon resumes'
+        h.status=h.count>=target and ('Opened '..h.count..' / '..target..(h.countSource=='prompt' and ' (prompt confirmed)' or '')..' — Dungeon resumes')or'Collection window ended — Dungeon resumes'
     end
     function h.tick()
         if not app.alive or h.worker then return end
@@ -2059,7 +2112,7 @@ do
         if not slot then h.status='Waiting for next Treasure Frenzy';return end
         if h.wave~=wave or h.slot~=slot then h.nextTry=0;h.wave=wave end
         if os.clock()<h.nextTry then return end
-        if h.slot~=slot then h.slot=slot;h.count=0;h.opened=setmetatable({},{__mode='k'})end
+        if h.slot~=slot then h.slot=slot;h.count=0;h.localCount=0;h.serverCount=0;h.countSource=nil;h.opened=setmetatable({},{__mode='k'})end
         if h.count>=target then h.status='Collected '..h.count..' — waiting for next chest wave';return end
         h.worker=true
         local ok,err=pcall(collect,slot,wave,target)
