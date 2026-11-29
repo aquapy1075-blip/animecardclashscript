@@ -2117,6 +2117,9 @@ local vectorMeta={}
 local function vec(x,y,z)return setmetatable({X=x,Y=y,Z=z},vectorMeta)end
 vectorMeta.__sub=function(a,b)return vec(a.X-b.X,a.Y-b.Y,a.Z-b.Z)end
 vectorMeta.__index=function(v,k)if k=='Magnitude'then return math.sqrt(v.X*v.X+v.Y*v.Y+v.Z*v.Z)end end
+Vector3={new=vec}
+RaycastParams={new=function()return {}end}
+Workspace.Raycast=function()return nil end
 local character={};local root={Position=vec(0,0,0),Parent=character}
 setmetatable(root,{__newindex=function(t,k,v)assert(k~='CFrame','chest collection must never teleport');rawset(t,k,v)end})
 local moves=0;local holds=0;local releases=0;local shift=0
@@ -2131,7 +2134,7 @@ local promptList={}
 for i=1,24 do
  local index=i
  local part={Position=vec(i*10,0,0),Parent=Workspace,Name='Chest'..i,IsA=function(_,kind)return kind=='BasePart'end}
- local prompt={Parent=part,Enabled=true,MaxActivationDistance=14,HoldDuration=.5,ObjectText='Treasure Chest',ActionText='Open',Name='OpenChest'}
+ local prompt={Parent=part,Enabled=true,MaxActivationDistance=14,HoldDuration=.5,ObjectText='Treasure Chest',ActionText='Open',Name='OpenChest',Triggered=signal()}
  function prompt:IsA(kind)return kind=='ProximityPrompt'end
  function prompt:IsDescendantOf(parent)return parent==Workspace end
  function prompt:InputHoldBegin()
@@ -2140,7 +2143,7 @@ for i=1,24 do
  end
  function prompt:InputHoldEnd()
   releases=releases+1
-  if not opened[index] and not rejectChest then opened[index]=true;record.Count=record.Count+1 end
+  if not opened[index] and not rejectChest then opened[index]=true;record.Count=record.Count+1;self.Triggered:Fire(player)end
  end
  promptList[#promptList+1]=prompt
 end
@@ -2371,5 +2374,73 @@ services.PathfindingService={CreatePath=function()return {Status='NoPath',Comput
 task.spawn(app.frenzy.tick);drain()
 assert(app.frenzy.scanState.failed==24 and app.frenzy.scanState.eligible==0)
 assert(app.frenzy.status:find('24 unreachable',1,true),app.frenzy.status)
+app.destroy()
+''')
+run_case('Boss Rush keeps progressing while Frenzy owns only Dungeon movement',mock+rush_mock,r'''
+local app=env.AnimeDuelScript;app.frenzy.active=true
+app.start('rush')
+schedule(20,function()app.frenzy.active=false end);drain()
+assert(rstarts==2 and rfights==21)
+assert(rcalls[1].at<1,'Frenzy must not pause Rush until collection ends')
+app.destroy()
+''')
+retry_chest_mock=frenzy_mock+r'''
+local claimOrder={};local firstMiss=true
+for index,prompt in ipairs(promptList)do
+ local begin=prompt.InputHoldBegin
+ function prompt:InputHoldBegin()claimOrder[#claimOrder+1]=index;return begin(self)end
+end
+local firstEnd=promptList[1].InputHoldEnd
+promptList[1].InputHoldEnd=function(self)
+ if firstMiss then firstMiss=false;releases=releases+1;return end
+ return firstEnd(self)
+end
+'''
+run_case('A missed chest hold retries the same prompt before choosing a different chest',mock+retry_chest_mock,r'''
+local app=env.AnimeDuelScript;app.config.autoFrenzy=true;app.config.frenzyTiming='Each wave'
+task.spawn(app.frenzy.tick);drain()
+assert(record.Count==8 and holds==9,app.frenzy.status)
+assert(claimOrder[1]==1 and claimOrder[2]==1 and claimOrder[3]~=1,'do not abandon first unclaimed chest')
+app.destroy()
+''')
+false_disable_mock=missing_count_mock+r'''
+for _,prompt in ipairs(promptList)do
+ function prompt:InputHoldBegin()holds=holds+1;self.Enabled=false end
+ function prompt:InputHoldEnd()releases=releases+1;self.Enabled=true end
+end
+'''
+run_case('Transient prompt disable during input is not accepted as a claimed reward',mock+false_disable_mock,r'''
+local app=env.AnimeDuelScript;app.config.autoFrenzy=true;app.config.frenzyTiming='Each wave'
+task.spawn(app.frenzy.tick);drain()
+assert(app.frenzy.count==0 and holds==3 and app.frenzy.pendingChest)
+assert(not app.frenzy.opened[promptList[1]] and not app.frenzy.triggerConnection)
+assert(app.frenzy.status:find('claim unresolved',1,true),app.frenzy.status)
+app.destroy()
+''')
+delayed_claim_mock=frenzy_mock+r'''
+for _,prompt in ipairs(promptList)do
+ local finish=prompt.InputHoldEnd
+ function prompt:InputHoldEnd()schedule(5,function()finish(self)end)end
+end
+'''
+run_case('Chest walker stays until a delayed server claim arrives before selecting the next chest',mock+delayed_claim_mock,r'''
+local app=env.AnimeDuelScript;app.config.autoFrenzy=true;app.config.frenzyTiming='Each wave'
+task.spawn(app.frenzy.tick);drain()
+assert(record.Count==8 and holds==8,'do not retry a still-pending accepted claim')
+assert(app.frenzy.count==8 and not app.frenzy.triggerConnection)
+app.destroy()
+''')
+jump_recovery_mock=frenzy_mock+r'''
+local stuck=true
+local originalMove=humanoid.MoveTo
+function humanoid:MoveTo(pos)
+ if stuck and (pos-root.Position).Magnitude>1 and not self.Jump then moves=moves+1;return end
+ stuck=false;return originalMove(self,pos)
+end
+'''
+run_case('Walker recovers from an obstacle stall even when Path.Blocked never fires',mock+jump_recovery_mock,r'''
+local app=env.AnimeDuelScript;app.config.autoFrenzy=true;app.config.frenzyTiming='Each wave'
+task.spawn(app.frenzy.tick);drain()
+assert(humanoid.Jump and record.Count==8 and not app.frenzy.walking,app.frenzy.status)
 app.destroy()
 ''')
