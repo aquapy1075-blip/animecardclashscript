@@ -2033,3 +2033,45 @@ assert(rstarts==1 and rfights==1 and #rpicks==0)
 assert(not app.rush.enabled and not app.rush.worker)
 app.destroy()
 ''')
+run_case('Boss Rush history records exact server duration and deduplicates repeated Result events',mock+rush_mock,r'''
+local app=env.AnimeDuelScript
+re.OnClientEvent:Fire('State',{marks=0,run={id=7,step=21,phase='fight',fighting=true}})
+local result={summary={id=7,cleared=true,wave=20,seconds=54.32,earned=1168}}
+re.OnClientEvent:Fire('Result',result);re.OnClientEvent:Fire('Result',result)
+assert(#app.rush.history==1 and app.rush.history[1].seconds==54.32)
+assert(app.rush.history[1].cleared and app.rush.history[1].earned==1168)
+local found=false
+for _,o in ipairs(objects)do if type(o.Text)=='string' and o.Text:find('CLEAR / 0m 54.3s',1,true)then found=true end end
+assert(found,'history duration rendered in Boss Rush tab')
+app.destroy()
+''')
+run_case('Late Boss Rush summary after terminal State records history without clearing a newer run',mock+rush_mock,r'''
+local app=env.AnimeDuelScript
+re.OnClientEvent:Fire('State',{marks=0,run={id=1,step=21,phase='fight'}})
+re.OnClientEvent:Fire('State',{marks=0})
+re.OnClientEvent:Fire('State',{marks=0,run={id=2,step=1,phase='fight'}})
+re.OnClientEvent:Fire('Result',{summary={id=1,cleared=true,wave=20,seconds=60,earned=1000}})
+assert(app.rush.view.run.id==2 and #app.rush.history==1 and app.rush.history[1].seconds==60)
+app.destroy()
+''')
+run_case('Boss Rush history keeps newest ten, includes defeats and refuses unrelated summaries',mock+rush_mock,r'''
+local app=env.AnimeDuelScript
+re.OnClientEvent:Fire('Result',{summary={id=100,cleared=true,wave=20,seconds=2}})
+assert(#app.rush.history==0)
+for i=1,12 do
+ re.OnClientEvent:Fire('State',{marks=0,run={id=i,step=1,phase='fight'}})
+ re.OnClientEvent:Fire('Result',{summary={id=i,cleared=i%2==0,wave=i,seconds=i+10,earned=i*10}})
+end
+assert(#app.rush.history==10 and app.rush.history[1].id==12 and app.rush.history[10].id==3)
+assert(not app.rush.history[2].cleared)
+app.destroy()
+''')
+run_case('Missing Boss Rush duration is shown as unavailable rather than invented',mock+rush_mock,r'''
+local app=env.AnimeDuelScript
+re.OnClientEvent:Fire('State',{marks=0,run={id=1,step=1,phase='fight'}})
+re.OnClientEvent:Fire('Result',{summary={id=1,cleared=false,wave=1,seconds=-1}})
+assert(app.rush.history[1].seconds==nil)
+re.OnClientEvent:Fire('Result',{summary={id=1,cleared=false,wave=1,seconds=12.5}})
+assert(#app.rush.history==1 and app.rush.history[1].seconds==12.5)
+app.destroy()
+''')
