@@ -2444,3 +2444,86 @@ task.spawn(app.frenzy.tick);drain()
 assert(humanoid.Jump and record.Count==8 and not app.frenzy.walking,app.frenzy.status)
 app.destroy()
 ''')
+controls_mock=frenzy_mock+r'''
+local playerModule={};local disables,enables=0,0
+local controls={controlsEnabled=true}
+function controls:Disable()disables=disables+1;self.controlsEnabled=false end
+function controls:Enable()enables=enables+1;self.controlsEnabled=true end
+local scripts={FindFirstChild=function(_,name)if name=='PlayerModule'then return playerModule end end}
+function player:FindFirstChild(name)if name=='PlayerScripts'then return scripts end end
+local function require(module)assert(module==playerModule);return {GetControls=function()return controls end}end
+local originalMove=humanoid.MoveTo
+function humanoid:MoveTo(position)
+ if controls.controlsEnabled then return end
+ return originalMove(self,position)
+end
+'''
+run_case('Frenzy temporarily disables default movement that overwrites MoveTo and restores it after collection',mock+controls_mock,r'''
+local app=env.AnimeDuelScript;app.config.autoFrenzy=true;app.config.frenzyTiming='Each wave'
+task.spawn(app.frenzy.tick);drain()
+assert(record.Count==8 and disables==1 and enables==1 and controls.controlsEnabled,app.frenzy.status)
+assert(not app.frenzy.movementOwned and not app.frenzy.controls)
+app.destroy()
+''')
+run_case('Frenzy does not enable character controls that were already disabled before collection',mock+controls_mock,r'''
+local app=env.AnimeDuelScript;app.config.autoFrenzy=true;app.config.frenzyTiming='Each wave'
+controls.controlsEnabled=false
+task.spawn(app.frenzy.tick);drain()
+assert(record.Count==8 and enables==0 and not controls.controlsEnabled)
+app.destroy()
+''')
+render_move_mock=frenzy_mock+r'''
+local frameCallback;local binds,unbinds=0,0
+local function frame()
+ if not frameCallback then return end
+ frameCallback();schedule(.05,frame)
+end
+services.RunService={
+ BindToRenderStep=function(_,name,priority,callback)binds=binds+1;frameCallback=callback;schedule(.05,frame)end,
+ UnbindFromRenderStep=function(_,name)unbinds=unbinds+1;frameCallback=nil end,
+}
+function humanoid:MoveTo(position)moves=moves+1 end
+function humanoid:Move(direction)
+ root.Position=vec(root.Position.X+direction.X*.8,root.Position.Y,root.Position.Z+direction.Z*.8)
+end
+'''
+run_case('Render steering advances the player along waypoints when MoveTo alone has no effect',mock+render_move_mock,r'''
+local app=env.AnimeDuelScript;app.config.autoFrenzy=true;app.config.frenzyTiming='Each wave'
+task.spawn(app.frenzy.tick);drain()
+assert(record.Count==8 and binds==1 and unbinds==1 and not frameCallback,app.frenzy.status)
+assert(not app.frenzy.motionService and not app.frenzy.movementOwned)
+app.destroy()
+''')
+long_hold_mock=frenzy_mock+r'''
+local holdLengths={}
+for _,prompt in ipairs(promptList)do
+ local begin=prompt.InputHoldBegin;local finish=prompt.InputHoldEnd
+ local start;local down=false
+ prompt.PromptButtonHoldBegan=signal()
+ function prompt:InputHoldBegin()
+  begin(self);start=now;down=true;self.PromptButtonHoldBegan:Fire(player)
+  schedule(2,function()if down then self.Triggered:Fire(player)end end)
+ end
+ function prompt:InputHoldEnd()
+  down=false
+  holdLengths[#holdLengths+1]=now-start
+  if now-start>=2 then return finish(self)end
+ end
+end
+'''
+run_case('E stays held until the actual prompt trigger even when its nominal duration is shorter',mock+long_hold_mock,r'''
+local app=env.AnimeDuelScript;app.config.autoFrenzy=true;app.config.frenzyTiming='Each wave'
+task.spawn(app.frenzy.tick);drain()
+assert(record.Count==8 and holds==8,app.frenzy.status)
+for _,length in ipairs(holdLengths)do assert(length>=2,'released E before the prompt completed')end
+assert(not app.frenzy.holdConnection and not app.frenzy.triggerConnection and not app.frenzy.release)
+app.destroy()
+''')
+run_case('Cancelling during a prompt hold releases input, movement bindings and default controls',mock+controls_mock,r'''
+local app=env.AnimeDuelScript;app.config.autoFrenzy=true;app.config.frenzyTiming='Each wave'
+task.spawn(app.frenzy.tick)
+schedule(.6,function()app.config.autoFrenzy=false end);drain()
+assert(controls.controlsEnabled and enables==1 and not app.frenzy.movementOwned)
+assert(not app.frenzy.release and not app.frenzy.holdConnection and not app.frenzy.triggerConnection)
+app.destroy()
+''')
