@@ -460,7 +460,7 @@ do
         if app.alive then task.delay(3,app.realm.monitor)end
     end
 end
-app.rush={enabled=false,worker=false,status='Ready',version=0,busy=false,ended={}}
+app.rush={enabled=false,worker=false,status='Ready',version=0,busy=false,ended={},history={},historySeen={}}
 local function acceptRushState(value,explicit)
     if type(value)~='table' then return false end
     local raw=value.BossRush
@@ -491,11 +491,22 @@ local function acceptRushResult(value)
     if type(value)~='table' then return false end
     local summary=value.summary
     local h=app.rush;local run=h.view and h.view.run
-    if type(summary)=='table' and run and summary.id==run.id and type(summary.cleared)=='boolean' then
-        h.ended[run.id]=true;h.last=summary
-        h.view={marks=h.view.marks};h.busy=false;h.version=h.version+1;redraw();return true
-    end
-    return false
+    if type(summary)~='table' or type(summary.id)~='number' or type(summary.cleared)~='boolean' then return false end
+    local current=run and summary.id==run.id
+    -- State can announce the end before Result arrives. Never erase a newer run.
+    if not current and not h.ended[summary.id] then return false end
+    local seconds=tonumber(summary.seconds)
+    if not seconds or seconds~=seconds or seconds<0 or seconds==math.huge then seconds=nil end
+    local prior=h.historySeen[summary.id]
+    if not prior then
+        prior={id=summary.id,cleared=summary.cleared,seconds=seconds,wave=summary.wave,earned=summary.earned}
+        h.historySeen[summary.id]=prior;table.insert(h.history,1,prior)
+        if #h.history>10 then table.remove(h.history)end
+    elseif prior.seconds==nil and seconds then prior.seconds=seconds end
+    h.ended[summary.id]=true
+    if not h.last or summary.id>=h.last.id then h.last=summary end
+    if current then h.view={marks=h.view.marks};h.busy=false;h.version=h.version+1 end
+    redraw();return true
 end
 local rushEvent=findRemote('BossRushEvent')
 if rushEvent and rushEvent.OnClientEvent then track(rushEvent.OnClientEvent,function(kind,data)
@@ -2823,6 +2834,9 @@ addToggle('Boss Rush','Auto Boss Rush','RushRunning')
 addDropdown('Boss Rush','Boon selection','rushBoons',{'Safe','Balanced','Most Marks'})
 local rushLive=addStatus('Boss Rush','Status','Ready')
 local rushProgress=addStatus('Boss Rush','Wave / rewards','No active run')
+section('Boss Rush','Last 10 runs · server elapsed time')
+local rushHistory={}
+for i=1,10 do rushHistory[i]=addStatus('Boss Rush','Run #'..i,i==1 and 'No completed runs yet' or '--')end
 section('Hardcore','Hourly Hardcore Raids')
 addToggle('Hardcore','Auto Hardcore Raids','HardcoreRunning')
 addToggle('Hardcore','Green Saiyan · reset xx:45','hardcore_broly_hc')
@@ -3159,6 +3173,13 @@ local function refreshOverview()
     showStatus(rushLive,app.rush.status)
     local rr=app.rush.view and app.rush.view.run
     showStatus(rushProgress,rr and ((rr.label or ('Step '..rr.step))..' / '..rr.phase..' / '..tostring(rr.earned or 0)..' Marks') or 'No active run')
+    for i,label in ipairs(rushHistory)do
+        local item=app.rush.history[i]
+        if item then
+            local elapsed=item.seconds and string.format('%dm %.1fs',math.floor(item.seconds/60),item.seconds%60)or'Time unavailable'
+            showStatus(label,(item.cleared and 'CLEAR' or 'DEFEAT')..' / '..elapsed..' / Wave '..tostring(item.wave or '?')..' / '..tostring(item.earned or 0)..' Marks')
+        else showStatus(label,i==1 and 'No completed runs yet' or '--')end
+    end
     showStatus(huntLive,app.hunt.status)
     local hr=app.hunt.view and app.hunt.view.run
     showStatus(huntProgress,hr and ('Wave '..hr.wave..' / '..hr.phase..' / '..hr.cleared..' cleared')or'No active hunt')
