@@ -2333,3 +2333,43 @@ assert(app.saveProfile('LateChests'));app.config.frenzyTiming='Each wave'
 assert(app.loadProfile('LateChests')and app.config.frenzyTiming=='After xx:10')
 app.destroy()
 ''')
+model_pivot_mock=frenzy_mock+r'''
+for _,prompt in ipairs(promptList)do
+ local mesh=prompt.Parent
+ local model={Name='FrenzyChest',Parent=Workspace,PrimaryPart=mesh,
+  IsA=function(_,kind)return kind=='Model'end,
+  GetPivot=function()return {Position=vec(5000,0,0)}end,
+  FindFirstChildWhichIsA=function(_,kind)return kind=='BasePart'and mesh or nil end}
+ prompt.Parent=model
+end
+'''
+run_case('Auto chest uses the same visible model part as ESP instead of a distant model pivot',mock+model_pivot_mock,r'''
+local app=env.AnimeDuelScript;app.config.autoFrenzy=true;app.config.frenzyTiming='Each wave'
+task.spawn(app.frenzy.tick);drain()
+assert(record.Count==8 and holds==8,app.frenzy.status)
+assert(not app.frenzy.active)
+app.destroy()
+''')
+far_chest_mock=frenzy_mock+r'''
+for _,prompt in ipairs(promptList)do prompt.Parent.Position=vec(prompt.Parent.Position.X+800,0,0)end
+local anchor={Name='LuckFountain',Parent=Workspace,IsA=function(_,kind)return kind=='Model'end,GetPivot=function()return {Position=vec(0,0,0)}end}
+local original=Workspace.GetDescendants
+Workspace.GetDescendants=function()
+ local list=original();local out={anchor};for _,p in ipairs(list)do out[#out+1]=p end;return out
+end
+'''
+run_case('Streamed lobby chests more than 600 studs away are not hidden from auto collection',mock+far_chest_mock,r'''
+local app=env.AnimeDuelScript;app.config.autoFrenzy=true;app.config.frenzyTiming='Each wave'
+task.spawn(app.frenzy.tick);drain()
+assert(record.Count==8 and holds==8,app.frenzy.status)
+app.destroy()
+''')
+run_case('Filtered chest status distinguishes failed routes from already-opened or missing objects',mock+frenzy_mock,r'''
+local app=env.AnimeDuelScript;app.config.autoFrenzy=true;app.config.frenzyTiming='Each wave'
+root.Position=vec(-200,0,0)
+services.PathfindingService={CreatePath=function()return {Status='NoPath',ComputeAsync=function()end}end}
+task.spawn(app.frenzy.tick);drain()
+assert(app.frenzy.scanState.failed==24 and app.frenzy.scanState.eligible==0)
+assert(app.frenzy.status:find('24 unreachable',1,true),app.frenzy.status)
+app.destroy()
+''')
