@@ -3050,54 +3050,6 @@ local parts={root,torso,decoration}
 function character:GetDescendants()return parts end
 character.DescendantAdded=signal();humanoid.AutoRotate=true
 '''
-run_case('Stationary underground session zeros velocity without rewriting its CFrame every physics tick',mock+underground_mock+noclip_body_mock,r'''
-local app=env.AnimeDuelScript
-app.setBurrow(true)
-schedule(.1,function()
- assert(root.Position.Y==-11 and not root.CanCollide and not torso.CanCollide)
- local writes=#teleports
- for i=1,30 do stepped:Fire()end
- assert(#teleports==writes,'no repeated CFrame writes while stationary')
- root.Position=vec(0,-10,0);stepped:Fire()
- assert(root.Position.Y==-11 and #teleports==writes+1,'correct actual displacement')
- assert(root.AssemblyLinearVelocity.Magnitude==0 and root.AssemblyAngularVelocity.Magnitude==0)
- app.setBurrow(false)
- assert(root.CanCollide and torso.CanCollide and not decoration.CanCollide and root.CFrame==surfaceFrame)
-end)
-Workspace.Raycast=function()return {Position=vec(0,0,0)}end
-drain();app.destroy()
-''')
-run_case('Respawn restores old body collisions without moving or changing the new character',mock+manual_burrow_mock+noclip_body_mock,r'''
-local app=env.AnimeDuelScript;app.setBurrow(true)
-schedule(.1,function()
- assert(not root.CanCollide)
- local newBody={};player.Character=newBody
- stepped:Fire()
- assert(root.CanCollide and torso.CanCollide and not decoration.CanCollide)
- assert(not app.undergroundPhysics.current,'old frame connection released')
-end)
-drain();app.destroy()
-''')
-run_case('Frenzy underground uses noclip through claims and restores it before Dungeon resumes',mock+underground_mock+noclip_body_mock,r'''
-local app=env.AnimeDuelScript;app.config.autoFrenzy=true;app.config.frenzyTiming='Each wave';app.config.frenzyMovement='Underground (11)'
-env.fireproximityprompt=function(p)
- assert(not root.CanCollide and not torso.CanCollide and not humanoid.AutoRotate)
- p:InputHoldBegin();p:InputHoldEnd()
-end
-task.spawn(app.frenzy.tick);drain()
-assert(record.Count==8 and root.CanCollide and torso.CanCollide and humanoid.AutoRotate)
-assert(not decoration.CanCollide and not app.undergroundPhysics.current and root.CFrame==surfaceFrame)
-app.destroy()
-''')
-run_case('An ending Frenzy underground session returns to the surface and removes noclip',mock+underground_mock+noclip_body_mock,r'''
-local app=env.AnimeDuelScript;app.config.autoFrenzy=true;app.config.frenzyTiming='Each wave';app.config.frenzyMovement='Underground (11)'
-env.fireproximityprompt=function()end
-task.spawn(app.frenzy.tick)
-schedule(.3,function()shift=900;stepped:Fire()end);drain()
-assert(not app.undergroundPhysics.current and root.CanCollide and torso.CanCollide and root.CFrame==surfaceFrame)
-assert(not app.frenzy.worker and not app.frenzy.active)
-app.destroy()
-''')
 # Dungeon Walk uses actual path waypoints and never falls back to CFrame movement.
 dungeon_path_mock=walk_mock+r'''
 Vector3={new=vec};RaycastParams={new=function()return {}end}
@@ -3169,10 +3121,10 @@ app.destroy()
 ''')
 run_case('Auto walks conservatively when a player or dungeon geometry has not streamed in',mock+dungeon_mock+presence_mock,r'''
 local app=env.AnimeDuelScript
-other.Character=nil;assert(app.dungeonShouldWalk(true))
+other.Character=nil;assert(not app.dungeonShouldWalk(true),'unstreamed remote player alone is not a crowd')
 otherRoot.Position=vec(9000,0,0);other.Character={FindFirstChild=function()return otherRoot end}
 mode.GetDescendants=function()return {}end;now=now+2.1
-assert(app.dungeonShouldWalk(true)and app.dungeon.presence.detail=='Area/player data not ready')
+assert(not app.dungeonShouldWalk(true),'far players do not block Auto when bounds are unavailable')
 app.destroy()
 ''')
 run_case('Auto walks all rooms with another player present without using room teleports',mock+dungeon_mock+presence_mock,r'''
@@ -3189,7 +3141,7 @@ end
 ''',r'''
 local app=env.AnimeDuelScript;app.start('dungeon');schedule(.1,dstate)
 schedule(1.5,function()assert(#teleports==0 and app.dungeon.walking);otherList={player}end)
-schedule(4,function()assert(#teleports>0,'clear area resumes configured teleport movement')end)
+schedule(5,function()assert(#teleports>0,'clear area resumes configured teleport movement')end)
 drain();assert(starts==2 and not app.dungeon.walking,app.dungeon.status)
 app.destroy()
 ''')
@@ -3212,7 +3164,7 @@ for _,old in ipairs({'Surface','Underground (11)'})do
  data.config.dungeonMovement=old;files['AnimeDuelScript/42/profiles/Travel.json']=HttpService:JSONEncode(data)
  app.config.dungeonMovement='Walk';assert(app.loadProfile('Travel')and app.config.dungeonMovement=='Auto')
 end
-assert(app.frenzy and app.undergroundPhysics,'Frenzy underground is retained')
+assert(app.frenzy and not app.undergroundPhysics,'original Frenzy retained without new physics manager')
 app.destroy()
 ''')
 run_case('Dungeon UI offers Auto, Teleport and Walk with no Surface or Underground choices',mock,r'''
@@ -3263,5 +3215,44 @@ local app=env.AnimeDuelScript;app.config.dungeonMovement='Walk';app.start('dunge
 schedule(1.3,function()blockedPath:Fire(1)end)
 schedule(2,function()app.stop('dungeon')end);drain()
 assert(computations>=2 and #teleports==0 and not app.dungeon.walking)
+app.destroy()
+''')
+run_case('Unstreamed players elsewhere do not permanently force Dungeon Auto to Walk',mock+dungeon_mock+presence_mock,r'''
+local app=env.AnimeDuelScript;other.Character=nil
+assert(not app.dungeonShouldWalk(true))
+now=20;assert(not app.dungeonShouldWalk(true)and app.dungeon.presence.unstreamed==1)
+app.destroy()
+''')
+run_case('Auto uses nearby players when streamed map bounds are unavailable',mock+dungeon_mock+presence_mock,r'''
+local app=env.AnimeDuelScript;mode.GetDescendants=function()return {}end
+otherRoot.Position=vec(90,0,0);assert(app.dungeonShouldWalk(true))
+assert(app.dungeon.presence.geometry=='nearby-player scan')
+otherRoot.Position=vec(9000,0,0);assert(app.dungeonShouldWalk(true));now=now+2.1
+assert(not app.dungeonShouldWalk(true),'missing bounds cannot keep walking forever when nobody is nearby')
+app.destroy()
+''')
+run_case('Dungeon walks toward the next guard while combat is still running without starting another Fight',mock+dungeon_mock+dungeon_path_mock+r'''
+local aheadDuringCombat=0
+local originalMove=humanoid.MoveTo
+function humanoid:MoveTo(pos)
+ if dv.run and dv.run.fighting and dv.run.room<20 and pos.X==guardPosition(dv.run.room+1).X then aheadDuringCombat=aheadDuringCombat+1 end
+ originalMove(self,pos)
+end
+''',r'''
+local app=env.AnimeDuelScript;app.config.dungeonMovement='Walk';app.start('dungeon');schedule(.1,dstate);drain()
+assert(aheadDuringCombat>=15,'next guard reached while current combat is active')
+assert(starts==2 and #teleports==0 and app.dungeon.status=='Stopped',app.dungeon.status)
+local fights=0;for _,entry in ipairs(dcalls)do if entry[1]=='Fight'then fights=fights+1 end end
+assert(fights==20,'only one fight per room')
+assert(not app.undergroundPhysics,'new per-frame noclip manager was rolled back')
+app.destroy()
+''')
+run_case('Walk ahead does not approach another NPC on the configured cashout room',mock+dungeon_mock+dungeon_path_mock+r'''
+local walkedToSix=false;local originalMove=humanoid.MoveTo
+function humanoid:MoveTo(pos)if pos.X==guardPosition(6).X then walkedToSix=true end;originalMove(self,pos)end
+''',r'''
+local app=env.AnimeDuelScript;app.config.dungeonMovement='Walk';app.config.dungeonCashOut=5
+app.start('dungeon');schedule(.1,dstate);drain()
+assert(cashouts==1 and not walkedToSix and #teleports==0)
 app.destroy()
 ''')
