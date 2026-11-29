@@ -2221,3 +2221,37 @@ local app=env.AnimeDuelScript;app.config.autoFrenzy=true;game.PrivateServerId='p
  assert(holds==0 and moves==0 and not app.frenzy.active)
  app.destroy()
 ''')
+
+missing_count_mock=frenzy_mock.replace("return {Frenzy=record,Cards={}}", "return {inventory={}}")
+closed_prompt_mock=missing_count_mock.replace("opened[index]=true;record.Count=record.Count+1", "opened[index]=true;record.Count=record.Count+1;self.Enabled=false")
+run_case('Missing Frenzy snapshot count does not prevent walking and collecting eight prompt-confirmed chests',mock+closed_prompt_mock,r'''
+local app=env.AnimeDuelScript;app.config.autoFrenzy=true
+ task.spawn(app.frenzy.tick);drain()
+ assert(holds==8 and app.frenzy.count==8 and app.frenzy.countSource=='prompt',app.frenzy.status)
+ assert(not app.frenzy.active and not app.frenzy.worker)
+ local old=holds;now=now+21;task.spawn(app.frenzy.tick);drain();assert(holds==old,'no re-opening this wave')
+ app.destroy()
+''')
+run_case('Missing count and unchanged prompts do not produce fake collected chests',mock+missing_count_mock,r'''
+local app=env.AnimeDuelScript;app.config.autoFrenzy=true
+ task.spawn(app.frenzy.tick);drain()
+ assert(holds>0 and app.frenzy.count==0,'holding E is not evidence of a reward')
+ assert(not app.frenzy.active)
+ app.destroy()
+''')
+run_case('Frenzy sync accepts boolean-prefixed and wrapped snapshots',mock+frenzy_mock.replace("return {Frenzy=record,Cards={}}", "return true,{snapshot={Frenzy=record}}"),r'''
+local app=env.AnimeDuelScript;app.config.autoFrenzy=true
+ task.spawn(app.frenzy.tick);drain()
+ assert(record.Count==8 and app.frenzy.count==8 and app.frenzy.countSource=='server')
+ app.destroy()
+''')
+run_case('Late server counts cannot reset locally confirmed Frenzy progress or cross event slots',mock+closed_prompt_mock,r'''
+local app=env.AnimeDuelScript;app.config.autoFrenzy=true
+ task.spawn(app.frenzy.tick);drain();assert(app.frenzy.count==8)
+ assert(app.frenzy.acceptSnapshot({Frenzy={Slot=0,Count=2}}))
+ assert(app.frenzy.count==8 and app.frenzy.countSource=='prompt')
+ assert(not app.frenzy.acceptSnapshot({Frenzy={Slot=-1,Count=24}}))
+ assert(app.frenzy.acceptSnapshot({Frenzy={Slot=0,Count=8}}))
+ assert(app.frenzy.count==8 and app.frenzy.countSource=='server')
+ app.destroy()
+''')
