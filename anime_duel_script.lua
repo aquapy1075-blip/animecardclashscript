@@ -42,7 +42,7 @@ assert(action and event, 'DraftAction/DraftEvent not found')
 local app = {build='studio-v20-guild-hunt',alive=true, enabled=false, worker=false, bosses={}, connections={}, snapshot=nil,
     version=0, resultVersion=0, wins=0, losses=0, clears=0,
     status='Ready — press START', recovery={}, stage=nil, runId=nil,
-    config={farm=3, bossFarm=4, delay=.8, timeout=180, theme='Midnight', transparency=15, autoExecuteOnHop=true,antiAfk=true,autoReconnect=true,autoFrenzy=false,frenzyMovement='Walk',frenzyTiming='After xx:10',autoRealm=false,realmPotion='Kimetsu',rushEnabled=false,rushBoons='Safe',huntEnabled=false,huntCashOut=10,hardcoreEnabled=false,hardcore_broly_hc=false,hardcore_beerus_hc=false,hardcore_wheel_hc=true,savedModeSelection=false,draftEnabled=false,climbEnabled=false,storyEnabled=false,dungeonEnabled=false,pauseForRift=true,sequenceBossDungeon=true,mode='draft', dungeonWalk=true,dungeonDifficulty='Normal',dungeonPath='Balanced',dungeonCashOut=20,dungeonTeam='blonde_commander_rainbow,blue_duo_gold,first_emperor_gold,rose_evil_roku_gold',dungeonReserves='barrier_pirate_rainbow,blue_roku_gold', storyDifficulty='Nightmare', storyInterval=1.5, windowW=805,windowH=565,windowX=.5,windowY=.5, story_purple_forest=false, story_android_games=false, story_hollow_world=false, story_purple_town=false, story_toy_kingdom=true}}
+    config={farm=3, bossFarm=4, delay=.8, timeout=180, theme='Midnight', transparency=15, autoExecuteOnHop=true,antiAfk=true,autoReconnect=true,autoFrenzy=false,frenzyMovement='Walk',frenzyDash=true,frenzyTiming='After xx:10',autoRealm=false,realmPotion='Kimetsu',rushEnabled=false,rushBoons='Safe',huntEnabled=false,huntCashOut=10,hardcoreEnabled=false,hardcore_broly_hc=false,hardcore_beerus_hc=false,hardcore_wheel_hc=true,savedModeSelection=false,draftEnabled=false,climbEnabled=false,storyEnabled=false,dungeonEnabled=false,pauseForRift=true,sequenceBossDungeon=true,mode='draft', dungeonWalk=true,dungeonDifficulty='Normal',dungeonPath='Balanced',dungeonCashOut=20,dungeonTeam='blonde_commander_rainbow,blue_duo_gold,first_emperor_gold,rose_evil_roku_gold',dungeonReserves='barrier_pirate_rainbow,blue_roku_gold', storyDifficulty='Nightmare', storyInterval=1.5, windowW=805,windowH=565,windowX=.5,windowY=.5, story_purple_forest=false, story_android_games=false, story_hollow_world=false, story_purple_town=false, story_toy_kingdom=true}}
 app.climb={enabled=false,worker=false,status='Ready — press START CLIMB'}
 app.dungeon={enabled=false,worker=false,status='Ready — press START DUNGEON',version=0,history={},historySeen={}}
 app.story={enabled=false,worker=false,status='Ready — press START BOSS',requests=0,cooldowns={},nextAttemptAt=0}
@@ -257,7 +257,7 @@ function app.loadProfile(name)
         if type(incoming[key])=='boolean' then app.config[key]=incoming[key] end
     end
     if themesAllowed[incoming.theme] then app.config.theme=incoming.theme end
-    for _,key in ipairs({'autoFrenzy','dungeonWalk','autoRealm','antiAfk','autoExecuteOnHop','pauseForRift','sequenceBossDungeon','hardcore_broly_hc','hardcore_beerus_hc','hardcore_wheel_hc'}) do
+    for _,key in ipairs({'frenzyDash','autoFrenzy','dungeonWalk','autoRealm','antiAfk','autoExecuteOnHop','pauseForRift','sequenceBossDungeon','hardcore_broly_hc','hardcore_beerus_hc','hardcore_wheel_hc'}) do
         if type(incoming[key])=='boolean' then app.config[key]=incoming[key] end
     end
     local hasModes=false
@@ -1937,9 +1937,10 @@ do
         if not now or not h.schedule(now)then error('__FRENZY_STOP__',0)end
     end
     local stabilizeUnderground
+    local checkWalkStuck
     local function sleep(seconds)
         local deadline=os.clock()+seconds
-        repeat checkF();if stabilizeUnderground then stabilizeUnderground()end;task.wait(.05)until os.clock()>=deadline
+        repeat checkF();if checkWalkStuck then checkWalkStuck()end;if stabilizeUnderground then stabilizeUnderground()end;task.wait(.05)until os.clock()>=deadline
     end
     local function body()
         local c=player.Character
@@ -2023,6 +2024,52 @@ do
             if not head then requestJump(w)end
         end)
     end
+    local function tryDash(w)
+        if not app.config.frenzyDash or app.config.frenzyMovement~='Walk' or h.underground
+            or os.clock()<(h.nextDash or 0) or (w.jumpUntil and os.clock()<w.jumpUntil)then return false end
+        local airborne=false
+        pcall(function()local state=w.humanoid:GetState();airborne=state==Enum.HumanoidStateType.Jumping or state==Enum.HumanoidStateType.Freefall end)
+        if airborne then return false end
+        local dx=w.destination.X-w.root.Position.X
+        local dz=w.destination.Z-w.root.Position.Z
+        local length=math.sqrt(dx*dx+dz*dz)
+        if length<1 or not w.route or not w.index then return false end
+        local ux,uz=dx/length,dz/length
+        -- Native forward dash is roughly 62 studs. Require a straight section
+        -- longer than that, with a stopping margin before a chest or corner.
+        local dashDistance=62;local straight=0
+        for i=w.index,#w.route do
+            local pos=w.route[i].Position
+            local x,z=pos.X-w.root.Position.X,pos.Z-w.root.Position.Z
+            local along=x*ux+z*uz;local side=math.abs(x*uz-z*ux)
+            if side>1.5 or math.abs(pos.Y-w.destination.Y)>3 or w.route[i].Action==Enum.PathWaypointAction.Jump then break end
+            straight=math.max(straight,along)
+        end
+        if straight<dashDistance+18 then return false end
+        local focused=false;pcall(function()focused=UIS:GetFocusedTextBox()~=nil end)
+        if focused then return false end
+        local clear=pcall(function()
+            local params=RaycastParams.new();params.FilterType=Enum.RaycastFilterType.Exclude
+            params.FilterDescendantsInstances={w.character}
+            local pos=w.root.Position
+            local hit=Workspace:Blockcast(CFrame.new(pos.X,pos.Y,pos.Z),Vector3.new(4,5,4),Vector3.new(ux*(dashDistance+4),0,uz*(dashDistance+4)),params)
+            if hit then error('blocked')end
+            local ground=Workspace:Raycast(Vector3.new(pos.X+ux*dashDistance,pos.Y+5,pos.Z+uz*dashDistance),Vector3.new(0,-20,0),params)
+            if not ground or math.abs(ground.Position.Y-(pos.Y-(w.standingHeight or 4)))>4 then error('no safe landing')end
+        end)
+        if not clear then return false end
+        h.nextDash=os.clock()+.95
+        local ok=pcall(function()
+            local input=game:GetService('VirtualInputManager')
+            local release=function()input:SendKeyEvent(false,Enum.KeyCode.Q,false,game)end
+            h.dashRelease=release
+            input:SendKeyEvent(true,Enum.KeyCode.Q,false,game)
+            task.delay(.04,function()if h.dashRelease==release then pcall(release);h.dashRelease=nil end end)
+        end)
+        if not ok then if h.dashRelease then pcall(h.dashRelease);h.dashRelease=nil end;return false end
+        h.dashUntil=os.clock()+.4
+        return true
+    end
     local motionName='AquaFrenzyWalk_'..tostring(player.UserId)
     function h.acquireMovement()
         if h.movementOwned then return end
@@ -2048,6 +2095,8 @@ do
                     local w=h.walking
                     if not h.active or not w or not w.destination or player.Character~=w.character
                         or not w.root.Parent or w.humanoid.Health<=0 then return end
+                    if os.clock()<(h.dashUntil or 0)then return end
+                    if tryDash(w)then return end
                     probeObstacle(w)
                     if w.jumpUntil and os.clock()<w.jumpUntil and os.clock()-(w.lastJump or 0)>.12 then performJump(w)end
                     if not w.atWaypoint and w.reachedCheck and w.reachedCheck()then w.atWaypoint=true end
@@ -2079,9 +2128,32 @@ do
         if h.release then pcall(h.release);h.release=nil end
         if h.triggerConnection then h.triggerConnection:Disconnect();h.triggerConnection=nil end
         if h.holdConnection then h.holdConnection:Disconnect();h.holdConnection=nil end
+        h.walkWatch=nil;h.currentChest=nil
+        if h.dashRelease then pcall(h.dashRelease);h.dashRelease=nil end
         stopWalk();restoreSurface();releaseMovement()
     end
-    local function walk(position,range,arrived,targetObject)
+    checkWalkStuck=function()
+        local watch=h.walkWatch
+        if not watch or not watch.started or app.config.frenzyMovement~='Walk' then return end
+        if player.Character~=watch.character or not watch.root.Parent then return end
+        local pos=watch.root.Position
+        local dx,dz=pos.X-watch.anchor.X,pos.Z-watch.anchor.Z
+        if dx*dx+dz*dz>=2.25 then watch.anchor=pos;watch.progressAt=os.clock();return end
+        if os.clock()-watch.progressAt<3.5 then return end
+        h.walkWatch=nil;stopWalk()
+        if h.currentChest then h.routeRetryAt[h.currentChest]=os.clock()+90 end
+        h.pendingChest=nil;h.status='Stuck for 3.5s — teleporting to lobby';redraw()
+        while app.requestBusy do checkF();task.wait(.05)end
+        local remote=findRemote('Teleport')
+        if not remote then h.walkRecoveryOutcome='Stuck recovery: Lobby teleport unavailable';error('__FRENZY_LOBBY_RECOVERY__',0)end
+        checkF();app.requestBusy=true
+        local values=table.pack(pcall(function()return remote:InvokeServer('Lobby')end))
+        app.requestBusy=false;checkF()
+        local rejected=not values[1]or values[2]==false or(type(values[2])=='table' and values[2].ok==false)
+        h.walkRecoveryOutcome=rejected and 'Stuck recovery: Lobby teleport rejected — retrying later' or 'Lobby teleport requested after 3.5s stuck — old path cancelled'
+        error('__FRENZY_LOBBY_RECOVERY__',0)
+    end
+    local function walkRoute(position,range,arrived,targetObject)
         local character,root,humanoid=body()
         if not root or not humanoid or humanoid.Health<=0 then return false end
         -- Path waypoints sit on the navigation surface; HumanoidRootPart is
@@ -2131,7 +2203,7 @@ do
                 local waypoints=path:GetWaypoints()
                 local blockedAt
                 if path.Blocked then h.pathConnection=path.Blocked:Connect(function(index)blockedAt=index end)end
-                h.walking={root=root,humanoid=humanoid,character=character,targetObject=targetObject}
+                h.walking={root=root,humanoid=humanoid,character=character,targetObject=targetObject,route=waypoints,standingHeight=standingHeight}
                 local replan=false
                 for index,point in ipairs(waypoints)do
                     checkF()
@@ -2156,6 +2228,10 @@ do
                         local planar=math.sqrt((root.Position.X-point.Position.X)^2+(root.Position.Z-point.Position.Z)^2)
                         return cross<=1.75 and waypointDistance(point.Position)-planar<=.25
                     end
+                    if h.walkWatch and not h.walkWatch.started then
+                        h.walkWatch.started=true;h.walkWatch.anchor=root.Position;h.walkWatch.progressAt=os.clock()
+                    end
+                    h.walking.index=index
                     h.walking.atWaypoint=false
                     h.walking.reachedCheck=waypointReached
                     h.walking.destination=point.Position
@@ -2197,6 +2273,16 @@ do
             redraw();sleep(.3)
         end
         stopWalk();return false
+    end
+    local function walk(position,range,arrived,targetObject)
+        local character,root=body()
+        if app.config.frenzyMovement=='Walk' and root then
+            h.walkWatch={character=character,root=root,anchor=root.Position,progressAt=os.clock(),started=false}
+        end
+        local values=table.pack(pcall(walkRoute,position,range,arrived,targetObject))
+        h.walkWatch=nil
+        if not values[1]then error(values[2],0)end
+        return values[2]
     end
     local function positionOf(obj)
         if obj:IsA('BasePart')then return obj.Position end
@@ -2506,6 +2592,7 @@ do
                 h.status='No eligible chest: '..filtered.opened..' already opened, '..filtered.disabled..' disabled, '..filtered.failed..' unreachable, '..filtered.noPart..' missing part — Dungeon resumes'
                 return
             end
+            h.currentChest=best
             h.status='Walking to chest '..(h.count+1)..' / '..target
             local approached
             if app.config.frenzyMovement=='Underground (11)'then approached=belowChest(best,position)
@@ -2542,7 +2629,7 @@ do
         local ok,err=pcall(collect,slot,wave,target)
         h.cancel();h.active=false;h.worker=false;h.nextTry=math.max(os.clock()+20,h.retryAfter or 0);h.retryAfter=nil
         if not ok then
-            h.status=tostring(err)=='__FRENZY_STOP__' and (app.config.autoFrenzy and 'Frenzy closed — Dungeon resumes' or 'Off') or ('Chest collection: '..tostring(err))
+            h.status=tostring(err)=='__FRENZY_LOBBY_RECOVERY__' and h.walkRecoveryOutcome or tostring(err)=='__FRENZY_STOP__' and (app.config.autoFrenzy and 'Frenzy closed — Dungeon resumes' or 'Off') or ('Chest collection: '..tostring(err))
         end
         redraw()
     end
@@ -3575,6 +3662,7 @@ addToggle('Settings','Auto execute after hop','autoExecuteOnHop')
 section('Settings','Treasure Frenzy')
 addToggle('Settings','Auto collect chests','autoFrenzy')
 addDropdown('Settings','Chest movement','frenzyMovement',{'Walk','Underground (11)'})
+addToggle('Settings','Dash on clear paths (Q)','frenzyDash')
 addDropdown('Settings','Chest collection time','frenzyTiming',{'After xx:10','Each wave'})
 local frenzyLive=addStatus('Settings','Chest collection','Off')
 section('Settings','Realm potions')
@@ -3962,7 +4050,7 @@ local profileView={}
 local flagKeys={AO_UI_Theme='theme',AO_UI_Transparency='transparency',AO_UI_WindowW='windowW',AO_UI_WindowH='windowH',AO_UI_WindowX='windowX',AO_UI_WindowY='windowY'}
 local function syncUI()
     for key,configKey in pairs(flagKeys) do uiFlags[key]=app.config[configKey] end
-    for _,key in ipairs({'frenzyMovement','frenzyTiming','autoFrenzy','rushBoons','dungeonWalk','autoRealm','realmPotion','huntCashOut','farm','bossFarm','delay','timeout','autoRealm','antiAfk','autoExecuteOnHop','pauseForRift','sequenceBossDungeon','storyDifficulty','dungeonDifficulty','dungeonPath','dungeonCashOut','dungeonTeam','dungeonReserves'}) do uiFlags[key]=app.config[key] end
+    for _,key in ipairs({'frenzyDash','frenzyMovement','frenzyTiming','autoFrenzy','rushBoons','dungeonWalk','autoRealm','realmPotion','huntCashOut','farm','bossFarm','delay','timeout','autoRealm','antiAfk','autoExecuteOnHop','pauseForRift','sequenceBossDungeon','storyDifficulty','dungeonDifficulty','dungeonPath','dungeonCashOut','dungeonTeam','dungeonReserves'}) do uiFlags[key]=app.config[key] end
     uiFlags.DungeonCollectionRevision=app.dungeon.collection.revision..'/'..app.dungeon.collection.status
     for _,id in ipairs(hardcoreIds)do uiFlags['hardcore_'..id]=app.config['hardcore_'..id]end
     uiFlags.RushRunning=app.rush.enabled
