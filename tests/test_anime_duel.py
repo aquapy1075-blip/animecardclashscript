@@ -1850,7 +1850,7 @@ app.destroy()
 
 run_case('Compact UI contains only requested tabs and no redundant descriptions or startup toggles',mock,r'''
 local app=env.AnimeDuelScript
-local expected={Boss=true,Dungeon=true,['Boss Rush']=true,Hardcore=true,Hunt=true,Config=true,Settings=true}
+local expected={Boss=true,Dungeon=true,['Boss Rush']=true,Frenzy=true,Hardcore=true,Hunt=true,Config=true,Settings=true}
 local nav=0;local version=false;local arrow=false
 local forbidden={['Selected targets']=true,['Attempt interval']=true,['Cycle tracking']=true,['Priorities']=true,['Team selection']=true,['Checkpoints']=true,['Auto Start saved modes']=true,['Auto reconnect']=true,['Teleport execution']=true,['Connection']=true,['Saved mode preferences']=true}
 for _,o in ipairs(objects)do
@@ -1863,7 +1863,7 @@ for _,o in ipairs(objects)do
  if o.Text=='V20' then version=true end
  if o.Name=='DropdownChevron1' then arrow=true;assert(o.ClassName=='Frame')end
 end
-assert(nav==7 and version and arrow and not app.uiError,tostring(app.uiError))
+assert(nav==8 and version and arrow and not app.uiError,tostring(app.uiError))
 app.destroy()
 ''')
 run_case('Save automatically sets Auto Load and restores all enabled supported modes without Auto Start',mock+file_mock,r'''
@@ -2232,9 +2232,9 @@ closed_prompt_mock=missing_count_mock.replace("opened[index]=true;record.Count=r
 run_case('Missing Frenzy snapshot count does not prevent walking and collecting eight prompt-confirmed chests',mock+closed_prompt_mock,r'''
 local app=env.AnimeDuelScript;app.config.autoFrenzy=true;app.config.frenzyTiming='Each wave'
  task.spawn(app.frenzy.tick);drain()
- assert(holds==8 and app.frenzy.count==8 and app.frenzy.countSource=='prompt',app.frenzy.status)
+ assert(holds==8 and app.frenzy.count==0 and app.frenzy.localCount==8 and not app.frenzy.serverKnown,app.frenzy.status)
  assert(not app.frenzy.active and not app.frenzy.worker)
- local old=holds;now=now+21;task.spawn(app.frenzy.tick);drain();assert(holds==old,'no re-opening this wave')
+ local old=holds;now=now+21;task.spawn(app.frenzy.tick);drain();assert(holds==old,'closed prompts stay unavailable')
  app.destroy()
 ''')
 run_case('Missing count and unchanged prompts do not produce fake collected chests',mock+missing_count_mock,r'''
@@ -2252,9 +2252,9 @@ local app=env.AnimeDuelScript;app.config.autoFrenzy=true;app.config.frenzyTiming
 ''')
 run_case('Late server counts cannot reset locally confirmed Frenzy progress or cross event slots',mock+closed_prompt_mock,r'''
 local app=env.AnimeDuelScript;app.config.autoFrenzy=true;app.config.frenzyTiming='Each wave'
- task.spawn(app.frenzy.tick);drain();assert(app.frenzy.count==8)
+ task.spawn(app.frenzy.tick);drain();assert(app.frenzy.localCount==8 and app.frenzy.count==0)
  assert(app.frenzy.acceptSnapshot({Frenzy={Slot=0,Count=2}}))
- assert(app.frenzy.count==8 and app.frenzy.countSource=='prompt')
+ assert(app.frenzy.count==2 and app.frenzy.localCount==8 and app.frenzy.countSource=='server')
  assert(not app.frenzy.acceptSnapshot({Frenzy={Slot=-1,Count=24}}))
  assert(app.frenzy.acceptSnapshot({Frenzy={Slot=0,Count=8}}))
  assert(app.frenzy.count==8 and app.frenzy.countSource=='server')
@@ -2741,7 +2741,7 @@ env.fireproximityprompt=function(prompt,duration)
  prompt.IsDescendantOf=function()return false end
 end
 task.spawn(app.frenzy.tick);drain()
-assert(fires==8 and app.frenzy.count==8 and app.frenzy.countSource=='prompt',app.frenzy.status)
+assert(fires==8 and app.frenzy.count==0 and app.frenzy.localCount==8,app.frenzy.status)
 app.destroy()
 ''')
 underground_mock=frenzy_mock+r'''
@@ -2941,5 +2941,101 @@ schedule(.7,function()
  app.setBurrow(false)
 end);drain()
 assert(root.CFrame==surfaceFrame and app.config.autoFrenzy and holds==0)
+app.destroy()
+''')
+native_counter_mock=frenzy_mock+r'''
+local nativeGui=Instance.new('ScreenGui');nativeGui.Name='GameOverlay';nativeGui.Parent=playerGui
+local nativePanel=Instance.new('Frame');nativePanel.Parent=nativeGui
+local nativeTitle=Instance.new('TextLabel');nativeTitle.Text='TREASURE HUNTER';nativeTitle.Parent=nativePanel
+local nativeCount=Instance.new('TextLabel');nativeCount.Text='<b>23 / 24</b>';nativeCount.Parent=nativePanel
+function playerGui:GetDescendants()return objects end
+'''
+run_case('Native Treasure Hunter GUI count 23 overrides 24 local observations and conflicting snapshot counts',mock+native_counter_mock,r'''
+local app=env.AnimeDuelScript;local h=app.frenzy
+assert(h.readNativeCount(true))
+h.localCount=24
+h.acceptSnapshot({Frenzy={Slot=0,Count=24}})
+assert(h.count==23 and h.serverCount==23 and h.countSource=='game UI')
+local total,recent,unknown=h.historyTotals()
+assert(total==23 and recent==23 and unknown==0,'prompt receipts must not inflate confirmed totals')
+assert(h.history[1].observed==24 and h.history[1].confirmed==23)
+nativeCount.Text='24 / 24';h.readNativeCount(true)
+assert(h.count==24 and h.historyTotals()==24,'updating one hourly row must not add its entire count again')
+app.destroy()
+''')
+run_case('A remaining twenty-fourth chest is collected when native GUI says 23 despite 24 local observations',mock+native_counter_mock,r'''
+local app=env.AnimeDuelScript;local h=app.frenzy
+shift=600;record.Count=23
+for i=1,23 do promptList[i].Enabled=false end
+h.readNativeCount(true);h.localCount=24
+app.config.autoFrenzy=true
+local direct=0
+env.fireproximityprompt=function(p)
+ direct=direct+1;p:InputHoldBegin();p:InputHoldEnd()
+ nativeCount.Text=record.Count..' / 24'
+end
+task.spawn(h.tick);drain()
+assert(record.Count==24 and direct==1 and h.count==24,h.status)
+assert(h.historyTotals()==24 and not h.active and not h.worker)
+app.destroy()
+''')
+run_case('Native count reader ignores hidden counters, other panels and this scripts own labels',mock+native_counter_mock,r'''
+local app=env.AnimeDuelScript;local h=app.frenzy
+local hidden=Instance.new('TextLabel');hidden.Text='24 / 24';hidden.Visible=false;hidden.Parent=nativePanel
+local other=Instance.new('TextLabel');other.Text='2 / 24';other.Parent=playerGui
+local own=Instance.new('TextLabel');own.Text='24 / 24';own.Name='FrenzyCounter';own.Parent=app.Root
+assert(h.readNativeCount(true)and h.count==23)
+nativeGui.Enabled=false
+assert(not h.readNativeCount(true),'disabled native GUI is not current proof')
+app.destroy()
+''')
+run_case('Unknown prompt-only estimates never enter confirmed history totals',mock+frenzy_mock,r'''
+local app=env.AnimeDuelScript;local h=app.frenzy
+h.slot=0;h.localCount=24;h.serverKnown=false;h.recordHistory()
+local total,recent,unknown=h.historyTotals()
+assert(total==0 and recent==0 and unknown==1 and h.history[1].confirmed==nil)
+h.acceptSnapshot({Frenzy={Slot=0,Count=23}})
+assert(h.historyTotals()==23 and #h.history==1 and h.history[1].observed==24)
+app.destroy()
+''')
+run_case('Hourly Frenzy history persists across reload without duplicating snapshot counts',mock+file_mock+frenzy_mock,r'''
+local app=env.AnimeDuelScript;local h=app.frenzy
+h.acceptSnapshot({Frenzy={Slot=0,Count=23}});h.acceptSnapshot({Frenzy={Slot=0,Count=23}})
+now=3600;h.acceptSnapshot({Frenzy={Slot=1,Count=24}})
+assert(h.historyTotals()==47 and #h.history==2 and h.historySaved)
+assert(files['AnimeDuelScript/42/frenzy_history.json'])
+app.destroy();loadScript();app=env.AnimeDuelScript;h=app.frenzy
+local total,recent,unknown=h.historyTotals()
+assert(total==47 and recent==47 and unknown==0 and #h.history==2)
+now=12*3600
+local _,last12=h.historyTotals();assert(last12==24,'exclude the event exactly twelve hours old')
+app.destroy()
+''')
+run_case('Two prompts attached to the same physical chest cannot count as two chest receipts',mock+frenzy_mock,r'''
+local app=env.AnimeDuelScript;app.config.autoFrenzy=true;app.config.frenzyTiming='Each wave'
+local base=table.clone(promptList)
+for _,p in ipairs(base)do
+ local duplicate=table.clone(p);duplicate.Triggered=signal();promptList[#promptList+1]=duplicate
+end
+local touched={}
+env.fireproximityprompt=function(p)
+ assert(not touched[p.Parent],'a second prompt cannot reopen the same chest')
+ touched[p.Parent]=true;p:InputHoldBegin();p:InputHoldEnd()
+end
+task.spawn(app.frenzy.tick);drain()
+assert(record.Count==8 and holds==8 and app.frenzy.localCount==8,app.frenzy.status)
+app.destroy()
+''')
+run_case('Frenzy controls and history are grouped on their own tab outside Settings',mock,r'''
+local app=env.AnimeDuelScript;local found={}
+local expected={['Auto collect chests']=true,['Chest movement']=true,['Chest collection time']=true,['Underground visibility test (11 studs)']=true,['Confirmed totals']=true,['Event #1']=true}
+for _,obj in ipairs(objects)do
+ if expected[obj.Text]then
+  local node=obj;local inFrenzy=false
+  while node do if node.Name=='Frenzy'then inFrenzy=true end;assert(node.Name~='Settings','Frenzy control remains in Settings');node=node.Parent end
+  assert(inFrenzy,'Frenzy tab ancestry for '..obj.Text);found[obj.Text]=true
+ end
+end
+for title in pairs(expected)do assert(found[title],title)end
 app.destroy()
 ''')
