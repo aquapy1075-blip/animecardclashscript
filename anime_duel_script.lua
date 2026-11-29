@@ -1510,81 +1510,6 @@ local function dungeonCards(text,count)
     if #out~=count then error('Dungeon requires '..count..' card IDs in this field.',0) end
     return out,seen
 end
--- Temporary noclip belongs to one positioning session. Never change map collisions.
-app.undergroundPhysics={}
-do
-    local physics=app.undergroundPhysics
-    function physics.stop(session,restore)
-        if not session or session.physicsClosed then return end
-        session.physicsClosed=true
-        if session.physicsConnection then session.physicsConnection:Disconnect();session.physicsConnection=nil end
-        if session.partConnection then session.partConnection:Disconnect();session.partConnection=nil end
-        -- A server teleport must win over an old saved position.
-        if restore and player.Character==session.character and session.root.Parent and session.humanoid.Health>0 then
-            pcall(function()
-                if session.returnFrame and (session.root.Position-session.target.Position).Magnitude<40 then
-                    session.root.CFrame=session.returnFrame
-                    session.root.AssemblyLinearVelocity=Vector3.new(0,0,0)
-                    session.root.AssemblyAngularVelocity=Vector3.new(0,0,0)
-                end
-            end)
-        end
-        for part,collided in pairs(session.collisions or {})do pcall(function()part.CanCollide=collided end)end
-        if session.autoRotate~=nil then pcall(function()session.humanoid.AutoRotate=session.autoRotate end)end
-        if physics.current==session then physics.current=nil end
-        if session.onRelease then session.onRelease()end
-    end
-    function physics.step(session,force)
-        if not session or session.physicsClosed then return false end
-        if not app.alive or player.Character~=session.character or not session.root.Parent or session.humanoid.Health<=0
-            or(session.valid and not session.valid())then physics.stop(session,session.restoreOnInvalid~=false);return false end
-        for part in pairs(session.collisions)do part.CanCollide=false end
-        local distance=(session.root.Position-session.target.Position).Magnitude
-        -- Pre-simulation stabilization replaces several competing CFrame loops.
-        -- Avoid repeatedly assigning an identical transform while the avatar is still.
-        if force or distance>.15 then session.root.CFrame=session.target end
-        session.root.AssemblyLinearVelocity=Vector3.new(0,0,0)
-        session.root.AssemblyAngularVelocity=Vector3.new(0,0,0)
-        return true
-    end
-    function physics.start(session)
-        if physics.current and physics.current~=session then physics.stop(physics.current,true)end
-        physics.current=session;session.collisions={}
-        local function partAdded(part)
-            local ok,isPart=pcall(function()return part:IsA('BasePart')end)
-            if ok and isPart and session.collisions[part]==nil then
-                session.collisions[part]=part.CanCollide;part.CanCollide=false
-            end
-        end
-        local ok,parts=pcall(function()return session.character:GetDescendants()end)
-        if ok then for _,part in ipairs(parts)do partAdded(part)end end
-        partAdded(session.root)
-        if session.character.DescendantAdded then session.partConnection=session.character.DescendantAdded:Connect(partAdded)end
-        if type(session.humanoid.AutoRotate)=='boolean'then
-            session.autoRotate=session.humanoid.AutoRotate;session.humanoid.AutoRotate=false
-        end
-        local connected,service=pcall(function()return game:GetService('RunService')end)
-        local signal=connected and service and (service.PreSimulation or service.Stepped)
-        if signal then
-            session.physicsConnection=signal:Connect(function()
-                local success=pcall(physics.step,session)
-                if not success then physics.stop(session,true)end
-            end)
-        else
-            task.spawn(function()
-                while not session.physicsClosed do
-                    local success,active=pcall(physics.step,session)
-                    if not success then physics.stop(session,true);break end
-                    if not active then break end
-                    task.wait(.03)
-                end
-            end)
-        end
-        local success,active=pcall(physics.step,session,true)
-        if not success then physics.stop(session,true);return false end
-        return active
-    end
-end
 -- Dungeon movement: explicit Walk/Teleport, or Auto based on occupants of this mode's areas.
 app.dungeon.presence={nextPoll=0,walk=false,count=0,detail='Not checked'}
 do
@@ -1601,8 +1526,27 @@ do
         return ok and pos or nil
     end
     local function box(obj)
-        local ok,frame,size=pcall(function()return obj:GetBoundingBox()end)
-        return ok and frame and size and {frame=frame,size=size}or nil
+        local ok,frame,size=pcall(function()
+            if type(obj.IsA)=='function'and obj:IsA('BasePart')then return obj.CFrame,obj.Size end
+            return obj:GetBoundingBox()
+        end)
+        if ok and frame and size then return {frame=frame,size=size}end
+        -- Streamed area containers can be Folders rather than Models.
+        local found,parts=pcall(function()return obj:GetDescendants()end)
+        if not found then return nil end
+        local low,high
+        for _,part in ipairs(parts)do
+            if part:IsA('BasePart')then
+                local pos,sz=part.Position,part.Size
+                if not low then low={pos.X-sz.X/2,pos.Y-sz.Y/2,pos.Z-sz.Z/2};high={pos.X+sz.X/2,pos.Y+sz.Y/2,pos.Z+sz.Z/2}
+                else
+                    low[1]=math.min(low[1],pos.X-sz.X/2);low[2]=math.min(low[2],pos.Y-sz.Y/2);low[3]=math.min(low[3],pos.Z-sz.Z/2)
+                    high[1]=math.max(high[1],pos.X+sz.X/2);high[2]=math.max(high[2],pos.Y+sz.Y/2);high[3]=math.max(high[3],pos.Z+sz.Z/2)
+                end
+            end
+        end
+        if low then return {frame=CFrame.new((low[1]+high[1])/2,(low[2]+high[2])/2,(low[3]+high[3])/2),
+            size=Vector3.new(high[1]-low[1],high[2]-low[2],high[3]-low[3])}end
     end
     local function inside(region,pos)
         local ok,result=pcall(function()
@@ -1632,7 +1576,7 @@ do
         local ok,objects=pcall(function()return map:GetDescendants()end)
         if ok then
             for _,obj in ipairs(objects)do
-                if obj.Name=='Area 1'or obj.Name=='Area 2'then
+                if obj.Name:lower():gsub('[%s_%-]',''):match('^area[12]$')then
                     local node=obj.Parent;local allowed=true
                     while node and node~=map do
                         if table.find({'Normal','Hard','Nightmare'},node.Name)and node.Name~=app.config.dungeonDifficulty then allowed=false;break end
@@ -1660,27 +1604,40 @@ do
         local ok,list=pcall(function()return Players:GetPlayers()end)
         local others={};local unknown=not ok or type(list)~='table'
         if not unknown then for _,other in ipairs(list)do if other~=player then others[#others+1]=other end end end
-        local count=0
+        local count,unstreamed=0,0
+        p.lastInside=p.lastInside or setmetatable({},{__mode='k'})
+        local _,regions=areas();local _,root=body()
+        local regionReady=root and #regions>0 and inRegions(regions,root.Position)
+        p.geometry=regionReady and 'area bounds' or 'nearby-player scan'
         if #others>0 then
-            local _,regions=areas()
-            local _,root=body()
-            if #regions==0 or not root or not inRegions(regions,root.Position)then unknown=true
+            if not root then unknown=true
             else
                 for _,other in ipairs(others)do
                     local c=other.Character;local r=c and c:FindFirstChild('HumanoidRootPart')
-                    if not r then unknown=true
-                    elseif inRegions(regions,r.Position)then count=count+1 end
+                    if not r then
+                        -- Players elsewhere often have no streamed root. That alone
+                        -- must not permanently switch every public server to Walk.
+                        unstreamed=unstreamed+1
+                        if p.lastInside[other]and os.clock()-p.lastInside[other]<5 then count=count+1 end
+                    else
+                        local pos=r.Position
+                        local near=math.abs(pos.Y-root.Position.Y)<=32 and((pos.X-root.Position.X)^2+(pos.Z-root.Position.Z)^2<=180^2)
+                        if (regionReady and inRegions(regions,pos))or(not regionReady and near)then
+                            count=count+1;p.lastInside[other]=os.clock()
+                        else p.lastInside[other]=nil end
+                    end
                 end
             end
         end
+        p.unstreamed=unstreamed
         p.count=count
         if count>0 or unknown then
             p.walk=true;p.clearSince=nil;p.wasOccupied=true
-            p.detail=count>0 and (count..' other player(s) in this Dungeon area')or'Area/player data not ready'
+            p.detail=count>0 and (count..' other player(s) detected / '..p.geometry)or'Waiting for local character'
         else
             if p.wasOccupied then p.clearSince=p.clearSince or os.clock()end
             p.walk=p.wasOccupied and os.clock()-(p.clearSince or os.clock())<2 or false
-            p.detail=p.walk and 'Waiting for area to stay clear (2s)'or'Area clear'
+            p.detail=p.walk and 'Waiting for area to stay clear (2s)'or(regionReady and 'Area clear' or 'No nearby players detected / area bounds unavailable')
             if not p.walk then p.wasOccupied=false end
         end
         d.travelStatus='Auto: '..(p.walk and 'Walk' or'Teleport')..' — '..p.detail
@@ -1702,7 +1659,7 @@ do
     local function fresh(run,character)
         local r=d.view and d.view.run
         return app.alive and d.enabled and app.config.dungeonWalk and player.Character==character
-            and r and r.id==run.id and r.room==run.room and r.phase==run.phase
+            and r and r.id==run.id and r.room==run.room and (run.walkAhead or r.phase==run.phase)
             and not app.frenzy.active and not app.burrow.enabled and not priorityReason()
     end
     local function walkRoute(destination,range,run,targetObject,transfer)
@@ -1832,7 +1789,7 @@ do
     end
 end
 -- Range checks remain server-authoritative. Walk failures never fall back to teleport.
-local function approachDungeonGuard(run)
+local function approachDungeonGuard(run,walkAhead)
     if app.frenzy.active then return false end
     if not app.config.dungeonWalk then return true end
     check()
@@ -1843,19 +1800,21 @@ local function approachDungeonGuard(run)
     local folder=Workspace:FindFirstChild('Dungeon Guards')
     local guard,target,distance=nil,nil,math.huge
     for _,obj in ipairs(folder and folder:GetDescendants()or {})do
-        if obj:IsA('Model')and obj:GetAttribute('DungeonRoom')==run.room then
+        if obj:IsA('Model')and obj:GetAttribute('DungeonRoom')==(walkAhead and run.room+1 or run.room) then
             local r=obj:FindFirstChild('HumanoidRootPart');local pos=r and r.Position or obj:GetPivot().Position
             local candidate=(root.Position-pos).Magnitude
             if candidate<distance and app.dungeonGuardInScope(pos)then guard=obj;target=pos;distance=candidate end
         end
     end
     if not guard then setStatus('Waiting for Room '..run.room..' NPC to stream in');pause(.3);return false end
+    local travel=walkAhead and {id=run.id,room=run.room,phase=run.phase,walkAhead=true}or run
     if app.dungeonShouldWalk(true)then
-        if not app.walkDungeonPortal(run,target)then pause(.2);return false end
-        setStatus('Walking to Room '..run.room..' NPC')
-        if not app.walkDungeonTo(target,14,run,guard)then
+        if not walkAhead and not app.walkDungeonPortal(run,target)then pause(.2);return false end
+        setStatus(walkAhead and ('Combat — walking ahead to NPC '..(run.room+1))or('Walking to Room '..run.room..' NPC'))
+        if not app.walkDungeonTo(target,14,travel,guard)then
             setStatus('Walk interrupted or no safe route — waiting');pause(.3);return false
         end
+    elseif walkAhead then return false
     elseif distance>12 then
         -- Recheck immediately before moving, including players arriving during a path calculation.
         if app.dungeonShouldWalk(true)then return false end
@@ -1865,7 +1824,7 @@ local function approachDungeonGuard(run)
         task.wait(.05);check()
     end
     local current=app.dungeon.view and app.dungeon.view.run
-    if not current or current.id~=run.id or current.room~=run.room or current.phase~=run.phase
+    if not current or current.id~=run.id or current.room~=run.room or (not walkAhead and current.phase~=run.phase)
         or player.Character~=character or humanoid.Health<=0 or not guard.Parent then return false end
     if(root.Position-target).Magnitude>18 then setStatus('Waiting to reach Room '..run.room..' NPC');pause(.3);return false end
     return true
@@ -1875,6 +1834,8 @@ local function runDungeonLoop()
     if not remote then error('DungeonAction not found.',0) end
     local waitingSince=nil
     local enteredRun=nil
+    local aheadKey=nil
+    local decisionRange=nil
     local function enterDungeon()
         app.cancelDungeonWalk()
         local started=os.clock()
@@ -1913,6 +1874,7 @@ local function runDungeonLoop()
             end
             setStatus(name..' rejected: '..tostring(result.reason)..' — move near the guard/door if requested')
             local rangeError=tostring(result.reason):lower():find('walk up',1,true)
+            if rangeError and (name=='Door' or name=='Continue' or name=='CashOut')then decisionRange=true end
             pause(rangeError and .3 or 3);return false
         end
         if not waitFor(function()return app.dungeon.version>before and confirmed()end,12,.03) then
@@ -1953,6 +1915,18 @@ local function runDungeonLoop()
             waitingSince=waitingSince or os.clock()
             setStatus(run.away and 'Waiting for server to recover the previous fight' or ('Fighting room '..tostring(run.room)))
             if os.clock()-waitingSince>app.config.timeout then error('Dungeon fight State timed out; no duplicate Fight was sent.',0) end
+            local key=tostring(run.id)..':'..tostring(run.room)
+            if enteredRun==run.id and not run.away and run.fighting and type(run.room)=='number'and run.room<20 and run.room~=10
+                and aheadKey~=key and app.config.dungeonWalk and app.dungeonShouldWalk()then
+                local alive,average=dungeonVitals(run)
+                local cash=run.room%5==0 and(run.room>=app.config.dungeonCashOut or run.trouble==true or alive<=1 or average<.35
+                    or(app.config.dungeonPath=='Safe'and(alive<3 or average<.6)))
+                aheadKey=key
+                if not cash then
+                    setStatus('Fighting room '..run.room..' — walking ahead to NPC '..(run.room+1))
+                    approachDungeonGuard(run,true)
+                end
+            end
             task.wait(.03);check()
         else
             waitingSince=nil
@@ -1963,7 +1937,8 @@ local function runDungeonLoop()
                 enteredRun=nil
                 continue
             end
-            if not approachDungeonGuard(run) then continue end
+            if (run.phase=='fight' or decisionRange)and not approachDungeonGuard(run)then continue end
+            decisionRange=nil
             if run.phase=='fight' then
                 setStatus('Starting room '..room)
                 mutate('Fight',room,function()
@@ -2279,7 +2254,7 @@ do
     local checkWalkStuck
     local function sleep(seconds)
         local deadline=os.clock()+seconds
-        repeat checkF();if checkWalkStuck then checkWalkStuck()end;task.wait(.05)until os.clock()>=deadline
+        repeat checkF();if checkWalkStuck then checkWalkStuck()end;if stabilizeUnderground then stabilizeUnderground()end;task.wait(.05)until os.clock()>=deadline
     end
     local function body()
         local c=player.Character
@@ -2287,7 +2262,13 @@ do
     end
     local function restoreBurrow()
         local g=app.burrow;local session=g.session;g.session=nil
-        app.undergroundPhysics.stop(session,true)
+        if session and player.Character==session.character and session.root.Parent and session.humanoid.Health>0 then
+            pcall(function()
+                session.root.CFrame=session.returnFrame
+                session.root.AssemblyLinearVelocity=Vector3.new(0,0,0)
+                session.root.AssemblyAngularVelocity=Vector3.new(0,0,0)
+            end)
+        end
     end
     function app.setBurrow(enabled)
         local g=app.burrow
@@ -2310,19 +2291,38 @@ do
             local session={character=character,root=root,humanoid=humanoid,returnFrame=root.CFrame,
                 target=CFrame.new(root.Position.X,ground.Position.Y-11,root.Position.Z)}
             g.session=session;g.status='11 studs below ground — turn OFF to return';redraw()
-            session.valid=function()return g.enabled and g.generation==token end
-            if not app.undergroundPhysics.start(session)then restoreBurrow();g.enabled=false;g.status='Underground positioning unavailable';redraw();return end
-            while app.alive and g.enabled and g.generation==token and not session.physicsClosed do task.wait(.05)end
+            local failed
+            while app.alive and g.enabled and g.generation==token and player.Character==character and root.Parent and humanoid.Health>0 do
+                local moved,reason=pcall(function()
+                    root.CFrame=session.target
+                    root.AssemblyLinearVelocity=Vector3.new(0,0,0)
+                    root.AssemblyAngularVelocity=Vector3.new(0,0,0)
+                end)
+                if not moved then failed=tostring(reason);break end
+                task.wait(.03)
+            end
             if g.session==session then restoreBurrow()end
-            if g.generation==token then g.enabled=false;g.status='Off';redraw()end
+            if g.generation==token then g.enabled=false;g.status=failed and ('Test stopped: '..failed)or'Off';redraw()end
         end)
     end
     stabilizeUnderground=function()
-        return app.undergroundPhysics.step(h.underground)
+        local session=h.underground
+        if not session then return end
+        if player.Character~=session.character or not session.root.Parent or session.humanoid.Health<=0 then return end
+        session.root.CFrame=session.target
+        session.root.AssemblyLinearVelocity=Vector3.new(0,0,0)
+        session.root.AssemblyAngularVelocity=Vector3.new(0,0,0)
     end
     local function restoreSurface()
         local session=h.underground;h.underground=nil
-        app.undergroundPhysics.stop(session,true)
+        if not session then return end
+        if player.Character==session.character and session.root.Parent and session.humanoid.Health>0 then
+            pcall(function()
+                session.root.CFrame=session.returnFrame
+                session.root.AssemblyLinearVelocity=Vector3.new(0,0,0)
+                session.root.AssemblyAngularVelocity=Vector3.new(0,0,0)
+            end)
+        end
     end
     local function belowChest(prompt,position)
         checkF()
@@ -2334,12 +2334,13 @@ do
         if not h.underground then
             h.underground={character=character,root=root,humanoid=humanoid,returnFrame=root.CFrame,target=CFrame.new(position.X,position.Y-11,position.Z)}
             local session=h.underground
-            session.valid=function()
-                local now=clock()
-                return app.config.autoFrenzy and app.config.frenzyMovement=='Underground (11)'and h.active
-                    and now and h.schedule(now)~=nil
-            end
-            if not app.undergroundPhysics.start(session)then restoreSurface();return false end
+            task.spawn(function()
+                while app.alive and app.config.autoFrenzy and app.config.frenzyMovement=='Underground (11)'and h.active and h.underground==session do
+                    local now=clock();if not now or not h.schedule(now)then break end
+                    pcall(stabilizeUnderground);task.wait(.03)
+                end
+                if h.underground==session then restoreSurface()end
+            end)
         end
         h.underground.target=CFrame.new(position.X,position.Y-11,position.Z)
         local ok=pcall(stabilizeUnderground)
@@ -2450,7 +2451,7 @@ do
             pcall(function()priority=Enum.RenderPriority.Last.Value+1 end)
             local bound=pcall(function()
                 service:BindToRenderStep(motionName,priority,function()
-                    if h.underground then return end
+                    if h.underground then pcall(stabilizeUnderground);return end
                     local w=h.walking
                     if not h.active or not w or not w.destination or player.Character~=w.character
                         or not w.root.Parent or w.humanoid.Health<=0 then return end
