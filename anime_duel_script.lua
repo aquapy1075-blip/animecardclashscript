@@ -16,10 +16,10 @@ local playerGui = player:WaitForChild('PlayerGui')
 local env = getgenv and getgenv() or _G
 local previous = env.AnimeDuelScript
 if type(previous) == 'table' and type(previous.destroy) == 'function' then
-    if previous.worker or (previous.climb and previous.climb.worker) or (previous.story and previous.story.worker) or (previous.dungeon and previous.dungeon.worker) or (previous.hardcore and previous.hardcore.worker) or (previous.hunt and previous.hunt.worker) or (previous.rush and previous.rush.worker) or (previous.realm and previous.realm.busy) then
+    if previous.worker or (previous.climb and previous.climb.worker) or (previous.story and previous.story.worker) or (previous.dungeon and previous.dungeon.worker) or (previous.hardcore and previous.hardcore.worker) or (previous.hunt and previous.hunt.worker) or (previous.rush and previous.rush.worker) or (previous.frenzy and previous.frenzy.worker) or (previous.realm and previous.realm.busy) then
         previous.stop()
         local deadline=os.clock()+10
-        while previous.worker or (previous.climb and previous.climb.worker) or (previous.story and previous.story.worker) or (previous.dungeon and previous.dungeon.worker) or (previous.hardcore and previous.hardcore.worker) or (previous.hunt and previous.hunt.worker) or (previous.rush and previous.rush.worker) or (previous.realm and previous.realm.busy) do
+        while previous.worker or (previous.climb and previous.climb.worker) or (previous.story and previous.story.worker) or (previous.dungeon and previous.dungeon.worker) or (previous.hardcore and previous.hardcore.worker) or (previous.hunt and previous.hunt.worker) or (previous.rush and previous.rush.worker) or (previous.frenzy and previous.frenzy.worker) or (previous.realm and previous.realm.busy) do
             if os.clock()>=deadline then
                 previous.status='Old request is still pending; wait for it to finish before upgrading.'
                 return
@@ -42,7 +42,7 @@ assert(action and event, 'DraftAction/DraftEvent not found')
 local app = {build='studio-v20-guild-hunt',alive=true, enabled=false, worker=false, bosses={}, connections={}, snapshot=nil,
     version=0, resultVersion=0, wins=0, losses=0, clears=0,
     status='Ready — press START', recovery={}, stage=nil, runId=nil,
-    config={farm=3, bossFarm=4, delay=.8, timeout=180, theme='Midnight', transparency=15, autoExecuteOnHop=true,antiAfk=true,autoReconnect=true,autoRealm=false,realmPotion='Kimetsu',rushEnabled=false,rushBoons='Safe',huntEnabled=false,huntCashOut=10,hardcoreEnabled=false,hardcore_broly_hc=false,hardcore_beerus_hc=false,hardcore_wheel_hc=true,savedModeSelection=false,draftEnabled=false,climbEnabled=false,storyEnabled=false,dungeonEnabled=false,pauseForRift=true,sequenceBossDungeon=true,mode='draft', dungeonWalk=true,dungeonDifficulty='Normal',dungeonPath='Balanced',dungeonCashOut=20,dungeonTeam='blonde_commander_rainbow,blue_duo_gold,first_emperor_gold,rose_evil_roku_gold',dungeonReserves='barrier_pirate_rainbow,blue_roku_gold', storyDifficulty='Nightmare', storyInterval=1.5, windowW=805,windowH=565,windowX=.5,windowY=.5, story_purple_forest=false, story_android_games=false, story_hollow_world=false, story_purple_town=false, story_toy_kingdom=true}}
+    config={farm=3, bossFarm=4, delay=.8, timeout=180, theme='Midnight', transparency=15, autoExecuteOnHop=true,antiAfk=true,autoReconnect=true,autoFrenzy=false,autoRealm=false,realmPotion='Kimetsu',rushEnabled=false,rushBoons='Safe',huntEnabled=false,huntCashOut=10,hardcoreEnabled=false,hardcore_broly_hc=false,hardcore_beerus_hc=false,hardcore_wheel_hc=true,savedModeSelection=false,draftEnabled=false,climbEnabled=false,storyEnabled=false,dungeonEnabled=false,pauseForRift=true,sequenceBossDungeon=true,mode='draft', dungeonWalk=true,dungeonDifficulty='Normal',dungeonPath='Balanced',dungeonCashOut=20,dungeonTeam='blonde_commander_rainbow,blue_duo_gold,first_emperor_gold,rose_evil_roku_gold',dungeonReserves='barrier_pirate_rainbow,blue_roku_gold', storyDifficulty='Nightmare', storyInterval=1.5, windowW=805,windowH=565,windowX=.5,windowY=.5, story_purple_forest=false, story_android_games=false, story_hollow_world=false, story_purple_town=false, story_toy_kingdom=true}}
 app.climb={enabled=false,worker=false,status='Ready — press START CLIMB'}
 app.dungeon={enabled=false,worker=false,status='Ready — press START DUNGEON',version=0,history={},historySeen={}}
 app.story={enabled=false,worker=false,status='Ready — press START BOSS',requests=0,cooldowns={},nextAttemptAt=0}
@@ -255,7 +255,7 @@ function app.loadProfile(name)
         if type(incoming[key])=='boolean' then app.config[key]=incoming[key] end
     end
     if themesAllowed[incoming.theme] then app.config.theme=incoming.theme end
-    for _,key in ipairs({'dungeonWalk','autoRealm','antiAfk','autoExecuteOnHop','pauseForRift','sequenceBossDungeon','hardcore_broly_hc','hardcore_beerus_hc','hardcore_wheel_hc'}) do
+    for _,key in ipairs({'autoFrenzy','dungeonWalk','autoRealm','antiAfk','autoExecuteOnHop','pauseForRift','sequenceBossDungeon','hardcore_broly_hc','hardcore_beerus_hc','hardcore_wheel_hc'}) do
         if type(incoming[key])=='boolean' then app.config[key]=incoming[key] end
     end
     local hasModes=false
@@ -457,7 +457,8 @@ do
     function app.realm.monitor()
         if not app.alive then return end
         app.realm.tick()
-        if app.alive then task.delay(3,app.realm.monitor)end
+        if app.alive then task.delay(3,app.realm.monitor)
+task.delay(1,app.frenzy.monitor)end
     end
 end
 app.rush={enabled=false,worker=false,status='Ready',version=0,busy=false,ended={},history={},historySeen={}}
@@ -637,7 +638,8 @@ if battleState and battleState.OnClientEvent then track(battleState.OnClientEven
         for _,key in ipairs(ids) do closePriorityBattle(key) end
         local prior=p.battles[id]
         local isRift=data.mode=='rift' or data.source=='rift' or data.rift==true or type(data.rift)=='table' or (prior and prior.rift)
-        p.battles[id]={lane=lane,rift=isRift==true}
+        p.observedCapacity=math.max(p.observedCapacity or 1,math.min(lane,3))
+        p.battles[id]={lane=lane,rift=isRift==true,mode=data.mode or data.source or (prior and prior.mode)}
         if isRift then p.riftProgressAt=os.clock() end
     end
     redraw()
@@ -695,35 +697,57 @@ local function readyStoryBoss()
     end
     return false
 end
+app.frenzy={active=false,status='Off',count=0,nextTry=0,opened=setmetatable({},{__mode='k'})}
+function app.battleSlots()
+    local function attr(key)local ok,v=pcall(function()return player:GetAttribute(key)end);return ok and v or nil end
+    local passes=tostring(attr('Passes')or'')
+    local extra=attr('MultiBattle')==true or (','..passes..','):find(',pass_multi_battle,',1,true)~=nil
+    local third=attr('MultiBattle3')==true or attr('BattleSeal')==true
+    local p=app.priority
+    local capacity=math.min(3,math.max(1+(extra and 1 or 0)+(third and 1 or 0),p.observedCapacity or 1))
+    local lanes,modes={},{};local unknown=0
+    for _,b in pairs(p.battles)do lanes[b.lane or 1]=true;if b.mode then modes[b.mode]=true else unknown=unknown+1 end end
+    local used=0;for _ in pairs(lanes)do used=used+1 end
+    local dr=app.dungeon.view and app.dungeon.view.run
+    for _,pair in ipairs({{'bossrush',app.rush.busy},{'dungeon',dr and dr.fighting},{'guildhunt',app.hunt.busy}})do
+        if pair[2] and not modes[pair[1]]then
+            if unknown>0 then unknown=unknown-1 else used=used+1 end
+        end
+    end
+    if p.lease and not (p.lease.id and p.battles[p.lease.id])then used=used+1 end
+    return capacity,math.min(used,3),math.max(0,capacity-used)
+end
 local function priorityReason()
     local rift=riftPriority()
     if rift then app.priority.status=rift;return rift end
     if app.bosses.world or app.bosses.raid then return 'Paused — waiting for World/Raid boss death' end
     local ctx=controller();local p=app.priority
-    if ctx~=app.rush and app.rush.enabled and (app.rush.busy or app.rush.inFlight) then return 'Paused — Boss Rush battle in progress' end
+    local capacity,_,free=app.battleSlots();local spare=free>0
+    if app.frenzy.active and (ctx==app.dungeon or ctx==app.rush)then return 'Paused — walking to Treasure Frenzy chests' end
+    if not spare and ctx~=app.rush and app.rush.enabled and (app.rush.busy or app.rush.inFlight) then return 'Paused — Boss Rush battle in progress' end
     if ctx==app.rush then
         local dr=app.dungeon.view and app.dungeon.view.run
-        if p.lease or next(p.battles) or (dr and dr.fighting) then return 'Boss Rush waiting for the current battle' end
+        if not spare and (p.lease or next(p.battles) or (dr and dr.fighting)) then return 'Boss Rush waiting for the current battle' end
     end
-    if ctx~=app.hunt and app.hunt.enabled and app.hunt.busy then return 'Paused — Guild Hunt battle in progress'end
+    if not spare and ctx~=app.hunt and app.hunt.enabled and app.hunt.busy then return 'Paused — Guild Hunt battle in progress'end
     if ctx==app.hardcore then
         local dr=app.dungeon.view and app.dungeon.view.run
-        if next(p.battles) or p.lease or (dr and dr.fighting)then return 'Hardcore waiting for the current battle to finish'end
-    elseif app.hardcore.enabled and (app.hardcore.ready or app.hardcore.busy)then
+        if not spare and (next(p.battles) or p.lease or (dr and dr.fighting))then return 'Hardcore waiting for the current battle to finish'end
+    elseif (not spare or capacity==1) and app.hardcore.enabled and (app.hardcore.ready or app.hardcore.busy)then
         return 'Paused — hourly Hardcore Raid has priority'
     end
-    if ctx==app.hunt and (p.lease or (not app.hunt.busy and next(p.battles)))then return 'Guild Hunt waiting for the current battle'end
+    if not spare and ctx==app.hunt and (p.lease or (not app.hunt.busy and next(p.battles)))then return 'Guild Hunt waiting for the current battle'end
     if app.config.sequenceBossDungeon and p.canSequence then
         local run=app.dungeon.view and app.dungeon.view.run
         local fighting=run and (run.fighting or (app.dungeon.view and app.dungeon.view.battle))
-        if ctx==app.story and (fighting or p.lease or next(p.battles)) then
+        if not spare and ctx==app.story and (fighting or p.lease or next(p.battles)) then
             p.status='Waiting for the current battle to finish before Story Boss';return p.status
         end
         if ctx==app.dungeon then
-            if p.lease or (not fighting and next(p.battles)) then
+            if not spare and (p.lease or (not fighting and next(p.battles))) then
                 p.status='Dungeon paused — waiting for Story/other battle to finish';return p.status
             end
-            if not fighting and readyStoryBoss() then p.status='Dungeon yielding to a ready Story Boss';return p.status end
+            if select(1,app.battleSlots())==1 and not fighting and readyStoryBoss() then p.status='Dungeon yielding to a ready Story Boss';return p.status end
         end
     end
     p.status='Ready — Rift first, then ready Boss, then Dungeon'
@@ -1476,6 +1500,7 @@ local function dungeonCards(text,count)
 end
 -- Range checks remain server-authoritative. Never Fight while a teleport is unconfirmed.
 local function approachDungeonGuard(run)
+    if app.frenzy.active then return false end
     if not app.config.dungeonWalk then return true end
     check()
     local folder=Workspace:FindFirstChild('Dungeon Guards')
@@ -1558,6 +1583,7 @@ local function runDungeonLoop()
     while controller().enabled do
         check()
         if awaitPriority() then waitingSince=nil;enteredRun=nil end
+        if app.dungeon.needsReenter then enteredRun=nil;app.dungeon.needsReenter=nil end
         local view=app.dungeon.view
         local run=view and view.run
         if not view or type(run)~='table' then
@@ -1850,6 +1876,206 @@ local function runRushLoop()
     end
 end
 
+-- Treasure collection uses normal walking and the existing prompt hold.
+-- No character CFrame writes and no guessed FrenzyAction payloads.
+do
+    local h=app.frenzy
+    local prompts=setmetatable({},{__mode='k'})
+    local function register(obj)if obj:IsA('ProximityPrompt')then prompts[obj]=true end end
+    if Workspace.DescendantAdded then track(Workspace.DescendantAdded,register)end
+    local scanned=false
+    local function clock()
+        local ok,now=pcall(function()return Workspace:GetServerTimeNow()end)
+        return ok and type(now)=='number' and now or nil
+    end
+    function h.schedule(now)
+        local elapsed=now%3600
+        if elapsed>=900 then return nil end
+        local wave=math.floor(elapsed/300)+1
+        return math.floor(now/3600),wave,wave*8
+    end
+    local function checkF()
+        if not app.alive or not app.config.autoFrenzy then error('__FRENZY_STOP__',0)end
+        local now=clock()
+        if not now or not h.schedule(now)then error('__FRENZY_STOP__',0)end
+    end
+    local function sleep(seconds)
+        local deadline=os.clock()+seconds
+        repeat checkF();task.wait(.05)until os.clock()>=deadline
+    end
+    local function body()
+        local c=player.Character
+        return c,c and c:FindFirstChild('HumanoidRootPart'),c and c:FindFirstChildOfClass('Humanoid')
+    end
+    local function stopWalk()
+        if h.walking then pcall(function()h.walking.humanoid:MoveTo(h.walking.root.Position)end);h.walking=nil end
+    end
+    function h.cancel()
+        if h.release then pcall(h.release);h.release=nil end
+        stopWalk()
+    end
+    local function walk(position,range)
+        local character,root,humanoid=body()
+        if not root or not humanoid or humanoid.Health<=0 then return false end
+        local waypoints={}
+        local ok,path=pcall(function()
+            local p=game:GetService('PathfindingService'):CreatePath({AgentRadius=2,AgentHeight=5,AgentCanJump=true,WaypointSpacing=5})
+            p:ComputeAsync(root.Position,position);return p
+        end)
+        checkF()
+        if ok and path.Status==Enum.PathStatus.Success then waypoints=path:GetWaypoints()end
+        if #waypoints==0 then waypoints={{Position=position}}end
+        local total=os.clock()+35
+        h.walking={root=root,humanoid=humanoid}
+        for _,point in ipairs(waypoints)do
+            checkF()
+            if (root.Position-position).Magnitude<=range then stopWalk();return true end
+            if point.Action==Enum.PathWaypointAction.Jump then humanoid.Jump=true end
+            humanoid:MoveTo(point.Position)
+            local deadline=os.clock()+5
+            repeat
+                sleep(.05)
+                if player.Character~=character or humanoid.Health<=0 or not root.Parent then stopWalk();return false end
+                if (root.Position-position).Magnitude<=range then stopWalk();return true end
+            until (root.Position-point.Position).Magnitude<=3 or os.clock()>deadline or os.clock()>total
+            if os.clock()>deadline or os.clock()>total then stopWalk();return false end
+        end
+        stopWalk();return (root.Position-position).Magnitude<=range
+    end
+    local function positionOf(obj)
+        if obj:IsA('BasePart')then return obj.Position end
+        if obj:IsA('Attachment')then return obj.WorldPosition end
+        if obj:IsA('Model')then return obj:GetPivot().Position end
+    end
+    local function chest(prompt)
+        if not prompt.Enabled or not prompt:IsDescendantOf(Workspace)then return nil end
+        local text=(tostring(prompt.ObjectText)..' '..tostring(prompt.ActionText)):lower()
+        local match=text:find('chest',1,true)or text:find('rương',1,true)
+        if text:find('group',1,true)then return nil end
+        local obj=prompt.Parent;local position
+        while obj and obj~=Workspace do
+            local name=obj.Name:lower()
+            if name:find('groupchest',1,true)or name:find('group chest',1,true)or name:find('treasure hunter',1,true)then return nil end
+            match=match or name:find('chest',1,true)
+            position=position or positionOf(obj)
+            obj=obj.Parent
+        end
+        return match and position or nil
+    end
+    local lastRead=-math.huge
+    local function sync(force)
+        if not force and os.clock()-lastRead<1 then return false end
+        if app.requestBusy then return false end
+        local getter=findRemote('GetSnapshot');if not getter then return false end
+        app.requestBusy=true;lastRead=os.clock()
+        local ok,data=pcall(function()return getter:InvokeServer()end)
+        app.requestBusy=false;checkF()
+        local record=ok and type(data)=='table' and data.Frenzy
+        if type(record)~='table' then
+            if ok and type(data)=='table' and type(data.Cards)=='table' and record==nil then h.count=0;return true end
+            return false
+        end
+        local slot=h.schedule(clock())
+        h.count=record.Slot==slot and math.max(0,math.floor(tonumber(record.Count)or 0))or 0
+        return true
+    end
+    local function collect(slot,wave,target)
+        if not sync(true)then h.status='Waiting for Frenzy chest count';return end
+        if h.count>=target then return end
+        h.active=true;h.status='Waiting for Dungeon movement to finish'
+        local deadline=os.clock()+15
+        -- Existing fights can finish; no new Dungeon movement while active.
+        while app.requestBusy do sleep(.1);if os.clock()>deadline then return end end
+        app.dungeon.needsReenter=true
+        local dr=app.dungeon.view and app.dungeon.view.run
+        if dr then
+            local _,root=body();local closest,distance
+            for _,obj in ipairs(Workspace:GetDescendants())do
+                if obj.Name=='ReturnPortal' then
+                    local ancestor=obj.Parent;local dungeon=false
+                    while ancestor and ancestor~=Workspace do if ancestor.Name=='Dungeon Run'then dungeon=true end;ancestor=ancestor.Parent end
+                    local pos=dungeon and positionOf(obj)
+                    if pos and root then local d=(root.Position-pos).Magnitude;if not distance or d<distance then closest=pos;distance=d end end
+                end
+            end
+            if closest and distance<400 then
+                h.status='Walking through Dungeon return portal'
+                if not walk(closest,2)then h.status='Could not reach return portal';return end
+                sleep(1)
+            end
+        end
+        local untilAt=os.clock()+100
+        local failures=setmetatable({},{__mode='k'})
+        while h.count<target and os.clock()<untilAt do
+            checkF()
+            if not scanned then for _,obj in ipairs(Workspace:GetDescendants())do register(obj)end;scanned=true end
+            local _,root=body();if not root then h.status='Waiting for character';return end
+            local best,position,nearest
+            for prompt in pairs(prompts)do
+                if not prompt:IsDescendantOf(Workspace)then prompts[prompt]=nil
+                elseif h.opened[prompt]~=slot and not failures[prompt]then
+                    local pos=chest(prompt)
+                    if pos then local d=(root.Position-pos).Magnitude;if not nearest or d<nearest then best=prompt;position=pos;nearest=d end end
+                end
+            end
+            if not best then h.status='No more visible chests — Dungeon resumes';return end
+            h.status='Walking to chest '..(h.count+1)..' / '..target
+            if not walk(position,math.min(10,best.MaxActivationDistance or 14))then failures[best]=true
+            else
+                checkF()
+                local _,currentRoot=body()
+                local pos=best.Parent and chest(best)
+                local focused=false;pcall(function()focused=UIS:GetFocusedTextBox()~=nil end)
+                if not pos or not currentRoot or focused or (currentRoot.Position-pos).Magnitude>math.min(14,best.MaxActivationDistance or 14)then failures[best]=true
+                else
+                    sync(true);local before=h.count
+                    h.status='Holding E — chest '..(before+1)..' / '..target
+                    h.release=function()best:InputHoldEnd()end
+                    local held=pcall(function()best:InputHoldBegin()end)
+                    if not held then
+                        held=pcall(function()
+                            local virtual=game:GetService('VirtualInputManager')
+                            h.release=function()virtual:SendKeyEvent(false,Enum.KeyCode.E,false,game)end
+                            virtual:SendKeyEvent(true,Enum.KeyCode.E,false,game)
+                        end)
+                    end
+                    if held then sleep(math.max(.5,best.HoldDuration or .5)+.1)end
+                    pcall(h.release);h.release=nil
+                    local confirm=os.clock()+4
+                    repeat sync(true);if h.count>before then break end;sleep(.25)until os.clock()>confirm
+                    if h.count>before then h.opened[best]=slot else failures[best]=true end
+                end
+            end
+            sync(false);redraw()
+        end
+        h.status=h.count>=target and ('Collected '..h.count..' / '..target..' — Dungeon resumes')or'Collection window ended — Dungeon resumes'
+    end
+    function h.tick()
+        if not app.alive or h.worker then return end
+        if not app.config.autoFrenzy then h.status='Off';return end
+        if type(game.PrivateServerId)=='string' and game.PrivateServerId~='' then h.status='Treasure Frenzy needs a public server';return end
+        local now=clock();local slot,wave,target
+        if now then slot,wave,target=h.schedule(now)end
+        if not slot then h.status='Waiting for next Treasure Frenzy';return end
+        if h.wave~=wave or h.slot~=slot then h.nextTry=0;h.wave=wave end
+        if os.clock()<h.nextTry then return end
+        if h.slot~=slot then h.slot=slot;h.count=0;h.opened=setmetatable({},{__mode='k'})end
+        if h.count>=target then h.status='Collected '..h.count..' — waiting for next chest wave';return end
+        h.worker=true
+        local ok,err=pcall(collect,slot,wave,target)
+        h.cancel();h.active=false;h.worker=false;h.nextTry=os.clock()+20
+        if not ok then
+            h.status=tostring(err)=='__FRENZY_STOP__' and (app.config.autoFrenzy and 'Frenzy closed — Dungeon resumes' or 'Off') or ('Chest collection: '..tostring(err))
+        end
+        redraw()
+    end
+    function h.monitor()
+        if not app.alive then return end
+        h.tick();redraw()
+        if app.alive then task.delay(1,h.monitor)end
+    end
+end
+
 local function stopController(ctx)
     local mode=ctx==app.rush and 'rush' or ctx==app.hunt and 'hunt' or ctx==app.hardcore and 'hardcore' or ctx==app.climb and 'climb' or (ctx==app.story and 'story' or (ctx==app.dungeon and 'dungeon' or 'draft'))
     app.config[mode..'Enabled']=false;app.config.savedModeSelection=true
@@ -1864,7 +2090,7 @@ function app.stop(mode)
     elseif mode=='rush' then stopController(app.rush)
     elseif mode=='hunt' then stopController(app.hunt)
     elseif mode=='hardcore' then stopController(app.hardcore)
-    else stopController(app);stopController(app.climb);stopController(app.story);stopController(app.dungeon);stopController(app.hardcore);stopController(app.hunt);stopController(app.rush) end
+    else app.config.autoFrenzy=false;if app.frenzy.cancel then app.frenzy.cancel()end;stopController(app);stopController(app.climb);stopController(app.story);stopController(app.dungeon);stopController(app.hardcore);stopController(app.hunt);stopController(app.rush) end
     redraw()
 end
 function app.start(mode)
@@ -2823,6 +3049,7 @@ section('Dungeon','Automation & priorities')
 addToggle('Dungeon','Pause autos for native Rift','pauseForRift')
 addToggle('Dungeon','Prioritize ready Story Boss','sequenceBossDungeon')
 local priorityLive=addStatus('Dungeon','Battle priority','Ready')
+local slotsLive=addStatus('Dungeon','Battle slots','Waiting for battle state')
 addStatus('Dungeon','Checkpoint policy','Withdraw when in trouble; Safest also banks early when injured')
 addStatus('Dungeon','Movement','Teleports to the current room NPC before actions; waits for server State between steps.')
 dungeonUI.current=dungeonUI.groups.History
@@ -2868,6 +3095,9 @@ section('Settings','Server')
 addAction('Settings','Rejoin server','REJOIN',ctx.rejoinServer)
 addToggle('Settings','Anti-AFK','antiAfk')
 addToggle('Settings','Auto execute after hop','autoExecuteOnHop')
+section('Settings','Treasure Frenzy')
+addToggle('Settings','Auto collect chests (walk)','autoFrenzy')
+local frenzyLive=addStatus('Settings','Chest collection','Off')
 section('Settings','Realm potions')
 addToggle('Settings','Auto Realm potion','autoRealm')
 addDropdown('Settings','Realm potion','realmPotion',{'Random','Ice','Flame','Hunter','Kimetsu','TYBW','Dragon'})
@@ -3169,6 +3399,9 @@ local function refreshOverview()
         showStatus(cooldownLabels[boss.id],remaining>0 and ctx.cooldownText(remaining) or 'No known cooldown')
     end
     showStatus(priorityLive,ctx.app.priority.status)
+    showStatus(frenzyLive,app.frenzy.status)
+    local capacity,used,free=app.battleSlots()
+    showStatus(slotsLive,used..' / '..capacity..' busy · '..free..' free')
     showStatus(realmLive,app.realm.status)
     showStatus(rushLive,app.rush.status)
     local rr=app.rush.view and app.rush.view.run
@@ -3250,7 +3483,7 @@ local profileView={}
 local flagKeys={AO_UI_Theme='theme',AO_UI_Transparency='transparency',AO_UI_WindowW='windowW',AO_UI_WindowH='windowH',AO_UI_WindowX='windowX',AO_UI_WindowY='windowY'}
 local function syncUI()
     for key,configKey in pairs(flagKeys) do uiFlags[key]=app.config[configKey] end
-    for _,key in ipairs({'rushBoons','dungeonWalk','autoRealm','realmPotion','huntCashOut','farm','bossFarm','delay','timeout','autoRealm','antiAfk','autoExecuteOnHop','pauseForRift','sequenceBossDungeon','storyDifficulty','dungeonDifficulty','dungeonPath','dungeonCashOut','dungeonTeam','dungeonReserves'}) do uiFlags[key]=app.config[key] end
+    for _,key in ipairs({'autoFrenzy','rushBoons','dungeonWalk','autoRealm','realmPotion','huntCashOut','farm','bossFarm','delay','timeout','autoRealm','antiAfk','autoExecuteOnHop','pauseForRift','sequenceBossDungeon','storyDifficulty','dungeonDifficulty','dungeonPath','dungeonCashOut','dungeonTeam','dungeonReserves'}) do uiFlags[key]=app.config[key] end
     uiFlags.DungeonCollectionRevision=app.dungeon.collection.revision..'/'..app.dungeon.collection.status
     for _,id in ipairs(hardcoreIds)do uiFlags['hardcore_'..id]=app.config['hardcore_'..id]end
     uiFlags.RushRunning=app.rush.enabled
@@ -3293,6 +3526,7 @@ end
 function app.destroy()
     if not app.alive then return end
     app.stop();app.alive=false;uiState.alive=false
+    if app.frenzy and app.frenzy.cancel then app.frenzy.cancel()end
     if app.afk.release then pcall(app.afk.release);app.afk.release=nil end
     if ui then ui.Destroy() end
     for _,connection in ipairs(app.connections) do connection:Disconnect() end
