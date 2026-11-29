@@ -42,7 +42,7 @@ assert(action and event, 'DraftAction/DraftEvent not found')
 local app = {build='studio-v20-guild-hunt',alive=true, enabled=false, worker=false, bosses={}, connections={}, snapshot=nil,
     version=0, resultVersion=0, wins=0, losses=0, clears=0,
     status='Ready — press START', recovery={}, stage=nil, runId=nil,
-    config={farm=3, bossFarm=4, delay=.8, timeout=180, theme='Midnight', transparency=15, autoExecuteOnHop=true,antiAfk=true,autoReconnect=true,autoFrenzy=false,frenzyTiming='After xx:10',autoRealm=false,realmPotion='Kimetsu',rushEnabled=false,rushBoons='Safe',huntEnabled=false,huntCashOut=10,hardcoreEnabled=false,hardcore_broly_hc=false,hardcore_beerus_hc=false,hardcore_wheel_hc=true,savedModeSelection=false,draftEnabled=false,climbEnabled=false,storyEnabled=false,dungeonEnabled=false,pauseForRift=true,sequenceBossDungeon=true,mode='draft', dungeonWalk=true,dungeonDifficulty='Normal',dungeonPath='Balanced',dungeonCashOut=20,dungeonTeam='blonde_commander_rainbow,blue_duo_gold,first_emperor_gold,rose_evil_roku_gold',dungeonReserves='barrier_pirate_rainbow,blue_roku_gold', storyDifficulty='Nightmare', storyInterval=1.5, windowW=805,windowH=565,windowX=.5,windowY=.5, story_purple_forest=false, story_android_games=false, story_hollow_world=false, story_purple_town=false, story_toy_kingdom=true}}
+    config={farm=3, bossFarm=4, delay=.8, timeout=180, theme='Midnight', transparency=15, autoExecuteOnHop=true,antiAfk=true,autoReconnect=true,autoFrenzy=false,frenzyMovement='Walk',frenzyTiming='After xx:10',autoRealm=false,realmPotion='Kimetsu',rushEnabled=false,rushBoons='Safe',huntEnabled=false,huntCashOut=10,hardcoreEnabled=false,hardcore_broly_hc=false,hardcore_beerus_hc=false,hardcore_wheel_hc=true,savedModeSelection=false,draftEnabled=false,climbEnabled=false,storyEnabled=false,dungeonEnabled=false,pauseForRift=true,sequenceBossDungeon=true,mode='draft', dungeonWalk=true,dungeonDifficulty='Normal',dungeonPath='Balanced',dungeonCashOut=20,dungeonTeam='blonde_commander_rainbow,blue_duo_gold,first_emperor_gold,rose_evil_roku_gold',dungeonReserves='barrier_pirate_rainbow,blue_roku_gold', storyDifficulty='Nightmare', storyInterval=1.5, windowW=805,windowH=565,windowX=.5,windowY=.5, story_purple_forest=false, story_android_games=false, story_hollow_world=false, story_purple_town=false, story_toy_kingdom=true}}
 app.climb={enabled=false,worker=false,status='Ready — press START CLIMB'}
 app.dungeon={enabled=false,worker=false,status='Ready — press START DUNGEON',version=0,history={},historySeen={}}
 app.story={enabled=false,worker=false,status='Ready — press START BOSS',requests=0,cooldowns={},nextAttemptAt=0}
@@ -242,6 +242,7 @@ function app.loadProfile(name)
     if table.find({'Random','Ice','Flame','Hunter','Kimetsu','TYBW','Dragon'},incoming.realmPotion) then app.config.realmPotion=incoming.realmPotion end
     if table.find({'Safe','Balanced','Most Marks'},incoming.rushBoons) then app.config.rushBoons=incoming.rushBoons end
     if table.find({'Each wave','After xx:10'},incoming.frenzyTiming) then app.config.frenzyTiming=incoming.frenzyTiming end
+    if table.find({'Walk','Underground (11)'},incoming.frenzyMovement)then app.config.frenzyMovement=incoming.frenzyMovement end
     app.config.storyInterval=1.5 -- Migrate profiles saved with the old 5-second interval.
     for key,range in pairs(ranges) do
         local v=incoming[key]
@@ -1913,8 +1914,8 @@ local function runRushLoop()
     end
 end
 
--- Treasure collection uses normal walking and the existing prompt hold.
--- No character CFrame writes and no guessed FrenzyAction payloads.
+-- Treasure collection supports walking or an opt-in 11-stud underground test.
+-- Claims still require a server count or observed prompt confirmation.
 do
     local h=app.frenzy
     local prompts=setmetatable({},{__mode='k'})
@@ -1935,13 +1936,57 @@ do
         local now=clock()
         if not now or not h.schedule(now)then error('__FRENZY_STOP__',0)end
     end
+    local stabilizeUnderground
     local function sleep(seconds)
         local deadline=os.clock()+seconds
-        repeat checkF();task.wait(.05)until os.clock()>=deadline
+        repeat checkF();if stabilizeUnderground then stabilizeUnderground()end;task.wait(.05)until os.clock()>=deadline
     end
     local function body()
         local c=player.Character
         return c,c and c:FindFirstChild('HumanoidRootPart'),c and c:FindFirstChildOfClass('Humanoid')
+    end
+    stabilizeUnderground=function()
+        local session=h.underground
+        if not session then return end
+        if player.Character~=session.character or not session.root.Parent or session.humanoid.Health<=0 then return end
+        session.root.CFrame=session.target
+        session.root.AssemblyLinearVelocity=Vector3.new(0,0,0)
+        session.root.AssemblyAngularVelocity=Vector3.new(0,0,0)
+    end
+    local function restoreSurface()
+        local session=h.underground;h.underground=nil
+        if not session then return end
+        if player.Character==session.character and session.root.Parent and session.humanoid.Health>0 then
+            pcall(function()
+                session.root.CFrame=session.returnFrame
+                session.root.AssemblyLinearVelocity=Vector3.new(0,0,0)
+                session.root.AssemblyAngularVelocity=Vector3.new(0,0,0)
+            end)
+        end
+    end
+    local function belowChest(prompt,position)
+        checkF()
+        local character,root,humanoid=body()
+        if not root or not humanoid or humanoid.Health<=0 then return false end
+        local range=math.min(14,tonumber(prompt.MaxActivationDistance)or 14)
+        if range<11 then h.status='Prompt range is below 11 studs — underground test cannot reach it';return false end
+        if h.underground and h.underground.character~=character then restoreSurface()end
+        if not h.underground then
+            h.underground={character=character,root=root,humanoid=humanoid,returnFrame=root.CFrame,target=CFrame.new(position.X,position.Y-11,position.Z)}
+            local session=h.underground
+            task.spawn(function()
+                while app.alive and app.config.autoFrenzy and app.config.frenzyMovement=='Underground (11)'and h.active and h.underground==session do
+                    local now=clock();if not now or not h.schedule(now)then break end
+                    pcall(stabilizeUnderground);task.wait(.03)
+                end
+                if h.underground==session then restoreSurface()end
+            end)
+        end
+        h.underground.target=CFrame.new(position.X,position.Y-11,position.Z)
+        local ok=pcall(stabilizeUnderground)
+        if not ok then restoreSurface();h.status='Underground positioning unavailable';return false end
+        h.status='Testing chest from 11 studs below';redraw();sleep(.2)
+        return player.Character==character and (root.Position-position).Magnitude<=range
     end
     local function performJump(w)
         w.lastJump=os.clock()
@@ -1999,6 +2044,7 @@ do
             pcall(function()priority=Enum.RenderPriority.Last.Value+1 end)
             local bound=pcall(function()
                 service:BindToRenderStep(motionName,priority,function()
+                    if h.underground then pcall(stabilizeUnderground);return end
                     local w=h.walking
                     if not h.active or not w or not w.destination or player.Character~=w.character
                         or not w.root.Parent or w.humanoid.Health<=0 then return end
@@ -2033,7 +2079,7 @@ do
         if h.release then pcall(h.release);h.release=nil end
         if h.triggerConnection then h.triggerConnection:Disconnect();h.triggerConnection=nil end
         if h.holdConnection then h.holdConnection:Disconnect();h.holdConnection=nil end
-        stopWalk();releaseMovement()
+        stopWalk();restoreSurface();releaseMovement()
     end
     local function walk(position,range,arrived,targetObject)
         local character,root,humanoid=body()
@@ -2182,7 +2228,12 @@ do
         else part=target.PrimaryPart or target:FindFirstChildWhichIsA('BasePart',true)end
         -- Model pivots can be remote from the visible chest mesh. ESP uses the part.
         if not part then return nil,'no part' end
-        return part.Position,nil,target
+        local position=part.Position
+        if app.config.frenzyMovement=='Underground (11)'then
+            if prompt.Parent:IsA('Attachment')then position=prompt.Parent.WorldPosition
+            elseif prompt.Parent:IsA('BasePart')then position=prompt.Parent.Position end
+        end
+        return position,nil,target
     end
     local lastRead=-math.huge
     function h.acceptSnapshot(data,explicit)
@@ -2319,7 +2370,9 @@ do
             local character=player.Character
             if not stillHere(character)then
                 local _,_,targetObject=chest(prompt)
-                if not walk(position,math.min(6,prompt.MaxActivationDistance or 14),nil,targetObject)then return false,'cannot approach prompt' end
+                if app.config.frenzyMovement=='Underground (11)'then
+                    if not belowChest(prompt,position)then return false,'cannot reach 11-stud depth within prompt range'end
+                elseif not walk(position,math.min(6,prompt.MaxActivationDistance or 14),nil,targetObject)then return false,'cannot approach prompt' end
                 character=player.Character
             end
             local focused=false;pcall(function()focused=UIS:GetFocusedTextBox()~=nil end)
@@ -2403,6 +2456,10 @@ do
             h.status='Claim not confirmed — retrying this same chest';redraw()
             sleep(.5)
         end
+        if app.config.frenzyMovement=='Underground (11)'then
+            h.retryAfter=os.clock()+60
+            return false,'no claim acknowledgement from 11-stud depth'
+        end
         return false,'claim not confirmed after 3 holds'
     end
     local function collect(slot,wave,target)
@@ -2432,7 +2489,7 @@ do
                     elseif reason=='no part'then filtered.noPart=filtered.noPart+1
                     elseif pos then
                         if h.opened[prompt]==slot then filtered.opened=filtered.opened+1
-                        elseif failures[prompt]or os.clock()<(h.routeRetryAt[prompt]or 0)then
+                        elseif failures[prompt]or (app.config.frenzyMovement=='Walk'and os.clock()<(h.routeRetryAt[prompt]or 0))then
                             filtered.failed=filtered.failed+1
                             local retry=h.routeRetryAt[prompt]
                             if retry and retry>os.clock()then h.retryAfter=math.min(h.retryAfter or retry,retry)end
@@ -2450,7 +2507,10 @@ do
                 return
             end
             h.status='Walking to chest '..(h.count+1)..' / '..target
-            if not walk(position,math.min(6,best.MaxActivationDistance or 14),nil,bestTarget)then
+            local approached
+            if app.config.frenzyMovement=='Underground (11)'then approached=belowChest(best,position)
+            else approached=walk(position,math.min(6,best.MaxActivationDistance or 14),nil,bestTarget)end
+            if not approached then
                 failures[best]=true;h.routeRetryAt[best]=os.clock()+90
                 h.status='Route blocked after recovery — trying another reachable chest';redraw()
             else
@@ -3513,7 +3573,8 @@ addAction('Settings','Rejoin server','REJOIN',ctx.rejoinServer)
 addToggle('Settings','Anti-AFK','antiAfk')
 addToggle('Settings','Auto execute after hop','autoExecuteOnHop')
 section('Settings','Treasure Frenzy')
-addToggle('Settings','Auto collect chests (walk)','autoFrenzy')
+addToggle('Settings','Auto collect chests','autoFrenzy')
+addDropdown('Settings','Chest movement','frenzyMovement',{'Walk','Underground (11)'})
 addDropdown('Settings','Chest collection time','frenzyTiming',{'After xx:10','Each wave'})
 local frenzyLive=addStatus('Settings','Chest collection','Off')
 section('Settings','Realm potions')
@@ -3901,7 +3962,7 @@ local profileView={}
 local flagKeys={AO_UI_Theme='theme',AO_UI_Transparency='transparency',AO_UI_WindowW='windowW',AO_UI_WindowH='windowH',AO_UI_WindowX='windowX',AO_UI_WindowY='windowY'}
 local function syncUI()
     for key,configKey in pairs(flagKeys) do uiFlags[key]=app.config[configKey] end
-    for _,key in ipairs({'frenzyTiming','autoFrenzy','rushBoons','dungeonWalk','autoRealm','realmPotion','huntCashOut','farm','bossFarm','delay','timeout','autoRealm','antiAfk','autoExecuteOnHop','pauseForRift','sequenceBossDungeon','storyDifficulty','dungeonDifficulty','dungeonPath','dungeonCashOut','dungeonTeam','dungeonReserves'}) do uiFlags[key]=app.config[key] end
+    for _,key in ipairs({'frenzyMovement','frenzyTiming','autoFrenzy','rushBoons','dungeonWalk','autoRealm','realmPotion','huntCashOut','farm','bossFarm','delay','timeout','autoRealm','antiAfk','autoExecuteOnHop','pauseForRift','sequenceBossDungeon','storyDifficulty','dungeonDifficulty','dungeonPath','dungeonCashOut','dungeonTeam','dungeonReserves'}) do uiFlags[key]=app.config[key] end
     uiFlags.DungeonCollectionRevision=app.dungeon.collection.revision..'/'..app.dungeon.collection.status
     for _,id in ipairs(hardcoreIds)do uiFlags['hardcore_'..id]=app.config['hardcore_'..id]end
     uiFlags.RushRunning=app.rush.enabled
@@ -3924,6 +3985,8 @@ local function setUIFlag(key,value)
     if range then
         local number=tonumber(value)
         if number and number==number and number>=range[1] and number<=range[2] then app.config[configKey]=range[3] and math.floor(number) or number end
+    elseif configKey=='frenzyMovement' then
+        if table.find({'Walk','Underground (11)'},value)then app.config.frenzyMovement=value end
     elseif configKey=='frenzyTiming' then
         if table.find({'Each wave','After xx:10'},value)then app.config.frenzyTiming=value end
     elseif configKey=='rushBoons' then
