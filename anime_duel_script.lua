@@ -1885,7 +1885,6 @@ do
     local prompts=setmetatable({},{__mode='k'})
     local function register(obj)if obj:IsA('ProximityPrompt')then prompts[obj]=true end end
     if Workspace.DescendantAdded then track(Workspace.DescendantAdded,register)end
-    local scanned=false
     local function clock()
         local ok,now=pcall(function()return Workspace:GetServerTimeNow()end)
         return ok and type(now)=='number' and now or nil
@@ -1984,19 +1983,31 @@ do
         if obj:IsA('Model')then return obj:GetPivot().Position end
     end
     local function chest(prompt)
-        if not prompt.Enabled or not prompt:IsDescendantOf(Workspace)then return nil end
+        if not prompt:IsDescendantOf(Workspace)then return nil,'removed' end
+        local node=prompt.Parent
+        local target,matched,excluded=nil,false,false
         local text=(tostring(prompt.ObjectText)..' '..tostring(prompt.ActionText)):lower()
-        local match=text:find('chest',1,true)or text:find('rương',1,true)
-        if text:find('group',1,true)then return nil end
-        local obj=prompt.Parent;local position
-        while obj and obj~=Workspace do
-            local name=obj.Name:lower()
-            if name:find('groupchest',1,true)or name:find('group chest',1,true)or name:find('treasure hunter',1,true)then return nil end
-            match=match or name:find('chest',1,true)
-            position=position or positionOf(obj)
-            obj=obj.Parent
+        matched=text:find('chest',1,true)~=nil or text:find('rương',1,true)~=nil
+        if text:find('group',1,true)then excluded=true end
+        -- Same target selection as the standalone ESP that already finds the chests.
+        while node and node~=Workspace do
+            local name=node.Name:lower()
+            if name:find('groupchest',1,true)or name:find('group chest',1,true)or name:find('treasure hunter',1,true)then excluded=true end
+            local chestName=name:find('chest',1,true)~=nil
+            if chestName then matched=true end
+            if node:IsA('Model')and(not target or chestName)then target=node end
+            if not target and node:IsA('BasePart')then target=node end
+            node=node.Parent
         end
-        return match and position or nil
+        if excluded or not matched then return nil,'other' end
+        if not prompt.Enabled then return nil,'disabled' end
+        if not target then return nil,'no part' end
+        local part
+        if target:IsA('BasePart')then part=target
+        else part=target.PrimaryPart or target:FindFirstChildWhichIsA('BasePart',true)end
+        -- Model pivots can be remote from the visible chest mesh. ESP uses the part.
+        if not part then return nil,'no part' end
+        return part.Position,nil,target
     end
     local lastRead=-math.huge
     function h.acceptSnapshot(data,explicit)
@@ -2041,13 +2052,12 @@ do
     end
     local function scanPrompts()
         for _,obj in ipairs(Workspace:GetDescendants())do register(obj)end
-        scanned=true
     end
-    local function nearbyChest()
+    local function nearbyChest(maxDistance)
         local _,root=body();if not root then return nil end
         for prompt in pairs(prompts)do
             local pos=chest(prompt)
-            if pos and (root.Position-pos).Magnitude<600 then return pos end
+            if pos and (not maxDistance or (root.Position-pos).Magnitude<maxDistance)then return pos end
         end
     end
     local function lobbyAnchor()
@@ -2060,7 +2070,7 @@ do
     local function nearLobby()
         local _,root=body();if not root then return false end
         local anchor=lobbyAnchor()
-        return (anchor and (root.Position-anchor).Magnitude<600)or nearbyChest()~=nil
+        return (anchor and (root.Position-anchor).Magnitude<600)or nearbyChest(600)~=nil
     end
     local function returnToLobby()
         scanPrompts()
@@ -2135,17 +2145,32 @@ do
         local failures=setmetatable({},{__mode='k'})
         while h.count<target and os.clock()<untilAt do
             checkF()
-            if not scanned then for _,obj in ipairs(Workspace:GetDescendants())do register(obj)end;scanned=true end
+            scanPrompts()
             local _,root=body();if not root then h.status='Waiting for character';return end
             local best,position,nearest
+            local filtered={opened=0,disabled=0,noPart=0,failed=0,eligible=0}
             for prompt in pairs(prompts)do
                 if not prompt:IsDescendantOf(Workspace)then prompts[prompt]=nil
-                elseif h.opened[prompt]~=slot and not failures[prompt]then
-                    local pos=chest(prompt)
-                    if pos then local d=(root.Position-pos).Magnitude;if not nearest or d<nearest then best=prompt;position=pos;nearest=d end end
+                else
+                    local pos,reason=chest(prompt)
+                    if reason=='disabled'then filtered.disabled=filtered.disabled+1
+                    elseif reason=='no part'then filtered.noPart=filtered.noPart+1
+                    elseif pos then
+                        if h.opened[prompt]==slot then filtered.opened=filtered.opened+1
+                        elseif failures[prompt]then filtered.failed=filtered.failed+1
+                        else
+                            filtered.eligible=filtered.eligible+1
+                            local d=(root.Position-pos).Magnitude
+                            if not nearest or d<nearest then best=prompt;position=pos;nearest=d end
+                        end
+                    end
                 end
             end
-            if not best then h.status=next(failures) and 'No reachable unopened chests this trip — Dungeon resumes' or 'No more visible chests — Dungeon resumes';return end
+            h.scanState=filtered
+            if not best then
+                h.status='No eligible chest: '..filtered.opened..' already opened, '..filtered.disabled..' disabled, '..filtered.failed..' unreachable, '..filtered.noPart..' missing part — Dungeon resumes'
+                return
+            end
             h.status='Walking to chest '..(h.count+1)..' / '..target
             if not walk(position,math.min(10,best.MaxActivationDistance or 14))then failures[best]=true
             else
