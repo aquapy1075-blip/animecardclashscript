@@ -2583,3 +2583,48 @@ schedule(.5,function()app.stop('rush')end);drain()
 assert(rstarts==0 and rfights>0,'view format cannot be mistaken for an idle saved record')
 app.destroy()
 ''')
+real_ground_mock=render_move_mock+r'''
+root.Position=vec(0,3,0);root.Size=vec(2,2,1);humanoid.HipHeight=2
+services.PathfindingService={CreatePath=function()
+ return {Status=Enum.PathStatus.Success,
+ ComputeAsync=function(self,from,to)self.from=vec(from.X,0,from.Z);self.target=vec(to.X,0,to.Z)end,
+ GetWaypoints=function(self)return {{Position=self.from},{Position=self.target}}end}
+end}
+local groundCommands={}
+local originalMoveTo=humanoid.MoveTo
+function humanoid:MoveTo(pos)
+ groundCommands[#groundCommands+1]=pos
+ assert(not(pos.X==0 and pos.Z==0 and pos.Y==0),'do not steer back to the ground directly below spawn')
+ return originalMoveTo(self,pos)
+end
+'''
+run_case('Ground-level first waypoints are skipped when root part stands three studs above the navigation surface',mock+real_ground_mock,r'''
+local app=env.AnimeDuelScript;app.config.autoFrenzy=true;app.config.frenzyTiming='Each wave'
+task.spawn(app.frenzy.tick);drain()
+assert(record.Count==8 and holds==8,app.frenzy.status)
+assert(not humanoid.Jump,'standing height must not trigger jump recovery at the first waypoint')
+assert(root.Position.X>50 and not app.frenzy.motionService)
+app.destroy()
+''')
+run_case('Standing-height handling also works for a taller avatar rig',mock+real_ground_mock,r'''
+local app=env.AnimeDuelScript;app.config.autoFrenzy=true;app.config.frenzyTiming='Each wave'
+root.Position=vec(0,5,0);root.Size=vec(2,2,1);humanoid.HipHeight=3.5
+task.spawn(app.frenzy.tick);drain()
+assert(record.Count==8 and not humanoid.Jump,app.frenzy.status)
+app.destroy()
+''')
+run_case('A path computed from an old position is discarded instead of steering the player back',mock+real_ground_mock,r'''
+local app=env.AnimeDuelScript;app.config.autoFrenzy=true;app.config.frenzyTiming='Each wave'
+local computes=0
+services.PathfindingService={CreatePath=function()
+ return {Status=Enum.PathStatus.Success,
+ ComputeAsync=function(self,from,to)
+  computes=computes+1;self.from=vec(from.X,0,from.Z);self.target=vec(to.X,0,to.Z)
+  if computes==1 then root.Position=vec(15,3,0)end
+ end,
+ GetWaypoints=function(self)return {{Position=self.from},{Position=self.target}}end}
+end}
+task.spawn(app.frenzy.tick);drain()
+assert(record.Count==8 and computes>=2,app.frenzy.status)
+app.destroy()
+''')
