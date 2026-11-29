@@ -2000,6 +2000,16 @@ do
     local function walk(position,range,arrived)
         local character,root,humanoid=body()
         if not root or not humanoid or humanoid.Health<=0 then return false end
+        -- Path waypoints sit on the navigation surface; HumanoidRootPart is
+        -- above it. Use planar progress and allow the standing-height offset.
+        local standingHeight=4
+        pcall(function()standingHeight=math.max(4,humanoid.HipHeight+root.Size.Y*.5+1)end)
+        local function waypointDistance(point)
+            local dx=point.X-root.Position.X
+            local dz=point.Z-root.Position.Z
+            local height=math.max(0,root.Position.Y-point.Y-standingHeight,point.Y-root.Position.Y-1.5)
+            return math.sqrt(dx*dx+dz*dz)+height
+        end
         local function reached()
             local distance=(root.Position-position).Magnitude
             if distance>range then return false end
@@ -2017,14 +2027,16 @@ do
         for attempt=1,8 do
             checkF();stopWalk()
             if (arrived and arrived())or reached()then return true end
+            local pathStart=root.Position
             local ok,path=pcall(function()
                 local p=game:GetService('PathfindingService'):CreatePath({AgentRadius=1.75,AgentHeight=5,AgentCanJump=true,WaypointSpacing=3})
                 local offset=offsets[attempt];local radius=math.min(4,range*.65)
                 local destination=attempt==1 and position or Vector3.new(position.X+offset[1]*radius,position.Y,position.Z+offset[2]*radius)
-                p:ComputeAsync(root.Position,destination);return p
+                p:ComputeAsync(pathStart,destination);return p
             end)
             checkF()
-            if ok and path.Status==Enum.PathStatus.Success then
+            local routeFresh=(root.Position-pathStart).Magnitude<=6
+            if ok and path.Status==Enum.PathStatus.Success and routeFresh then
                 local waypoints=path:GetWaypoints()
                 local blockedAt
                 if path.Blocked then h.pathConnection=path.Blocked:Connect(function(index)blockedAt=index end)end
@@ -2036,16 +2048,17 @@ do
                     if (arrived and arrived())or reached()then stopWalk();return true end
                     if blockedAt and blockedAt>=index then replan=true;break end
                     if point.Action==Enum.PathWaypointAction.Jump then humanoid.Jump=true end
+                    if waypointDistance(point.Position)<=1.25 then continue end
                     h.walking.destination=point.Position
                     humanoid:MoveTo(point.Position)
                     local deadline,lastProgress=os.clock()+8,os.clock()
                     local recovered=false
-                    local previous=(root.Position-point.Position).Magnitude
-                    while (root.Position-point.Position).Magnitude>1.25 do
+                    local previous=waypointDistance(point.Position)
+                    while waypointDistance(point.Position)>1.25 do
                         sleep(.05)
                         if player.Character~=character or humanoid.Health<=0 or not root.Parent then stopWalk();return false end
                         if (arrived and arrived())or reached()then stopWalk();return true end
-                        local distance=(root.Position-point.Position).Magnitude
+                        local distance=waypointDistance(point.Position)
                         if distance<previous-.5 then lastProgress=os.clock();previous=distance end
                         if os.clock()-lastProgress>1 and not recovered then
                             h.status='Obstacle detected — jump recovery and path retry';redraw()
@@ -2061,7 +2074,7 @@ do
                 if (arrived and arrived())or reached()then return true end
                 h.status='Path blocked — recalculating ('..attempt..'/8)'
             else
-                h.status='No walkable path — recalculating ('..attempt..'/8)'
+                h.status=not routeFresh and 'Position changed — discarding old waypoints' or ('No walkable path — recalculating ('..attempt..'/8)')
             end
             if os.clock()>totalDeadline then return false end
             redraw();sleep(.3)
