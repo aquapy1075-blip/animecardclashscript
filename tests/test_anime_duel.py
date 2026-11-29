@@ -2112,6 +2112,7 @@ app.destroy()
 ''')
 
 frenzy_mock=r'''
+services.PathfindingService={CreatePath=function()return {Status=Enum.PathStatus.Success,ComputeAsync=function(self,from,to)self.target=to end,GetWaypoints=function(self)return {{Position=self.target}}end}end}
 local vectorMeta={}
 local function vec(x,y,z)return setmetatable({X=x,Y=y,Z=z},vectorMeta)end
 vectorMeta.__sub=function(a,b)return vec(a.X-b.X,a.Y-b.Y,a.Z-b.Z)end
@@ -2152,7 +2153,7 @@ remotes.FindFirstChild=function(self,name)
 end
 '''
 run_case('Frenzy walks, holds prompts and collects eight at each server wave before yielding movement',mock+frenzy_mock,r'''
-local app=env.AnimeDuelScript;app.config.autoFrenzy=true;app.dungeon.enabled=true
+local app=env.AnimeDuelScript;app.config.autoFrenzy=true;app.config.frenzyTiming='Each wave';app.dungeon.enabled=true
 for wave=1,3 do
  shift=(wave-1)*300
  task.spawn(app.frenzy.tick);drain()
@@ -2164,6 +2165,7 @@ shift=900;task.spawn(app.frenzy.tick);drain();assert(holds==24)
 app.destroy()
 ''')
 run_case('Frenzy schedule only selects the three waves inside the fifteen-minute window',mock,r'''
+env.AnimeDuelScript.config.frenzyTiming='Each wave'
 local f=env.AnimeDuelScript.frenzy
 for _,test in ipairs({{0,1,8},{299,1,8},{300,2,16},{600,3,24},{899,3,24}})do
  local slot,wave,target=f.schedule(3600+test[1]);assert(slot==1 and wave==test[2] and target==test[3])
@@ -2172,7 +2174,7 @@ assert(f.schedule(4500)==nil)
 env.AnimeDuelScript.destroy()
 ''')
 run_case('Frenzy disable releases held input and movement ownership without stopping Dungeon',mock+frenzy_mock,r'''
-local app=env.AnimeDuelScript;app.config.autoFrenzy=true;app.dungeon.enabled=true
+local app=env.AnimeDuelScript;app.config.autoFrenzy=true;app.config.frenzyTiming='Each wave';app.dungeon.enabled=true
  task.spawn(app.frenzy.tick)
  schedule(.2,function()app.config.autoFrenzy=false end)
  drain()
@@ -2182,19 +2184,19 @@ app.destroy()
 ''')
 run_case('Frenzy without visible chests releases Dungeon instead of waiting five minutes',mock+frenzy_mock,r'''
 local app=env.AnimeDuelScript;Workspace.GetDescendants=function()return {}end
-app.config.autoFrenzy=true;app.dungeon.enabled=true
+app.config.autoFrenzy=true;app.config.frenzyTiming='Each wave';app.dungeon.enabled=true
  task.spawn(app.frenzy.tick);drain()
  assert(holds==0 and not app.frenzy.active and app.dungeon.enabled)
 app.destroy()
 ''')
 run_case('Auto chest preference is saved with the existing profile',mock+file_mock,r'''
-local app=env.AnimeDuelScript;app.config.autoFrenzy=true
+local app=env.AnimeDuelScript;app.config.autoFrenzy=true;app.config.frenzyTiming='Each wave'
 assert(app.saveProfile('Chests'));app.config.autoFrenzy=false
 assert(app.loadProfile('Chests')and app.config.autoFrenzy)
 app.destroy()
 ''')
 run_case('Frenzy walking lease pauses Dungeon and resumes the same run after collection',mock+dungeon_mock+frenzy_mock,r'''
-local app=env.AnimeDuelScript;app.config.dungeonWalk=false;app.config.autoFrenzy=true
+local app=env.AnimeDuelScript;app.config.dungeonWalk=false;app.config.autoFrenzy=true;app.config.frenzyTiming='Each wave'
 local original=dr.InvokeServer
 function dr:InvokeServer(name,payload)
  assert(not app.frenzy.active,'Dungeon cannot send actions or Enter while chest movement owns character')
@@ -2209,14 +2211,14 @@ assert(entries>=2,'Dungeon re-enters its existing run after walking back')
 app.destroy()
 ''')
 run_case('Unconfirmed chest holds do not increase the confirmed chest counter',mock+frenzy_mock,r'''
-local app=env.AnimeDuelScript;app.config.autoFrenzy=true;rejectChest=true
+local app=env.AnimeDuelScript;app.config.autoFrenzy=true;app.config.frenzyTiming='Each wave';rejectChest=true
  task.spawn(app.frenzy.tick);drain()
  assert(app.frenzy.count==0 and record.Count==0 and not app.frenzy.active)
  assert(holds<=24,'failed prompts are not spammed repeatedly in the same trip')
  app.destroy()
 ''')
 run_case('Private servers do not interrupt Dungeon to hunt unavailable Frenzy chests',mock+frenzy_mock,r'''
-local app=env.AnimeDuelScript;app.config.autoFrenzy=true;game.PrivateServerId='private'
+local app=env.AnimeDuelScript;app.config.autoFrenzy=true;app.config.frenzyTiming='Each wave';game.PrivateServerId='private'
  task.spawn(app.frenzy.tick);drain()
  assert(holds==0 and moves==0 and not app.frenzy.active)
  app.destroy()
@@ -2225,7 +2227,7 @@ local app=env.AnimeDuelScript;app.config.autoFrenzy=true;game.PrivateServerId='p
 missing_count_mock=frenzy_mock.replace("return {Frenzy=record,Cards={}}", "return {inventory={}}")
 closed_prompt_mock=missing_count_mock.replace("opened[index]=true;record.Count=record.Count+1", "opened[index]=true;record.Count=record.Count+1;self.Enabled=false")
 run_case('Missing Frenzy snapshot count does not prevent walking and collecting eight prompt-confirmed chests',mock+closed_prompt_mock,r'''
-local app=env.AnimeDuelScript;app.config.autoFrenzy=true
+local app=env.AnimeDuelScript;app.config.autoFrenzy=true;app.config.frenzyTiming='Each wave'
  task.spawn(app.frenzy.tick);drain()
  assert(holds==8 and app.frenzy.count==8 and app.frenzy.countSource=='prompt',app.frenzy.status)
  assert(not app.frenzy.active and not app.frenzy.worker)
@@ -2233,20 +2235,20 @@ local app=env.AnimeDuelScript;app.config.autoFrenzy=true
  app.destroy()
 ''')
 run_case('Missing count and unchanged prompts do not produce fake collected chests',mock+missing_count_mock,r'''
-local app=env.AnimeDuelScript;app.config.autoFrenzy=true
+local app=env.AnimeDuelScript;app.config.autoFrenzy=true;app.config.frenzyTiming='Each wave'
  task.spawn(app.frenzy.tick);drain()
  assert(holds>0 and app.frenzy.count==0,'holding E is not evidence of a reward')
  assert(not app.frenzy.active)
  app.destroy()
 ''')
 run_case('Frenzy sync accepts boolean-prefixed and wrapped snapshots',mock+frenzy_mock.replace("return {Frenzy=record,Cards={}}", "return true,{snapshot={Frenzy=record}}"),r'''
-local app=env.AnimeDuelScript;app.config.autoFrenzy=true
+local app=env.AnimeDuelScript;app.config.autoFrenzy=true;app.config.frenzyTiming='Each wave'
  task.spawn(app.frenzy.tick);drain()
  assert(record.Count==8 and app.frenzy.count==8 and app.frenzy.countSource=='server')
  app.destroy()
 ''')
 run_case('Late server counts cannot reset locally confirmed Frenzy progress or cross event slots',mock+closed_prompt_mock,r'''
-local app=env.AnimeDuelScript;app.config.autoFrenzy=true
+local app=env.AnimeDuelScript;app.config.autoFrenzy=true;app.config.frenzyTiming='Each wave'
  task.spawn(app.frenzy.tick);drain();assert(app.frenzy.count==8)
  assert(app.frenzy.acceptSnapshot({Frenzy={Slot=0,Count=2}}))
  assert(app.frenzy.count==8 and app.frenzy.countSource=='prompt')
@@ -2254,4 +2256,80 @@ local app=env.AnimeDuelScript;app.config.autoFrenzy=true
  assert(app.frenzy.acceptSnapshot({Frenzy={Slot=0,Count=8}}))
  assert(app.frenzy.count==8 and app.frenzy.countSource=='server')
  app.destroy()
+''')
+run_case('After xx:10 collection remains idle until the final wave then targets all 24 chests',mock+frenzy_mock,r'''
+local app=env.AnimeDuelScript;app.config.autoFrenzy=true
+assert(app.config.frenzyTiming=='After xx:10')
+for _,offset in ipairs({0,300,599})do shift=offset;task.spawn(app.frenzy.tick);drain();assert(holds==0 and moves==0)end
+shift=600;task.spawn(app.frenzy.tick);drain()
+assert(holds==24 and record.Count==24 and not app.frenzy.active,app.frenzy.status)
+app.destroy()
+''')
+
+lobby_stream_mock=frenzy_mock+r'''
+root.Position=vec(5000,0,0);shift=600
+local arrival=nil;local lobbyCalls=0
+local anchor={Name='LuckFountain',Parent=Workspace,IsA=function(_,kind)return kind=='Model'end,GetPivot=function()return {Position=vec(0,0,0)}end}
+Workspace.GetDescendants=function()
+ local result={anchor}
+ if arrival and now-arrival>=3 then for _,prompt in ipairs(promptList)do result[#result+1]=prompt end end
+ return result
+end
+local oldFindLobby=remotes.FindFirstChild
+remotes.FindFirstChild=function(self,name)
+ if name=='Teleport'then return {InvokeServer=function(_,area)
+  assert(area=='Lobby' and env.AnimeDuelScript.frenzy.active)
+  lobbyCalls=lobbyCalls+1;arrival=now;root.Position=vec(0,0,0);return {ok=true}
+ end}end
+ return oldFindLobby(self,name)
+end
+for _,prompt in ipairs(promptList)do
+ local original=prompt.InputHoldBegin
+ function prompt:InputHoldBegin()assert(arrival and now-arrival>=3,'must wait for lobby chest streaming');return original(self)end
+end
+'''
+run_case('Frenzy returns to Lobby before scanning and waits for streamed chests while holding Dungeon movement',mock+lobby_stream_mock,r'''
+local app=env.AnimeDuelScript;app.config.autoFrenzy=true;app.dungeon.enabled=true
+app.dungeon.view={run={id=5,room=2,phase='fight'}}
+task.spawn(app.frenzy.tick);drain()
+assert(lobbyCalls==1 and record.Count==24 and not app.frenzy.active,app.frenzy.status)
+assert(app.dungeon.enabled and app.dungeon.view.run.id==5 and app.dungeon.needsReenter)
+app.destroy()
+''')
+run_case('Failed path computation never falls back to walking straight through obstacles',mock+frenzy_mock,r'''
+local app=env.AnimeDuelScript;app.config.autoFrenzy=true;app.config.frenzyTiming='Each wave'
+root.Position=vec(-200,0,0)
+services.PathfindingService={CreatePath=function()return {Status='NoPath',ComputeAsync=function()end}end}
+task.spawn(app.frenzy.tick);drain()
+assert(holds==0 and moves==0,'no direct movement or opening without a path')
+assert(not app.frenzy.active and not app.frenzy.worker)
+app.destroy()
+''')
+run_case('A blocked route is recomputed before continuing the walk',mock+frenzy_mock,r'''
+local app=env.AnimeDuelScript;app.config.autoFrenzy=true;app.config.frenzyTiming='Each wave'
+root.Position=vec(-100,0,0)
+local computes=0;local blockSignal
+services.PathfindingService={CreatePath=function()
+ local signal=signal();blockSignal=signal
+ return {Status=Enum.PathStatus.Success,Blocked=signal,
+ ComputeAsync=function(self,from,to)computes=computes+1;self.target=to;self.number=computes end,
+ GetWaypoints=function(self)
+  if self.number==1 then return {{Position=vec(-50,0,30)},{Position=self.target}}end
+  return {{Position=self.target}}
+ end}
+end}
+local originalMove=humanoid.MoveTo
+function humanoid:MoveTo(pos)
+ if computes==1 then blockSignal:Fire(2);return end
+ return originalMove(self,pos)
+end
+task.spawn(app.frenzy.tick);drain()
+assert(computes>=2 and record.Count==8 and not app.frenzy.pathConnection,app.frenzy.status)
+app.destroy()
+''')
+run_case('Chest timing preference is validated and persists in existing profiles',mock+file_mock,r'''
+local app=env.AnimeDuelScript;app.config.frenzyTiming='After xx:10'
+assert(app.saveProfile('LateChests'));app.config.frenzyTiming='Each wave'
+assert(app.loadProfile('LateChests')and app.config.frenzyTiming=='After xx:10')
+app.destroy()
 ''')
