@@ -2876,3 +2876,70 @@ app.config.frenzyDash=false;assert(app.saveProfile('NoDash'));app.config.frenzyD
 assert(app.loadProfile('NoDash')and not app.config.frenzyDash)
 app.destroy()
 ''')
+run_case('Frenzy stays stopped after 24 confirmed chests until the next hourly event',mock+frenzy_mock,r'''
+local app=env.AnimeDuelScript;app.config.autoFrenzy=true;app.config.frenzyTiming='Each wave'
+shift=600
+task.spawn(app.frenzy.tick);drain();assert(record.Count==24 and holds==24)
+now=now+30;task.spawn(app.frenzy.tick);drain()
+assert(holds==24 and not app.frenzy.active)
+assert(app.frenzy.status:find('next hourly Frenzy',1,true),app.frenzy.status)
+app.destroy()
+''')
+run_case('A server count reaching 24 interrupts walking rather than continuing to another chest',mock+render_move_mock,r'''
+local app=env.AnimeDuelScript;app.config.autoFrenzy=true;app.config.frenzyTiming='Each wave'
+shift=600
+for _,prompt in ipairs(promptList)do prompt.Parent.Position=vec(prompt.Parent.Position.X+400,0,0)end
+task.spawn(app.frenzy.tick)
+schedule(.2,function()app.frenzy.acceptSnapshot({Frenzy={Slot=0,Count=24}})end);drain()
+assert(app.frenzy.count==24 and holds==0 and not app.frenzy.walking and not app.frenzy.active)
+app.destroy()
+''')
+manual_burrow_mock=underground_mock+r'''
+Workspace.Raycast=function(_,origin,direction)
+ if direction.Y<0 then return {Position=vec(origin.X,0,origin.Z)}end
+end
+'''
+run_case('Manual underground visibility toggle works outside chest hours and returns to its original position',mock+manual_burrow_mock,r'''
+local app=env.AnimeDuelScript;shift=1800
+assert(not app.config.autoFrenzy)
+app.setBurrow(true)
+schedule(.1,function()
+ assert(app.burrow.enabled and root.Position.Y==-11 and root.Position.X==0)
+ app.setBurrow(false)
+end);drain()
+assert(root.CFrame==surfaceFrame and not app.burrow.enabled and not app.burrow.session)
+assert(holds==0 and record.Count==0,'manual visibility test does not open chests')
+app.destroy()
+''')
+run_case('Manual underground test pauses chest collection without disabling its saved toggle',mock+manual_burrow_mock,r'''
+local app=env.AnimeDuelScript;app.config.autoFrenzy=true;app.config.frenzyTiming='Each wave'
+app.setBurrow(true)
+schedule(.1,function()app.frenzy.tick();assert(holds==0 and not app.frenzy.active);app.setBurrow(false)end)
+drain();assert(app.config.autoFrenzy)
+app.destroy()
+''')
+run_case('Unload restores surface from a manual underground visibility test',mock+manual_burrow_mock,r'''
+local app=env.AnimeDuelScript
+app.setBurrow(true)
+schedule(.1,function()assert(root.Position.Y==-11);app.destroy()end);drain()
+assert(root.CFrame==surfaceFrame and not app.burrow.enabled and not app.burrow.session)
+''')
+run_case('Manual underground test refuses to move if ground cannot be determined',mock+underground_mock,r'''
+local app=env.AnimeDuelScript;Workspace.Raycast=function()return nil end
+app.setBurrow(true);drain()
+assert(not app.burrow.enabled and root.CFrame==surfaceFrame)
+app.destroy()
+''')
+run_case('Manual visibility test waits for automatic underground collection to restore before taking position control',mock+manual_burrow_mock,r'''
+local app=env.AnimeDuelScript;app.config.autoFrenzy=true;app.config.frenzyTiming='Each wave';app.config.frenzyMovement='Underground (11)'
+env.fireproximityprompt=function()end
+task.spawn(app.frenzy.tick)
+schedule(.3,function()app.setBurrow(true)end)
+schedule(.7,function()
+ assert(app.burrow.session and not app.frenzy.worker and not app.frenzy.underground)
+ assert(root.Position.Y==-11 and root.Position.X==0,'automatic surface restore finishes before the manual pose')
+ app.setBurrow(false)
+end);drain()
+assert(root.CFrame==surfaceFrame and app.config.autoFrenzy and holds==0)
+app.destroy()
+''')
