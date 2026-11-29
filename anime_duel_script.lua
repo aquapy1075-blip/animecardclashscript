@@ -42,7 +42,7 @@ assert(action and event, 'DraftAction/DraftEvent not found')
 local app = {build='studio-v20-guild-hunt',alive=true, enabled=false, worker=false, bosses={}, connections={}, snapshot=nil,
     version=0, resultVersion=0, wins=0, losses=0, clears=0,
     status='Ready — press START', recovery={}, stage=nil, runId=nil,
-    config={farm=3, bossFarm=4, delay=.8, timeout=180, theme='Midnight', transparency=15, autoExecuteOnHop=true,antiAfk=true,autoReconnect=true,autoFrenzy=false,frenzyMovement='Walk',frenzyDash=true,frenzyTiming='After xx:10',autoRealm=false,realmPotion='Kimetsu',rushEnabled=false,rushBoons='Safe',huntEnabled=false,huntCashOut=10,hardcoreEnabled=false,hardcore_broly_hc=false,hardcore_beerus_hc=false,hardcore_wheel_hc=true,savedModeSelection=false,draftEnabled=false,climbEnabled=false,storyEnabled=false,dungeonEnabled=false,pauseForRift=true,sequenceBossDungeon=true,mode='draft', dungeonWalk=true,dungeonDifficulty='Normal',dungeonPath='Balanced',dungeonCashOut=20,dungeonTeam='blonde_commander_rainbow,blue_duo_gold,first_emperor_gold,rose_evil_roku_gold',dungeonReserves='barrier_pirate_rainbow,blue_roku_gold', storyDifficulty='Nightmare', storyInterval=1.5, windowW=805,windowH=565,windowX=.5,windowY=.5, story_purple_forest=false, story_android_games=false, story_hollow_world=false, story_purple_town=false, story_toy_kingdom=true}}
+    config={farm=3, bossFarm=4, delay=.8, timeout=180, theme='Midnight', transparency=15, autoExecuteOnHop=true,antiAfk=true,autoReconnect=true,autoFrenzy=false,frenzyMovement='Walk',frenzyDash=true,frenzyTiming='After xx:10',autoRealm=false,realmPotion='Kimetsu',rushEnabled=false,rushBoons='Safe',huntEnabled=false,huntCashOut=10,hardcoreEnabled=false,hardcore_broly_hc=false,hardcore_beerus_hc=false,hardcore_wheel_hc=true,savedModeSelection=false,draftEnabled=false,climbEnabled=false,storyEnabled=false,dungeonEnabled=false,pauseForRift=true,sequenceBossDungeon=true,mode='draft', dungeonWalk=true,dungeonMovement='Surface',dungeonDifficulty='Normal',dungeonPath='Balanced',dungeonCashOut=20,dungeonTeam='blonde_commander_rainbow,blue_duo_gold,first_emperor_gold,rose_evil_roku_gold',dungeonReserves='barrier_pirate_rainbow,blue_roku_gold', storyDifficulty='Nightmare', storyInterval=1.5, windowW=805,windowH=565,windowX=.5,windowY=.5, story_purple_forest=false, story_android_games=false, story_hollow_world=false, story_purple_town=false, story_toy_kingdom=true}}
 app.climb={enabled=false,worker=false,status='Ready — press START CLIMB'}
 app.dungeon={enabled=false,worker=false,status='Ready — press START DUNGEON',version=0,history={},historySeen={}}
 app.story={enabled=false,worker=false,status='Ready — press START BOSS',requests=0,cooldowns={},nextAttemptAt=0}
@@ -237,6 +237,7 @@ function app.loadProfile(name)
     end
     local incoming=data.config
     if table.find({'Normal','Hard','Nightmare'},incoming.dungeonDifficulty) then app.config.dungeonDifficulty=incoming.dungeonDifficulty end
+    if table.find({'Surface','Underground (11)'},incoming.dungeonMovement)then app.config.dungeonMovement=incoming.dungeonMovement end
     if table.find({'Balanced','Loot','Safe'},incoming.dungeonPath) then app.config.dungeonPath=incoming.dungeonPath end
     for _,key in ipairs({'dungeonTeam','dungeonReserves'}) do if type(incoming[key])=='string' then app.config[key]=incoming[key] end end
     if table.find({'Random','Ice','Flame','Hunter','Kimetsu','TYBW','Dragon'},incoming.realmPotion) then app.config.realmPotion=incoming.realmPotion end
@@ -940,6 +941,7 @@ local function awaitPriority()
         check()
         local reason=priorityReason()
         if not reason then break end
+        if controller()==app.dungeon and app.releaseDungeonUnderground then app.releaseDungeonUnderground(true)end
         waiting=true;setStatus(reason);task.wait(.1)
     end
     if waiting then setStatus('Priority activity ended — resuming') end
@@ -1507,10 +1509,93 @@ local function dungeonCards(text,count)
     if #out~=count then error('Dungeon requires '..count..' card IDs in this field.',0) end
     return out,seen
 end
+-- Temporary noclip belongs to one positioning session. Never change map collisions.
+app.undergroundPhysics={}
+do
+    local physics=app.undergroundPhysics
+    function physics.stop(session,restore)
+        if not session or session.physicsClosed then return end
+        session.physicsClosed=true
+        if session.physicsConnection then session.physicsConnection:Disconnect();session.physicsConnection=nil end
+        if session.partConnection then session.partConnection:Disconnect();session.partConnection=nil end
+        -- A server teleport must win over an old saved position.
+        if restore and player.Character==session.character and session.root.Parent and session.humanoid.Health>0 then
+            pcall(function()
+                if session.returnFrame and (session.root.Position-session.target.Position).Magnitude<40 then
+                    session.root.CFrame=session.returnFrame
+                    session.root.AssemblyLinearVelocity=Vector3.new(0,0,0)
+                    session.root.AssemblyAngularVelocity=Vector3.new(0,0,0)
+                end
+            end)
+        end
+        for part,collided in pairs(session.collisions or {})do pcall(function()part.CanCollide=collided end)end
+        if session.autoRotate~=nil then pcall(function()session.humanoid.AutoRotate=session.autoRotate end)end
+        if physics.current==session then physics.current=nil end
+        if session.onRelease then session.onRelease()end
+    end
+    function physics.step(session,force)
+        if not session or session.physicsClosed then return false end
+        if not app.alive or player.Character~=session.character or not session.root.Parent or session.humanoid.Health<=0
+            or(session.valid and not session.valid())then physics.stop(session,session.restoreOnInvalid~=false);return false end
+        for part in pairs(session.collisions)do part.CanCollide=false end
+        local distance=(session.root.Position-session.target.Position).Magnitude
+        -- During an action that may move areas, keep the old spot stable only
+        -- until the server actually moves us. Never pull that teleport back.
+        if session.paused and distance>3 then physics.stop(session,false);return false end
+        -- Pre-simulation stabilization replaces several competing CFrame loops.
+        -- Avoid repeatedly assigning an identical transform while the avatar is still.
+        if force or distance>.15 then session.root.CFrame=session.target end
+        session.root.AssemblyLinearVelocity=Vector3.new(0,0,0)
+        session.root.AssemblyAngularVelocity=Vector3.new(0,0,0)
+        return true
+    end
+    function physics.start(session)
+        if physics.current and physics.current~=session then physics.stop(physics.current,true)end
+        physics.current=session;session.collisions={}
+        local function partAdded(part)
+            local ok,isPart=pcall(function()return part:IsA('BasePart')end)
+            if ok and isPart and session.collisions[part]==nil then
+                session.collisions[part]=part.CanCollide;part.CanCollide=false
+            end
+        end
+        local ok,parts=pcall(function()return session.character:GetDescendants()end)
+        if ok then for _,part in ipairs(parts)do partAdded(part)end end
+        partAdded(session.root)
+        if session.character.DescendantAdded then session.partConnection=session.character.DescendantAdded:Connect(partAdded)end
+        if type(session.humanoid.AutoRotate)=='boolean'then
+            session.autoRotate=session.humanoid.AutoRotate;session.humanoid.AutoRotate=false
+        end
+        local connected,service=pcall(function()return game:GetService('RunService')end)
+        local signal=connected and service and (service.PreSimulation or service.Stepped)
+        if signal then
+            session.physicsConnection=signal:Connect(function()
+                local success=pcall(physics.step,session)
+                if not success then physics.stop(session,true)end
+            end)
+        else
+            task.spawn(function()
+                while not session.physicsClosed do
+                    local success,active=pcall(physics.step,session)
+                    if not success then physics.stop(session,true);break end
+                    if not active then break end
+                    task.wait(.03)
+                end
+            end)
+        end
+        local success,active=pcall(physics.step,session,true)
+        if not success then physics.stop(session,true);return false end
+        return active
+    end
+end
+function app.releaseDungeonUnderground(restore)
+    local session=app.dungeon.underground
+    app.dungeon.underground=nil
+    app.undergroundPhysics.stop(session,restore)
+end
 -- Range checks remain server-authoritative. Never Fight while a teleport is unconfirmed.
 local function approachDungeonGuard(run)
     if app.frenzy.active then return false end
-    if not app.config.dungeonWalk then return true end
+    if not app.config.dungeonWalk then app.releaseDungeonUnderground(true);return true end
     check()
     local folder=Workspace:FindFirstChild('Dungeon Guards')
     local guard
@@ -1526,7 +1611,30 @@ local function approachDungeonGuard(run)
     if not root or not humanoid or humanoid.Health<=0 then setStatus('Waiting for character');pause(.3);return false end
     local targetRoot=guard:FindFirstChild('HumanoidRootPart')
     local target=targetRoot and targetRoot.Position or guard:GetPivot().Position
-    if (root.Position-target).Magnitude>12 then
+    if app.config.dungeonMovement=='Underground (11)'then
+        local session=app.dungeon.underground
+        if session and(session.character~=character or session.physicsClosed)then app.releaseDungeonUnderground(false);session=nil end
+        if not session then
+            session={character=character,root=root,humanoid=humanoid,runId=run.id,room=run.room,restoreOnInvalid=false,
+                target=CFrame.new(target.X,target.Y-11,target.Z),returnFrame=CFrame.new(target.X,target.Y+3,target.Z+5)}
+            app.dungeon.underground=session
+            session.valid=function()
+                local r=app.dungeon.view and app.dungeon.view.run
+                return app.dungeon.enabled and app.config.dungeonWalk and app.config.dungeonMovement=='Underground (11)'
+                    and not app.frenzy.active and not app.burrow.enabled and r and r.id==session.runId
+            end
+            session.onRelease=function()if app.dungeon.underground==session then app.dungeon.underground=nil end end
+            if not app.undergroundPhysics.start(session)then setStatus('Dungeon underground positioning unavailable');pause(.5);return false end
+        else
+            session.runId=run.id;session.room=run.room;session.paused=false
+            session.target=CFrame.new(target.X,target.Y-11,target.Z)
+            session.returnFrame=CFrame.new(target.X,target.Y+3,target.Z+5)
+            app.undergroundPhysics.step(session)
+        end
+        setStatus('Underground at Room '..run.room..' NPC')
+        task.wait(.05);check()
+    elseif (root.Position-target).Magnitude>12 then
+        app.releaseDungeonUnderground(true)
         setStatus('Teleporting to Room '..run.room..' NPC')
         local ok=pcall(function()root.CFrame=CFrame.new(target.X,target.Y+3,target.Z+5)end)
         if not ok then setStatus('NPC teleport unavailable');pause(.5);return false end
@@ -1546,6 +1654,7 @@ local function runDungeonLoop()
     local waitingSince=nil
     local enteredRun=nil
     local function enterDungeon()
+        app.releaseDungeonUnderground(true)
         local started=os.clock()
         while true do
             setStatus('Entering Dungeon')
@@ -1561,8 +1670,11 @@ local function runDungeonLoop()
         end
     end
     local function mutate(name,payload,confirmed)
+        local session=app.dungeon.underground
+        if session and(name=='Door' or name=='Continue' or name=='CashOut')then session.paused=true end
         local before=app.dungeon.version
         local result=call(name,payload,nil,remote)
+        if session and not session.physicsClosed and not result.ok and not result.uncertain then session.paused=false end
         if not result.ok and not result.uncertain then
             if name=='Start' and tostring(result.reason):lower():find('already have a run',1,true) then
                 setStatus('Existing Dungeon run found — returning and syncing State')
@@ -1948,7 +2060,7 @@ do
     local checkWalkStuck
     local function sleep(seconds)
         local deadline=os.clock()+seconds
-        repeat checkF();if checkWalkStuck then checkWalkStuck()end;if stabilizeUnderground then stabilizeUnderground()end;task.wait(.05)until os.clock()>=deadline
+        repeat checkF();if checkWalkStuck then checkWalkStuck()end;task.wait(.05)until os.clock()>=deadline
     end
     local function body()
         local c=player.Character
@@ -1956,18 +2068,13 @@ do
     end
     local function restoreBurrow()
         local g=app.burrow;local session=g.session;g.session=nil
-        if session and player.Character==session.character and session.root.Parent and session.humanoid.Health>0 then
-            pcall(function()
-                session.root.CFrame=session.returnFrame
-                session.root.AssemblyLinearVelocity=Vector3.new(0,0,0)
-                session.root.AssemblyAngularVelocity=Vector3.new(0,0,0)
-            end)
-        end
+        app.undergroundPhysics.stop(session,true)
     end
     function app.setBurrow(enabled)
         local g=app.burrow
         g.generation=g.generation+1;local token=g.generation
         restoreBurrow();g.enabled=enabled==true
+        if g.enabled then app.releaseDungeonUnderground(true)end
         if not g.enabled then g.status='Off';redraw();return end
         g.status='Waiting for chest movement to stop';redraw()
         task.spawn(function()
@@ -1984,38 +2091,19 @@ do
             local session={character=character,root=root,humanoid=humanoid,returnFrame=root.CFrame,
                 target=CFrame.new(root.Position.X,ground.Position.Y-11,root.Position.Z)}
             g.session=session;g.status='11 studs below ground — turn OFF to return';redraw()
-            local failed
-            while app.alive and g.enabled and g.generation==token and player.Character==character and root.Parent and humanoid.Health>0 do
-                local moved,reason=pcall(function()
-                    root.CFrame=session.target
-                    root.AssemblyLinearVelocity=Vector3.new(0,0,0)
-                    root.AssemblyAngularVelocity=Vector3.new(0,0,0)
-                end)
-                if not moved then failed=tostring(reason);break end
-                task.wait(.03)
-            end
+            session.valid=function()return g.enabled and g.generation==token end
+            if not app.undergroundPhysics.start(session)then restoreBurrow();g.enabled=false;g.status='Underground positioning unavailable';redraw();return end
+            while app.alive and g.enabled and g.generation==token and not session.physicsClosed do task.wait(.05)end
             if g.session==session then restoreBurrow()end
-            if g.generation==token then g.enabled=false;g.status=failed and ('Test stopped: '..failed)or'Off';redraw()end
+            if g.generation==token then g.enabled=false;g.status='Off';redraw()end
         end)
     end
     stabilizeUnderground=function()
-        local session=h.underground
-        if not session then return end
-        if player.Character~=session.character or not session.root.Parent or session.humanoid.Health<=0 then return end
-        session.root.CFrame=session.target
-        session.root.AssemblyLinearVelocity=Vector3.new(0,0,0)
-        session.root.AssemblyAngularVelocity=Vector3.new(0,0,0)
+        return app.undergroundPhysics.step(h.underground)
     end
     local function restoreSurface()
         local session=h.underground;h.underground=nil
-        if not session then return end
-        if player.Character==session.character and session.root.Parent and session.humanoid.Health>0 then
-            pcall(function()
-                session.root.CFrame=session.returnFrame
-                session.root.AssemblyLinearVelocity=Vector3.new(0,0,0)
-                session.root.AssemblyAngularVelocity=Vector3.new(0,0,0)
-            end)
-        end
+        app.undergroundPhysics.stop(session,true)
     end
     local function belowChest(prompt,position)
         checkF()
@@ -2027,13 +2115,12 @@ do
         if not h.underground then
             h.underground={character=character,root=root,humanoid=humanoid,returnFrame=root.CFrame,target=CFrame.new(position.X,position.Y-11,position.Z)}
             local session=h.underground
-            task.spawn(function()
-                while app.alive and app.config.autoFrenzy and app.config.frenzyMovement=='Underground (11)'and h.active and h.underground==session do
-                    local now=clock();if not now or not h.schedule(now)then break end
-                    pcall(stabilizeUnderground);task.wait(.03)
-                end
-                if h.underground==session then restoreSurface()end
-            end)
+            session.valid=function()
+                local now=clock()
+                return app.config.autoFrenzy and app.config.frenzyMovement=='Underground (11)'and h.active
+                    and now and h.schedule(now)~=nil
+            end
+            if not app.undergroundPhysics.start(session)then restoreSurface();return false end
         end
         h.underground.target=CFrame.new(position.X,position.Y-11,position.Z)
         local ok=pcall(stabilizeUnderground)
@@ -2125,6 +2212,7 @@ do
     local motionName='AquaFrenzyWalk_'..tostring(player.UserId)
     function h.acquireMovement()
         if h.movementOwned then return end
+        app.releaseDungeonUnderground(true)
         h.movementOwned=true
         -- Default character controls can overwrite Humanoid.MoveTo every frame.
         local ok,controls=pcall(function()
@@ -2143,7 +2231,7 @@ do
             pcall(function()priority=Enum.RenderPriority.Last.Value+1 end)
             local bound=pcall(function()
                 service:BindToRenderStep(motionName,priority,function()
-                    if h.underground then pcall(stabilizeUnderground);return end
+                    if h.underground then return end
                     local w=h.walking
                     if not h.active or not w or not w.destination or player.Character~=w.character
                         or not w.root.Parent or w.humanoid.Health<=0 then return end
@@ -2811,6 +2899,7 @@ local function stopController(ctx)
     local mode=ctx==app.rush and 'rush' or ctx==app.hunt and 'hunt' or ctx==app.hardcore and 'hardcore' or ctx==app.climb and 'climb' or (ctx==app.story and 'story' or (ctx==app.dungeon and 'dungeon' or 'draft'))
     app.config[mode..'Enabled']=false;app.config.savedModeSelection=true
     ctx.enabled=false
+    if ctx==app.dungeon then app.releaseDungeonUnderground(true)end
     ctx.status=ctx.worker and 'Stopping — current server fight continues' or 'Stopped'
 end
 function app.stop(mode)
@@ -2836,6 +2925,7 @@ function app.start(mode)
         local thread=coroutine.running()
         workerContexts[thread]=ctx
         local ok,err=pcall(mode=='rush' and runRushLoop or mode=='hunt' and runHuntLoop or mode=='hardcore' and runHardcoreLoop or mode=='climb' and runClimbLoop or (mode=='story' and runStoryLoop or (mode=='dungeon' and runDungeonLoop or runLoop)))
+        if ctx==app.dungeon then app.releaseDungeonUnderground(true)end
         if ctx==app.rush then ctx.inFlight=false;ctx.busy=false end
         if ctx==app.hardcore then ctx.ready=false;ctx.busy=false;ctx.inFlightRaid=nil;ctx.inFlightSlot=nil end
         ctx.enabled=false;ctx.worker=false
@@ -3646,6 +3736,7 @@ dungeonUI.current=dungeonUI.groups.Overview
 section('Dungeon','Expedition control')
 addToggle('Dungeon','Auto Dungeon','DungeonRunning')
 addToggle('Dungeon','Teleport to room NPCs','dungeonWalk')
+addDropdown('Dungeon','Teleport position','dungeonMovement',{'Surface','Underground (11)'})
 -- Auto Dungeon is controlled only by its toggle.
 local dungeonLive=addStatus('Dungeon','Status','Ready — Start requests the server directly')
 local dungeonProgress=addStatus('Dungeon','Room / phase','--')
@@ -4237,7 +4328,7 @@ local profileView={}
 local flagKeys={AO_UI_Theme='theme',AO_UI_Transparency='transparency',AO_UI_WindowW='windowW',AO_UI_WindowH='windowH',AO_UI_WindowX='windowX',AO_UI_WindowY='windowY'}
 local function syncUI()
     for key,configKey in pairs(flagKeys) do uiFlags[key]=app.config[configKey] end
-    for _,key in ipairs({'frenzyDash','frenzyMovement','frenzyTiming','autoFrenzy','rushBoons','dungeonWalk','autoRealm','realmPotion','huntCashOut','farm','bossFarm','delay','timeout','autoRealm','antiAfk','autoExecuteOnHop','pauseForRift','sequenceBossDungeon','storyDifficulty','dungeonDifficulty','dungeonPath','dungeonCashOut','dungeonTeam','dungeonReserves'}) do uiFlags[key]=app.config[key] end
+    for _,key in ipairs({'frenzyDash','frenzyMovement','frenzyTiming','autoFrenzy','rushBoons','dungeonMovement','dungeonWalk','autoRealm','realmPotion','huntCashOut','farm','bossFarm','delay','timeout','autoRealm','antiAfk','autoExecuteOnHop','pauseForRift','sequenceBossDungeon','storyDifficulty','dungeonDifficulty','dungeonPath','dungeonCashOut','dungeonTeam','dungeonReserves'}) do uiFlags[key]=app.config[key] end
     uiFlags.DungeonCollectionRevision=app.dungeon.collection.revision..'/'..app.dungeon.collection.status
     for _,id in ipairs(hardcoreIds)do uiFlags['hardcore_'..id]=app.config['hardcore_'..id]end
     uiFlags.ManualUnderground=app.burrow.enabled
@@ -4262,6 +4353,8 @@ local function setUIFlag(key,value)
     if range then
         local number=tonumber(value)
         if number and number==number and number>=range[1] and number<=range[2] then app.config[configKey]=range[3] and math.floor(number) or number end
+    elseif configKey=='dungeonMovement' then
+        if table.find({'Surface','Underground (11)'},value)then app.config.dungeonMovement=value;app.releaseDungeonUnderground(true)end
     elseif configKey=='frenzyMovement' then
         if table.find({'Walk','Underground (11)'},value)then app.config.frenzyMovement=value end
     elseif configKey=='frenzyTiming' then
@@ -4280,7 +4373,10 @@ local function setUIFlag(key,value)
         if themesAllowed[value] then app.config.theme=value end
     elseif configKey=='storyDifficulty' then
         if table.find(storyDifficulties,value) then app.config.storyDifficulty=value end
-    elseif type(app.config[configKey])=='boolean' and type(value)=='boolean' then app.config[configKey]=value end
+    elseif type(app.config[configKey])=='boolean' and type(value)=='boolean' then
+        app.config[configKey]=value
+        if configKey=='dungeonWalk' and not value then app.releaseDungeonUnderground(true)end
+    end
     redraw()
 end
 function app.destroy()
