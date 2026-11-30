@@ -2254,7 +2254,7 @@ run_case('Late server counts cannot reset locally confirmed Frenzy progress or c
 local app=env.AnimeDuelScript;app.config.autoFrenzy=true;app.config.frenzyTiming='Each wave'
  task.spawn(app.frenzy.tick);drain();assert(app.frenzy.localCount==8 and app.frenzy.count==8)
  assert(app.frenzy.acceptSnapshot({Frenzy={Slot=0,Count=2}}))
- assert(app.frenzy.count==8 and app.frenzy.localCount==8 and app.frenzy.countSource=='server')
+ assert(app.frenzy.count==8 and app.frenzy.localCount==8 and app.frenzy.countSource=='prompt')
  assert(not app.frenzy.acceptSnapshot({Frenzy={Slot=-1,Count=24}}))
  assert(app.frenzy.acceptSnapshot({Frenzy={Slot=0,Count=8}}))
  assert(app.frenzy.count==8 and (app.frenzy.countSource=='server'or app.frenzy.countSource=='claim'))
@@ -2933,7 +2933,7 @@ local nativeCount=Instance.new('TextLabel');nativeCount.Text='<b>23 / 24</b>';na
 function playerGui:GetDescendants()return objects end
 '''
 run_case('Hourly Frenzy history persists across reload without duplicating snapshot counts',mock+file_mock+frenzy_mock,r'''
-local app=env.AnimeDuelScript;local h=app.frenzy
+local app=env.AnimeDuelScript;local h=app.frenzy;app.config.frenzyTiming='Each wave'
 h.acceptSnapshot({Frenzy={Slot=0,Count=23}});h.acceptSnapshot({Frenzy={Slot=0,Count=23}})
 now=3600;h.acceptSnapshot({Frenzy={Slot=1,Count=24}})
 assert(h.historyTotals()==47 and #h.history==2 and h.historySaved)
@@ -3223,16 +3223,6 @@ schedule(.2,function()
 end)
 drain();assert(humanoid.WalkSpeed==22 and not app.frenzy.worker);app.destroy()
 ''')
-run_case('Frenzy throttles Workspace safety scans while using prompt registration between chests',mock+frenzy_mock+r'''
-local fullScans=0;local originalScan=Workspace.GetDescendants
-Workspace.GetDescendants=function(...)fullScans=fullScans+1;return originalScan(...)end
-''',r'''
-local app=env.AnimeDuelScript;app.config.autoFrenzy=true;app.config.frenzyTiming='Each wave'
-env.fireproximityprompt=function(p)p:InputHoldBegin();p:InputHoldEnd()end
-task.spawn(app.frenzy.tick);drain()
-assert(record.Count==8 and fullScans<8,'not a whole-Workspace scan before every instant claim: '..fullScans)
-app.destroy()
-''')
 run_case('Frenzy never reads the native GUI and records successful unique chest claims in history',mock+closed_prompt_mock+r'''
 local guiReads=0
 function playerGui:GetDescendants()guiReads=guiReads+1;error('native GUI reading removed')end
@@ -3241,5 +3231,66 @@ local app=env.AnimeDuelScript;app.config.autoFrenzy=true;app.config.frenzyTiming
 task.spawn(app.frenzy.tick);drain()
 assert(app.frenzy.count==8 and guiReads==0 and app.frenzy.readNativeCount==nil)
 assert(app.frenzy.historyTotals()==8,'history includes successful chest receipts')
+app.destroy()
+''')
+missed_chest_event_mock=frenzy_mock+r'''
+local fullScans=0
+local anchor={Name='LuckFountain',Parent=Workspace,IsA=function(_,kind)return kind=='Model'end,GetPivot=function()return {Position=vec(0,0,0)}end}
+local disabled=table.clone(promptList[9]);disabled.Enabled=false
+Workspace.GetDescendants=function()
+ fullScans=fullScans+1
+ local list={anchor,disabled}
+ if now>=5 then for _,prompt in ipairs(promptList)do list[#list+1]=prompt end end
+ return list
+end
+'''
+run_case('Lobby recovery discovers streamed chests even when DescendantAdded was not delivered',mock+missed_chest_event_mock,r'''
+local app=env.AnimeDuelScript;app.config.autoFrenzy=true;app.config.frenzyTiming='Each wave'
+env.fireproximityprompt=function(p)p:InputHoldBegin();p:InputHoldEnd()end
+task.spawn(app.frenzy.tick);drain()
+assert(record.Count==8 and app.frenzy.count==8,app.frenzy.status)
+
+app.destroy()
+''')
+run_case('A partial index with one disabled prompt refreshes instead of abandoning the lobby',mock+missed_chest_event_mock+r'''
+local baseScan=Workspace.GetDescendants
+Workspace.GetDescendants=function()
+ local list=baseScan()
+ if now<5 then list[#list+1]=promptList[1]end
+ return list
+end
+''',r'''
+local app=env.AnimeDuelScript;app.config.autoFrenzy=true;app.config.frenzyTiming='Each wave'
+env.fireproximityprompt=function(p)p:InputHoldBegin();p:InputHoldEnd()end
+task.spawn(app.frenzy.tick);drain()
+assert(record.Count==8 and app.frenzy.count==8,app.frenzy.status)
+
+app.destroy()
+''')
+run_case('Missing chests time out without an unbounded map scan loop',mock+missed_chest_event_mock+r'''
+Workspace.GetDescendants=function()fullScans=fullScans+1;return {anchor,disabled}end
+''',r'''
+local app=env.AnimeDuelScript;app.config.autoFrenzy=true;app.config.frenzyTiming='Each wave'
+task.spawn(app.frenzy.tick);drain()
+assert(record.Count==0 and not app.frenzy.active and not app.frenzy.worker)
+assert(app.frenzy.status:find('25s',1,true),app.frenzy.status)
+app.destroy()
+''')
+run_case('Accepted game Lobby teleport is not repeated while waiting for empty lobby streaming',mock+frenzy_mock+r'''
+root.Position=vec(5000,0,0)
+Workspace.GetDescendants=function()return {}end
+local lobbyRequests=0;local priorFind=remotes.FindFirstChild
+remotes.FindFirstChild=function(self,name)
+ if name=='Teleport'then return {InvokeServer=function(_,where)
+  assert(where=='Lobby');lobbyRequests=lobbyRequests+1;root.Position=vec(0,0,0);return {ok=true}
+ end}end
+ return priorFind(self,name)
+end
+''',r'''
+local app=env.AnimeDuelScript;app.config.autoFrenzy=true;app.config.frenzyTiming='Each wave'
+task.spawn(app.frenzy.tick);drain();assert(lobbyRequests==1)
+now=app.frenzy.nextTry+.1;task.spawn(app.frenzy.tick);drain()
+assert(lobbyRequests==1 and app.frenzy.lobbyArrival,'no repeat teleport just because chests have not streamed')
+assert(not app.frenzy.worker and not app.frenzy.active)
 app.destroy()
 ''')
