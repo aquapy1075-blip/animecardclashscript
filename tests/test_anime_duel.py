@@ -3353,3 +3353,100 @@ fallbackAllowed=false
 for i=1,50 do frames:Fire(.02)end;assert(label.Text=='50 FPS | Ping: N/A',label.Text)
 app.destroy()
 ''')
+graphics_mock=r'''
+local lighting=Instance.new('Lighting');lighting.GlobalShadows=true;lighting.EnvironmentDiffuseScale=1;lighting.EnvironmentSpecularScale=1;lighting.FogEnd=1000
+local renderChanges={};services.RunService={Set3dRenderingEnabled=function(_,value)renderChanges[#renderChanges+1]=value end}
+local smoke={Name='Smoke',Parent=Workspace,Enabled=true,IsA=function(_,k)return k=='ParticleEmitter'end}
+local part={Name='Chest',Parent=Workspace,CastShadow=true,Material='Original',Reflectance=.5,CanCollide=true,Transparency=0,IsA=function(_,k)return k=='BasePart'end}
+local humanoidModel={Name='NPC',Parent=Workspace,IsA=function(_,k)return k=='Model'end,FindFirstChildOfClass=function()return {}end}
+local nested={Name='Accessory',Parent=humanoidModel,IsA=function(_,k)return k=='Model'end,FindFirstChildOfClass=function()return nil end}
+local npcPart={Name='Body',Parent=nested,CastShadow=true,Material='Original',Reflectance=.5,IsA=part.IsA}
+local effect={Name='Bloom',Parent=lighting,Enabled=true,IsA=function(_,k)return k=='PostEffect'end}
+Workspace.DescendantAdded=signal();Workspace.DescendantRemoving=signal()
+Workspace.GetDescendants=function()return {part,smoke,npcPart}end
+lighting.GetDescendants=function()return {effect}end;services.Lighting=lighting
+'''
+run_case('Boost batches graphics changes, preserves nested NPCs and chest physics, and restores on disable',mock+graphics_mock,r'''
+local app=env.AnimeDuelScript
+assert(not app.config.boostFps and not app.config.noRender and #renderChanges==0)
+app.config.boostFps=true;app.applyPerformance();drain()
+assert(part.Material==Enum.Material.SmoothPlastic and not part.CastShadow and part.Reflectance==0)
+assert(part.CanCollide and part.Transparency==0 and npcPart.Material=='Original'and npcPart.CastShadow)
+assert(not smoke.Enabled and not effect.Enabled and not lighting.GlobalShadows)
+local streamed={Name='NewEffect',Parent=Workspace,Enabled=true,IsA=smoke.IsA}
+Workspace.DescendantAdded:Fire(streamed);drain();assert(not streamed.Enabled)
+app.config.boostFps=false;app.applyPerformance()
+assert(part.Material=='Original'and part.CastShadow and part.Reflectance==.5 and smoke.Enabled and effect.Enabled and streamed.Enabled)
+assert(lighting.GlobalShadows and lighting.FogEnd==1000)
+app.destroy()
+''')
+run_case('No Render uses the local rendering switch and Unload restores rendering',mock+graphics_mock,r'''
+local app=env.AnimeDuelScript
+app.config.noRender=true;app.applyPerformance();assert(renderChanges[1]==false and app.graphics.noRenderApplied)
+app.applyPerformance();assert(#renderChanges==1,'do not repeatedly toggle rendering')
+app.destroy();assert(renderChanges[2]==true and #renderChanges==2)
+''')
+run_case('Unsupported No Render rolls the toggle back without stopping automation',mock,r'''
+local app=env.AnimeDuelScript;app.story.enabled=true;app.config.noRender=true;app.applyPerformance()
+assert(not app.config.noRender and app.story.enabled and app.graphics.status:find('unavailable',1,true))
+app.destroy()
+''')
+run_case('Performance toggles are saved and restored through existing account profiles',mock+file_mock+graphics_mock,r'''
+local app=env.AnimeDuelScript
+app.config.boostFps=true;app.config.noRender=true;app.applyPerformance();drain();assert(app.saveProfile('Performance'))
+app.config.boostFps=false;app.config.noRender=false;app.applyPerformance()
+assert(app.loadProfile('Performance'));drain()
+assert(app.config.boostFps and app.config.noRender and app.graphics.boostApplied and app.graphics.noRenderApplied)
+app.destroy()
+''')
+hop_mock=r'''
+game.JobId='current'
+local selectedServer;local httpCalls=0
+local response={data={{id='current',playing=0,maxPlayers=20},{id='full',playing=1,maxPlayers=1},{id='crowded',playing=12,maxPlayers=20},{id='quiet',playing=2,maxPlayers=20}}}
+local function request(args)
+ httpCalls=httpCalls+1;assert(args.Method=='GET'and args.Url:find('/114301290313191/servers/Public',1,true))
+ return {StatusCode=200,Body=HttpService:JSONEncode(response)}
+end
+function TeleportService:TeleportToPlaceInstance(place,id,who)
+ assert(place==game.PlaceId and who==player);selectedServer=id
+end
+TeleportService.TeleportInitFailed=signal()
+'''
+run_case('Low player hop selects the least populated available server and rejects duplicate clicks',mock+hop_mock,r'''
+local app=env.AnimeDuelScript;assert(httpCalls==0 and not selectedServer,'never hops automatically')
+assert(app.joinLowPlayerServer());assert(not app.joinLowPlayerServer());drain()
+assert(httpCalls==1 and selectedServer=='quiet'and app.serverHop.busy)
+TeleportService.TeleportInitFailed:Fire(player,'Failure','server unavailable')
+assert(not app.serverHop.busy and app.serverHop.status:find('server unavailable',1,true))
+app.destroy()
+''')
+run_case('Low player hop HTTP errors and empty lists do not fall back to arbitrary teleports',mock+hop_mock,r'''
+local app=env.AnimeDuelScript
+response={data={}};app.joinLowPlayerServer();drain()
+assert(not selectedServer and not app.serverHop.busy and app.serverHop.status:find('No other',1,true))
+request=function()return {StatusCode=429,Body='limited'}end
+app.joinLowPlayerServer();drain()
+assert(not selectedServer and not app.serverHop.busy and app.serverHop.status:find('429',1,true))
+app.destroy()
+''')
+run_case('Turning Boost off before queued work executes cancels pending graphics edits',mock+graphics_mock,r'''
+local app=env.AnimeDuelScript
+app.config.boostFps=true;app.applyPerformance()
+app.config.boostFps=false;app.applyPerformance();drain()
+assert(part.Material=='Original'and part.CastShadow and smoke.Enabled and effect.Enabled and lighting.GlobalShadows)
+assert(not app.graphics.worker and next(app.graphics.original)==nil)
+app.destroy()
+''')
+run_case('Low player search follows a cursor only when the earlier page has no eligible server',mock+hop_mock,r'''
+local app=env.AnimeDuelScript
+function HttpService:UrlEncode(value)assert(value=='next-page');return value end
+request=function(args)
+ httpCalls=httpCalls+1
+ if httpCalls==1 then return {StatusCode=200,Body=HttpService:JSONEncode({data={{id='current',playing=0,maxPlayers=20}},nextPageCursor='next-page'})}end
+ assert(args.Url:find('cursor=next-page',1,true))
+ return {StatusCode=200,Body=HttpService:JSONEncode({data={{id='second-page',playing=1,maxPlayers=20}}})}
+end
+app.joinLowPlayerServer();drain()
+assert(httpCalls==2 and selectedServer=='second-page')
+app.destroy()
+''')
