@@ -461,8 +461,7 @@ do
     function app.realm.monitor()
         if not app.alive then return end
         app.realm.tick()
-        if app.alive then task.delay(3,app.realm.monitor)
-task.delay(1,app.frenzy.monitor)end
+        if app.alive then task.delay(3,app.realm.monitor)end
     end
 end
 app.rush={enabled=false,worker=false,status='Ready',version=0,busy=false,ended={},history={},historySeen={}}
@@ -493,6 +492,7 @@ local function acceptRushState(value,explicit)
     if not run and h.view and h.view.run then h.ended[h.view.run.id]=true end
     if type(view.auto)=='boolean' then h.nativeAuto=view.auto end
     if type(view.autoRunning)=='boolean' then h.nativeAutoRunning=view.autoRunning end
+    h.lastStateAt=os.clock()
     h.view=view;h.version=h.version+1;h.busy=run and (run.fighting==true or run.away==true) or false
     redraw();return true
 end
@@ -2133,6 +2133,7 @@ local function runRushLoop()
         return false
     end
     local function sync(force)
+        if not force and h.view and h.lastStateAt and os.clock()-h.lastStateAt<5 then return end
         if not force and os.clock()-lastRead<2 then return end
         if app.requestBusy then return end
         lastRead=os.clock();check()
@@ -2996,9 +2997,15 @@ do
         redraw()
     end
     function h.monitor()
-        if not app.alive then return end
+        if not app.alive or h.monitorPending then return end
+        -- Own both the running tick and its next timer. Extra calls cannot
+        -- create another self-repeating chain, even while collection yields.
+        h.monitorPending=true
         h.tick();redraw()
-        if app.alive then task.delay(1,h.monitor)end
+        if app.alive then task.delay(1,function()
+            h.monitorPending=false
+            if app.alive then h.monitor()end
+        end)else h.monitorPending=false end
     end
 end
 
@@ -4523,6 +4530,7 @@ redraw()
 setStatus('Ready — Native UI / independent mode controls')
 monitorConnection()
 task.delay(3,app.realm.monitor)
+task.delay(1,app.frenzy.monitor)
 app.refreshDungeonCollection()
 if autoLoaded then app.restoreSavedModes() end
 
