@@ -42,7 +42,7 @@ assert(action and event, 'DraftAction/DraftEvent not found')
 local app = {build='studio-v20-guild-hunt',alive=true, enabled=false, worker=false, bosses={}, connections={}, snapshot=nil,
     version=0, resultVersion=0, wins=0, losses=0, clears=0,
     status='Ready — press START', recovery={}, stage=nil, runId=nil,
-    config={farm=3, bossFarm=4, delay=.8, timeout=180, theme='Midnight', transparency=15, autoExecuteOnHop=true,antiAfk=true,autoReconnect=true,autoFrenzy=false,frenzyMovement='Walk',frenzyTiming='After xx:10',autoRealm=false,realmPotion='Kimetsu',rushEnabled=false,rushBoons='Safe',huntEnabled=false,huntCashOut=10,hardcoreEnabled=false,hardcore_broly_hc=false,hardcore_beerus_hc=false,hardcore_wheel_hc=true,savedModeSelection=false,draftEnabled=false,climbEnabled=false,storyEnabled=false,dungeonEnabled=false,pauseForRift=true,sequenceBossDungeon=true,mode='draft', dungeonWalk=true,dungeonMovement='Auto',dungeonDifficulty='Normal',dungeonPath='Balanced',dungeonCashOut=20,dungeonTeam='blonde_commander_rainbow,blue_duo_gold,first_emperor_gold,rose_evil_roku_gold',dungeonReserves='barrier_pirate_rainbow,blue_roku_gold', storyDifficulty='Nightmare', storyInterval=1.5, windowW=805,windowH=565,windowX=.5,windowY=.5, story_purple_forest=false, story_android_games=false, story_hollow_world=false, story_purple_town=false, story_toy_kingdom=true}}
+    config={boostFps=false,noRender=false,farm=3, bossFarm=4, delay=.8, timeout=180, theme='Midnight', transparency=15, autoExecuteOnHop=true,antiAfk=true,autoReconnect=true,autoFrenzy=false,frenzyMovement='Walk',frenzyTiming='After xx:10',autoRealm=false,realmPotion='Kimetsu',rushEnabled=false,rushBoons='Safe',huntEnabled=false,huntCashOut=10,hardcoreEnabled=false,hardcore_broly_hc=false,hardcore_beerus_hc=false,hardcore_wheel_hc=true,savedModeSelection=false,draftEnabled=false,climbEnabled=false,storyEnabled=false,dungeonEnabled=false,pauseForRift=true,sequenceBossDungeon=true,mode='draft', dungeonWalk=true,dungeonMovement='Auto',dungeonDifficulty='Normal',dungeonPath='Balanced',dungeonCashOut=20,dungeonTeam='blonde_commander_rainbow,blue_duo_gold,first_emperor_gold,rose_evil_roku_gold',dungeonReserves='barrier_pirate_rainbow,blue_roku_gold', storyDifficulty='Nightmare', storyInterval=1.5, windowW=805,windowH=565,windowX=.5,windowY=.5, story_purple_forest=false, story_android_games=false, story_hollow_world=false, story_purple_town=false, story_toy_kingdom=true}}
 app.climb={enabled=false,worker=false,status='Ready — press START CLIMB'}
 app.dungeon={enabled=false,worker=false,status='Ready — press START DUNGEON',version=0,history={},historySeen={}}
 app.story={enabled=false,worker=false,status='Ready — press START BOSS',requests=0,cooldowns={},nextAttemptAt=0}
@@ -259,7 +259,7 @@ function app.loadProfile(name)
         if type(incoming[key])=='boolean' then app.config[key]=incoming[key] end
     end
     if themesAllowed[incoming.theme] then app.config.theme=incoming.theme end
-    for _,key in ipairs({'autoFrenzy','dungeonWalk','autoRealm','antiAfk','autoExecuteOnHop','pauseForRift','sequenceBossDungeon','hardcore_broly_hc','hardcore_beerus_hc','hardcore_wheel_hc'}) do
+    for _,key in ipairs({'boostFps','noRender','autoFrenzy','dungeonWalk','autoRealm','antiAfk','autoExecuteOnHop','pauseForRift','sequenceBossDungeon','hardcore_broly_hc','hardcore_beerus_hc','hardcore_wheel_hc'}) do
         if type(incoming[key])=='boolean' then app.config[key]=incoming[key] end
     end
     local hasModes=false
@@ -271,6 +271,7 @@ function app.loadProfile(name)
     app.config.draftEnabled=false;app.config.climbEnabled=false;app.config.autoReconnect=true;app.config.autoStart=nil
     app.config.savedModeSelection=hasModes
     app.profiles.current=name;addName(name);storageStatus('Loaded: '..name)
+    if app.applyPerformance then app.applyPerformance()end
     if app.restoreSavedModes then app.restoreSavedModes() end
     return true
 end
@@ -464,6 +465,144 @@ do
         if app.alive then task.delay(3,app.realm.monitor)end
     end
 end
+-- Graphics changes are event-driven and applied in small batches, never per frame.
+app.graphics={status='Off',generation=0,queue={},queued={},original={},boostApplied=false,noRenderApplied=false}
+do
+    local g=app.graphics
+    local function set(obj,key,value)
+        pcall(function()
+            local entry=g.original[obj]
+            if not entry then entry={keys={},values={}};g.original[obj]=entry end
+            if not entry.keys[key]then entry.keys[key]=true;entry.values[key]=obj[key]end
+            if obj[key]~=value then obj[key]=value end
+        end)
+    end
+    local function characterPart(obj)
+        local node=obj
+        while node and node~=Workspace do
+            if node==player.Character then return true end
+            if node:IsA('Model')and node:FindFirstChildOfClass('Humanoid')then return true end
+            node=node.Parent
+        end
+        return false
+    end
+    local function optimize(obj)
+        if characterPart(obj)then return end
+        if obj:IsA('BasePart')then
+            set(obj,'CastShadow',false);set(obj,'Material',Enum.Material.SmoothPlastic);set(obj,'Reflectance',0)
+        elseif obj:IsA('Decal')or obj:IsA('Texture')then set(obj,'Transparency',1)
+        elseif obj:IsA('ParticleEmitter')or obj:IsA('Trail')or obj:IsA('Beam')or obj:IsA('Fire')or obj:IsA('Smoke')or obj:IsA('Sparkles')
+            or obj:IsA('PostEffect')then set(obj,'Enabled',false)
+        elseif obj:IsA('Atmosphere')then set(obj,'Density',0);set(obj,'Haze',0)
+        elseif obj:IsA('Terrain')then
+            set(obj,'WaterWaveSize',0);set(obj,'WaterWaveSpeed',0);set(obj,'WaterReflectance',0);set(obj,'WaterTransparency',1)
+        end
+    end
+    local function enqueue(obj)
+        if not app.alive or not app.config.boostFps or g.queued[obj]then return end
+        g.queued[obj]=true;g.queue[#g.queue+1]=obj
+        if g.worker then return end
+        g.worker=true;local token=g.generation
+        task.spawn(function()
+            task.wait() -- Coalesce additions before task.spawn can run the first batch immediately.
+            local index=1
+            while app.alive and app.config.boostFps and token==g.generation and index<=#g.queue do
+                local stop=math.min(index+149,#g.queue)
+                for i=index,stop do
+                    local part=g.queue[i];g.queued[part]=nil
+                    pcall(optimize,part)
+                end
+                index=stop+1
+                if index<=#g.queue then task.wait(.01)end
+            end
+            if token==g.generation then g.queue={};g.queued={};g.worker=false;g.status=app.config.boostFps and(g.noRenderApplied and 'Boost FPS + No Render 3D enabled'or'Boost FPS enabled')or(g.noRenderApplied and 'No Render 3D enabled'or'Off');redraw()end
+        end)
+    end
+    function app.applyPerformance()
+        if not app.alive then return end
+        if app.config.boostFps and not g.boostApplied then
+            g.boostApplied=true;g.generation=g.generation+1;g.status='Applying graphics boost'
+            local ok,lighting=pcall(function()return game:GetService('Lighting')end)
+            if ok then
+                set(lighting,'GlobalShadows',false);set(lighting,'EnvironmentDiffuseScale',0);set(lighting,'EnvironmentSpecularScale',0);set(lighting,'FogEnd',9e9)
+                local valid,list=pcall(function()return lighting:GetDescendants()end)
+                if valid then for _,obj in ipairs(list)do enqueue(obj)end end
+            end
+            pcall(function()
+                local settings=UserSettings():GetService('UserGameSettings')
+                set(settings,'SavedQualityLevel',Enum.SavedQualitySetting.QualityLevel1)
+            end)
+            local valid,list=pcall(function()return Workspace:GetDescendants()end)
+            if valid then for _,obj in ipairs(list)do enqueue(obj)end end
+        elseif not app.config.boostFps and g.boostApplied then
+            g.generation=g.generation+1;g.queue={};g.queued={};g.worker=false;g.boostApplied=false
+            for obj,entry in pairs(g.original)do for key in pairs(entry.keys)do pcall(function()obj[key]=entry.values[key]end)end end
+            g.original={};g.status='Off'
+        end
+        if app.config.noRender~=g.noRenderApplied then
+            local ok=pcall(function()game:GetService('RunService'):Set3dRenderingEnabled(not app.config.noRender)end)
+            if ok then g.noRenderApplied=app.config.noRender;g.status=g.boostApplied and(g.noRenderApplied and 'Boost FPS + No Render 3D enabled'or'Boost FPS enabled')or(g.noRenderApplied and 'No Render 3D enabled'or'Off')
+            else app.config.noRender=g.noRenderApplied;g.status='No Render unavailable in this executor'end
+        end
+        if g.noRenderApplied and g.status=='Off'then g.status='No Render 3D enabled'end
+        redraw()
+    end
+    if Workspace.DescendantAdded then track(Workspace.DescendantAdded,enqueue)end
+    if Workspace.DescendantRemoving then track(Workspace.DescendantRemoving,function(obj)g.original[obj]=nil end)end
+    local ok,lighting=pcall(function()return game:GetService('Lighting')end)
+    if ok and lighting.DescendantAdded then track(lighting.DescendantAdded,enqueue)end
+    if ok and lighting.DescendantRemoving then track(lighting.DescendantRemoving,function(obj)g.original[obj]=nil end)end
+end
+app.serverHop={busy=false,status='Ready — chooses the least populated server found'}
+function app.joinLowPlayerServer()
+    local h=app.serverHop
+    if not app.alive or h.busy then return false end
+    h.busy=true;h.status='Searching public servers';redraw()
+    task.spawn(function()
+        local ok,reason=pcall(function()
+            local cursor;local seen={};local best
+            local http=request or http_request or(syn and syn.request)or(http and http.request)
+            for page=1,3 do
+                if not app.alive then return end
+                local url='https://games.roblox.com/v1/games/'..tostring(game.PlaceId)..'/servers/Public?sortOrder=Asc&excludeFullGames=true&limit=100'
+                if cursor then url=url..'&cursor='..HttpService:UrlEncode(cursor)end
+                local body
+                if type(http)=='function'then
+                    local response=http({Url=url,Method='GET'})
+                    if type(response)~='table'or tonumber(response.StatusCode)~=200 then error('Server list request failed (HTTP '..tostring(type(response)=='table'and response.StatusCode or '?')..')',0)end
+                    body=response.Body
+                else body=game:HttpGet(url)end
+                local data=HttpService:JSONDecode(body)
+                if type(data)~='table'or type(data.data)~='table'then error('Invalid server list response',0)end
+                for _,server in ipairs(data.data)do
+                    local id=server.id;local playing=tonumber(server.playing);local capacity=tonumber(server.maxPlayers)
+                    if type(id)=='string'and id~=''and id~=game.JobId and playing and capacity and playing>=0 and playing%1==0 and playing<capacity then
+                        if not best or playing<best.playing then best={id=id,playing=playing}end
+                    end
+                end
+                if best then break end -- Ascending API order: first valid page has the lowest counts.
+                cursor=data.nextPageCursor
+                if type(cursor)~='string'or cursor==''or seen[cursor]then break end
+                seen[cursor]=true
+            end
+            if not best then error('No other available public server found',0)end
+            if not app.alive then return end
+            h.status='Joining server with '..best.playing..' player(s)';h.pending=best.id;redraw()
+            TeleportService:TeleportToPlaceInstance(game.PlaceId,best.id,player)
+            task.delay(20,function()
+                if app.alive and h.pending==best.id then h.busy=false;h.pending=nil;h.status='Teleport requested — retry if still here';redraw()end
+            end)
+        end)
+        if not ok then h.busy=false;h.pending=nil;h.status=tostring(reason);redraw()
+        elseif not app.alive then h.busy=false end
+    end)
+    return true
+end
+if TeleportService.TeleportInitFailed then track(TeleportService.TeleportInitFailed,function(who,_,message)
+    local h=app.serverHop
+    if who==player and h.pending then h.busy=false;h.pending=nil;h.status='Server hop failed: '..tostring(message);redraw()end
+end)end
+
 app.rush={enabled=false,worker=false,status='Ready',version=0,busy=false,ended={},history={},historySeen={}}
 local function acceptRushState(value,explicit)
     if type(value)~='table' then return false end
@@ -4061,6 +4200,8 @@ local configStatus=addStatus('Config','Storage','Ready')
 local configAuto=addStatus('Config','Auto Load','None')
 section('Settings','Server')
 addAction('Settings','Rejoin server','REJOIN',ctx.rejoinServer)
+addAction('Settings','Join low player server','JOIN',function()app.joinLowPlayerServer()end)
+local serverHopStatus=addStatus('Settings','Server selection',app.serverHop.status)
 addToggle('Settings','Anti-AFK','antiAfk')
 addToggle('Settings','Auto execute after hop','autoExecuteOnHop')
 section('Frenzy','Treasure Frenzy')
@@ -4079,6 +4220,10 @@ section('Settings','Realm potions')
 addToggle('Settings','Auto Realm potion','autoRealm')
 addDropdown('Settings','Realm potion','realmPotion',{'Random','Ice','Flame','Hunter','Kimetsu','TYBW','Dragon'})
 local realmLive=addStatus('Settings','Realm status','Off')
+section('Settings','Performance')
+addToggle('Settings','Boost FPS','boostFps')
+addToggle('Settings','No Render 3D','noRender')
+local graphicsStatus=addStatus('Settings','Graphics status','Off')
 section('Settings','Appearance')
 addDropdown('Settings','Theme','AO_UI_Theme',{'Midnight','Ocean','Violet','Emerald','Rose','Light'})
 local transparencyRow=row('Settings','Transparency')
@@ -4434,6 +4579,8 @@ local function refreshOverview()
             showStatus(label,tostring(item.difficulty or '?')..' · '..tostring(item.reason)..' · '..string.format('%02d:%02d',math.floor(seconds/60),seconds%60)..' · '..tostring(item.cleared or '?')..' rooms\n'..item.rewards)
         else showStatus(label,'No completed runs yet') end
     end
+    showStatus(graphicsStatus,app.graphics.status)
+    showStatus(serverHopStatus,app.serverHop.status)
     showStatus(configStatus,app.profiles.status)
     showStatus(configAuto,app.profiles.auto or 'OFF')
 
@@ -4480,7 +4627,7 @@ local profileView={}
 local flagKeys={AO_UI_Theme='theme',AO_UI_Transparency='transparency',AO_UI_WindowW='windowW',AO_UI_WindowH='windowH',AO_UI_WindowX='windowX',AO_UI_WindowY='windowY'}
 local function syncUI()
     for key,configKey in pairs(flagKeys) do uiFlags[key]=app.config[configKey] end
-    for _,key in ipairs({'frenzyMovement','frenzyTiming','autoFrenzy','rushBoons','dungeonMovement','dungeonWalk','autoRealm','realmPotion','huntCashOut','farm','bossFarm','delay','timeout','autoRealm','antiAfk','autoExecuteOnHop','pauseForRift','sequenceBossDungeon','storyDifficulty','dungeonDifficulty','dungeonPath','dungeonCashOut','dungeonTeam','dungeonReserves'}) do uiFlags[key]=app.config[key] end
+    for _,key in ipairs({'boostFps','noRender','frenzyMovement','frenzyTiming','autoFrenzy','rushBoons','dungeonMovement','dungeonWalk','autoRealm','realmPotion','huntCashOut','farm','bossFarm','delay','timeout','autoRealm','antiAfk','autoExecuteOnHop','pauseForRift','sequenceBossDungeon','storyDifficulty','dungeonDifficulty','dungeonPath','dungeonCashOut','dungeonTeam','dungeonReserves'}) do uiFlags[key]=app.config[key] end
     uiFlags.DungeonCollectionRevision=app.dungeon.collection.revision..'/'..app.dungeon.collection.status
     for _,id in ipairs(hardcoreIds)do uiFlags['hardcore_'..id]=app.config['hardcore_'..id]end
     uiFlags.ManualUnderground=app.burrow.enabled
@@ -4505,6 +4652,8 @@ local function setUIFlag(key,value)
     if range then
         local number=tonumber(value)
         if number and number==number and number>=range[1] and number<=range[2] then app.config[configKey]=range[3] and math.floor(number) or number end
+    elseif configKey=='boostFps'or configKey=='noRender'then
+        if type(value)=='boolean'then app.config[configKey]=value;app.applyPerformance()end
     elseif configKey=='dungeonMovement' then
         if table.find({'Auto','Teleport','Walk'},value)then app.config.dungeonMovement=value;app.cancelDungeonWalk()end
     elseif configKey=='frenzyMovement' then
@@ -4533,6 +4682,7 @@ local function setUIFlag(key,value)
 end
 function app.destroy()
     if not app.alive then return end
+    app.config.boostFps=false;app.config.noRender=false;app.applyPerformance()
     app.stop();app.alive=false;uiState.alive=false
     if app.frenzy and app.frenzy.cancel then app.frenzy.cancel()end
     if app.afk.release then pcall(app.afk.release);app.afk.release=nil end
@@ -4556,6 +4706,7 @@ ui=UILibrary.Create({app=app,state=uiState,profile=profileView,flags=uiFlags,pla
     end,
 })
 app.Root=ui.Root;app.ui=ui
+app.applyPerformance()
 render=function()if ui and app.alive then syncUI();ui.Repaint();ui.Refresh()end end
 redraw()
 setStatus('Ready — Native UI / independent mode controls')
