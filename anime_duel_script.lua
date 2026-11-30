@@ -3342,7 +3342,38 @@ bigTitle.Position=UDim2.fromOffset(62,10)
 bigTitle.Size=UDim2.fromOffset(250,22)
 local smallTitle=newText(header,'V20',11,false)
 smallTitle.Position=UDim2.fromOffset(63,32)
-smallTitle.Size=UDim2.fromOffset(260,16)
+smallTitle.Size=UDim2.fromOffset(42,16)
+local performanceStats=newText(header,'FPS: -- | Ping: --',11,false)
+performanceStats.Name='PerformanceStats'
+performanceStats.Position=UDim2.fromOffset(110,32)
+performanceStats.Size=UDim2.new(1,-195,0,16)
+performanceStats.TextTruncate=Enum.TextTruncate.AtEnd
+-- One lightweight frame counter. Ping reads local engine statistics, never a remote.
+do
+    local ok,service=pcall(function()return game:GetService('RunService')end)
+    local statsOK,stats=pcall(function()return game:GetService('Stats')end)
+    local frames,elapsed=0,0
+    local renderSignal=ok and service and service.RenderStepped
+    local signal=renderSignal or(ok and service and service.Heartbeat)
+    local function pingMilliseconds()
+        local success,value=pcall(function()return statsOK and stats.Network.ServerStatsItem['Data Ping']:GetValue()end)
+        if success and type(value)=='number'and value==value and value>=0 and value<math.huge then return value end
+        success,value=pcall(function()return player:GetNetworkPing()*2000 end)
+        if success and type(value)=='number'and value==value and value>=0 and value<math.huge then return value end
+    end
+    if signal then trackUI(signal:Connect(function(dt)
+        if not lifecycle.alive then return end
+        dt=tonumber(dt)
+        if not dt or dt~=dt or dt<=0 or dt==math.huge then return end
+        frames=frames+1;elapsed=elapsed+dt
+        if elapsed<1 then return end
+        local fps=renderSignal and math.floor(frames/elapsed+.5)or nil
+        frames=0;elapsed=0
+        if not root.Enabled then return end
+        local ping=pingMilliseconds()
+        performanceStats.Text=(fps and (fps..' FPS')or'FPS: N/A')..' | '..(ping and (math.floor(ping+.5)..' ms')or'Ping: N/A')
+    end))else performanceStats.Text='FPS: N/A | Ping: N/A'end
+end
 local sessionBadge=newText(header,'● READY',11,true)
 sessionBadge.Position=UDim2.new(1,-190,0,20)
 sessionBadge.Size=UDim2.fromOffset(105,20)
@@ -4282,7 +4313,7 @@ applyResponsiveLayout=function()
     divider.Visible=not compact and not window.minimized
     sessionBadge.Visible=not compact
     bigTitle.Size=UDim2.new(1,-150,0,22)
-    smallTitle.Size=UDim2.new(1,-150,0,16)
+    smallTitle.Size=UDim2.fromOffset(42,16)
     resizeHandle.Visible=not window.minimized and not compact
     for r,entry in pairs(responsiveRows) do
         if not compact then
