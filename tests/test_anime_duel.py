@@ -3294,3 +3294,32 @@ assert(lobbyRequests==1 and app.frenzy.lobbyArrival,'no repeat teleport just bec
 assert(not app.frenzy.worker and not app.frenzy.active)
 app.destroy()
 ''')
+monitor_scheduler_mock=r'''
+local maintenanceDelay=task.delay
+function task.delay(seconds,fn)
+ if seconds==1 or seconds==3 then schedule(seconds,fn)else maintenanceDelay(seconds,fn)end
+end
+'''
+run_case('One hour of Realm maintenance cannot multiply the Frenzy monitor or UI refresh chains',mock+monitor_scheduler_mock,r'''
+local app=env.AnimeDuelScript;local frenzyTicks,realmTicks=0,0
+app.frenzy.tick=function()frenzyTicks=frenzyTicks+1 end
+app.realm.tick=function()realmTicks=realmTicks+1 end
+schedule(3600.5,function()
+ assert(frenzyTicks==3600,'exactly one Frenzy tick per second: '..frenzyTicks)
+ assert(realmTicks==1200,'Realm retains its own three-second timer: '..realmTicks)
+ app.destroy()
+end)
+drain()
+assert(frenzyTicks==3600 and realmTicks==1200,'no work after unload')
+''')
+run_case('Repeated Frenzy monitor calls share one pending timer, including while modes are enabled',mock+monitor_scheduler_mock,r'''
+local app=env.AnimeDuelScript;local ticks=0
+app.story.enabled=true;app.dungeon.enabled=true;app.rush.enabled=true
+app.frenzy.tick=function()ticks=ticks+1 end
+app.realm.tick=function()end
+for i=1,50 do app.frenzy.monitor()end
+assert(ticks==1,'duplicates cannot start fifty timer chains')
+schedule(10.5,function()assert(ticks==11,'single timer remains single: '..ticks);app.destroy()end)
+drain()
+assert(ticks==11 and not app.frenzy.monitorPending)
+''')
