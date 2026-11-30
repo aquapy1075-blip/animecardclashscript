@@ -42,7 +42,7 @@ assert(action and event, 'DraftAction/DraftEvent not found')
 local app = {build='studio-v20-guild-hunt',alive=true, enabled=false, worker=false, bosses={}, connections={}, snapshot=nil,
     version=0, resultVersion=0, wins=0, losses=0, clears=0,
     status='Ready — press START', recovery={}, stage=nil, runId=nil,
-    config={farm=3, bossFarm=4, delay=.8, timeout=180, theme='Midnight', transparency=15, autoExecuteOnHop=true,antiAfk=true,autoReconnect=true,autoFrenzy=false,frenzyMovement='Walk',frenzyDash=true,frenzyTiming='After xx:10',autoRealm=false,realmPotion='Kimetsu',rushEnabled=false,rushBoons='Safe',huntEnabled=false,huntCashOut=10,hardcoreEnabled=false,hardcore_broly_hc=false,hardcore_beerus_hc=false,hardcore_wheel_hc=true,savedModeSelection=false,draftEnabled=false,climbEnabled=false,storyEnabled=false,dungeonEnabled=false,pauseForRift=true,sequenceBossDungeon=true,mode='draft', dungeonWalk=true,dungeonDifficulty='Normal',dungeonPath='Balanced',dungeonCashOut=20,dungeonTeam='blonde_commander_rainbow,blue_duo_gold,first_emperor_gold,rose_evil_roku_gold',dungeonReserves='barrier_pirate_rainbow,blue_roku_gold', storyDifficulty='Nightmare', storyInterval=1.5, windowW=805,windowH=565,windowX=.5,windowY=.5, story_purple_forest=false, story_android_games=false, story_hollow_world=false, story_purple_town=false, story_toy_kingdom=true}}
+    config={farm=3, bossFarm=4, delay=.8, timeout=180, theme='Midnight', transparency=15, autoExecuteOnHop=true,antiAfk=true,autoReconnect=true,autoFrenzy=false,frenzyMovement='Walk',frenzyDash=true,frenzyTiming='After xx:10',autoRealm=false,realmPotion='Kimetsu',rushEnabled=false,rushBoons='Safe',huntEnabled=false,huntCashOut=10,hardcoreEnabled=false,hardcore_broly_hc=false,hardcore_beerus_hc=false,hardcore_wheel_hc=true,savedModeSelection=false,draftEnabled=false,climbEnabled=false,storyEnabled=false,dungeonEnabled=false,pauseForRift=true,sequenceBossDungeon=true,mode='draft', dungeonWalk=true,dungeonMovement='Auto',dungeonDifficulty='Normal',dungeonPath='Balanced',dungeonCashOut=20,dungeonTeam='blonde_commander_rainbow,blue_duo_gold,first_emperor_gold,rose_evil_roku_gold',dungeonReserves='barrier_pirate_rainbow,blue_roku_gold', storyDifficulty='Nightmare', storyInterval=1.5, windowW=805,windowH=565,windowX=.5,windowY=.5, story_purple_forest=false, story_android_games=false, story_hollow_world=false, story_purple_town=false, story_toy_kingdom=true}}
 app.climb={enabled=false,worker=false,status='Ready — press START CLIMB'}
 app.dungeon={enabled=false,worker=false,status='Ready — press START DUNGEON',version=0,history={},historySeen={}}
 app.story={enabled=false,worker=false,status='Ready — press START BOSS',requests=0,cooldowns={},nextAttemptAt=0}
@@ -237,6 +237,8 @@ function app.loadProfile(name)
     end
     local incoming=data.config
     if table.find({'Normal','Hard','Nightmare'},incoming.dungeonDifficulty) then app.config.dungeonDifficulty=incoming.dungeonDifficulty end
+    if table.find({'Auto','Teleport','Walk'},incoming.dungeonMovement)then app.config.dungeonMovement=incoming.dungeonMovement
+    elseif table.find({'Surface','Underground (11)'},incoming.dungeonMovement)then app.config.dungeonMovement='Auto' end
     if table.find({'Balanced','Loot','Safe'},incoming.dungeonPath) then app.config.dungeonPath=incoming.dungeonPath end
     for _,key in ipairs({'dungeonTeam','dungeonReserves'}) do if type(incoming[key])=='string' then app.config[key]=incoming[key] end end
     if table.find({'Random','Ice','Flame','Hunter','Kimetsu','TYBW','Dragon'},incoming.realmPotion) then app.config.realmPotion=incoming.realmPotion end
@@ -940,6 +942,7 @@ local function awaitPriority()
         check()
         local reason=priorityReason()
         if not reason then break end
+        if controller()==app.dungeon and app.cancelDungeonWalk then app.cancelDungeonWalk()end
         waiting=true;setStatus(reason);task.wait(.1)
     end
     if waiting then setStatus('Priority activity ended — resuming') end
@@ -1507,37 +1510,323 @@ local function dungeonCards(text,count)
     if #out~=count then error('Dungeon requires '..count..' card IDs in this field.',0) end
     return out,seen
 end
--- Range checks remain server-authoritative. Never Fight while a teleport is unconfirmed.
-local function approachDungeonGuard(run)
+-- Dungeon movement: explicit Walk/Teleport, or Auto based on occupants of this mode's areas.
+app.dungeon.presence={nextPoll=0,walk=false,count=0,detail='Not checked'}
+do
+    local d=app.dungeon
+    local function body()
+        local c=player.Character
+        return c,c and c:FindFirstChild('HumanoidRootPart'),c and c:FindFirstChildOfClass('Humanoid')
+    end
+    local function position(obj)
+        local ok,pos=pcall(function()
+            if obj:IsA('BasePart')then return obj.Position end
+            return obj:GetPivot().Position
+        end)
+        return ok and pos or nil
+    end
+    local function box(obj)
+        local ok,frame,size=pcall(function()
+            if type(obj.IsA)=='function'and obj:IsA('BasePart')then return obj.CFrame,obj.Size end
+            return obj:GetBoundingBox()
+        end)
+        if ok and frame and size then return {frame=frame,size=size}end
+        -- Streamed area containers can be Folders rather than Models.
+        local found,parts=pcall(function()return obj:GetDescendants()end)
+        if not found then return nil end
+        local low,high
+        for _,part in ipairs(parts)do
+            if part:IsA('BasePart')then
+                local pos,sz=part.Position,part.Size
+                if not low then low={pos.X-sz.X/2,pos.Y-sz.Y/2,pos.Z-sz.Z/2};high={pos.X+sz.X/2,pos.Y+sz.Y/2,pos.Z+sz.Z/2}
+                else
+                    low[1]=math.min(low[1],pos.X-sz.X/2);low[2]=math.min(low[2],pos.Y-sz.Y/2);low[3]=math.min(low[3],pos.Z-sz.Z/2)
+                    high[1]=math.max(high[1],pos.X+sz.X/2);high[2]=math.max(high[2],pos.Y+sz.Y/2);high[3]=math.max(high[3],pos.Z+sz.Z/2)
+                end
+            end
+        end
+        if low then return {frame=CFrame.new((low[1]+high[1])/2,(low[2]+high[2])/2,(low[3]+high[3])/2),
+            size=Vector3.new(high[1]-low[1],high[2]-low[2],high[3]-low[3])}end
+    end
+    local function inside(region,pos)
+        local ok,result=pcall(function()
+            local p=region.frame:PointToObjectSpace(pos)
+            return math.abs(p.X)<=region.size.X*.5+12 and math.abs(p.Z)<=region.size.Z*.5+12
+                and math.abs(p.Y)<=region.size.Y*.5+24
+        end)
+        return ok and result
+    end
+    local function inRegions(regions,pos)
+        for _,region in ipairs(regions)do if inside(region,pos)then return true end end
+        return false
+    end
+    local function scope()
+        local map=Workspace:FindFirstChild('Dungeon Run')
+        if not map then return nil end
+        local mode=app.config.dungeonDifficulty
+        local candidate=map:FindFirstChild(mode)
+        if candidate then return candidate end
+        return map
+    end
+    local function areas()
+        local map=scope();local regions={}
+        if not map then return nil,regions end
+        local cached=d.areaCache
+        if cached and cached.map==map and cached.mode==app.config.dungeonDifficulty and os.clock()<cached.untilAt then return map,cached.regions end
+        local ok,objects=pcall(function()return map:GetDescendants()end)
+        if ok then
+            for _,obj in ipairs(objects)do
+                if obj.Name:lower():gsub('[%s_%-]',''):match('^area[12]$')then
+                    local node=obj.Parent;local allowed=true
+                    while node and node~=map do
+                        if table.find({'Normal','Hard','Nightmare'},node.Name)and node.Name~=app.config.dungeonDifficulty then allowed=false;break end
+                        node=node.Parent
+                    end
+                    if allowed then local region=box(obj);if region then regions[#regions+1]=region end end
+                end
+            end
+        end
+        -- Never span the empty space between two remote areas with one giant box.
+        d.areaCache={map=map,mode=app.config.dungeonDifficulty,regions=regions,untilAt=os.clock()+(#regions>0 and 2 or .5)}
+        return map,regions
+    end
+    function app.dungeonGuardInScope(pos)
+        local _,regions=areas()
+        return #regions==0 or inRegions(regions,pos)
+    end
+    function app.dungeonShouldWalk(force)
+        local mode=app.config.dungeonMovement
+        if mode=='Walk'then d.travelStatus='Walk — manual selection';return true end
+        if mode=='Teleport'then d.travelStatus='Teleport — manual selection';return false end
+        local p=d.presence
+        if not force and os.clock()<p.nextPoll then return p.walk end
+        p.nextPoll=os.clock()+.25
+        local ok,list=pcall(function()return Players:GetPlayers()end)
+        local others={};local unknown=not ok or type(list)~='table'
+        if not unknown then for _,other in ipairs(list)do if other~=player then others[#others+1]=other end end end
+        local count,unstreamed=0,0
+        p.lastInside=p.lastInside or setmetatable({},{__mode='k'})
+        local _,regions=areas();local _,root=body()
+        local regionReady=root and #regions>0 and inRegions(regions,root.Position)
+        p.geometry=regionReady and 'area bounds' or 'nearby-player scan'
+        if #others>0 then
+            if not root then unknown=true
+            else
+                for _,other in ipairs(others)do
+                    local c=other.Character;local r=c and c:FindFirstChild('HumanoidRootPart')
+                    if not r then
+                        -- Players elsewhere often have no streamed root. That alone
+                        -- must not permanently switch every public server to Walk.
+                        unstreamed=unstreamed+1
+                        if p.lastInside[other]and os.clock()-p.lastInside[other]<5 then count=count+1 end
+                    else
+                        local pos=r.Position
+                        local near=math.abs(pos.Y-root.Position.Y)<=32 and((pos.X-root.Position.X)^2+(pos.Z-root.Position.Z)^2<=180^2)
+                        if (regionReady and inRegions(regions,pos))or(not regionReady and near)then
+                            count=count+1;p.lastInside[other]=os.clock()
+                        else p.lastInside[other]=nil end
+                    end
+                end
+            end
+        end
+        p.unstreamed=unstreamed
+        p.count=count
+        if count>0 or unknown then
+            p.walk=true;p.clearSince=nil;p.wasOccupied=true
+            p.detail=count>0 and (count..' other player(s) detected / '..p.geometry)or'Waiting for local character'
+        else
+            if p.wasOccupied then p.clearSince=p.clearSince or os.clock()end
+            p.walk=p.wasOccupied and os.clock()-(p.clearSince or os.clock())<2 or false
+            p.detail=p.walk and 'Waiting for area to stay clear (2s)'or(regionReady and 'Area clear' or 'No nearby players detected / area bounds unavailable')
+            if not p.walk then p.wasOccupied=false end
+        end
+        d.travelStatus='Auto: '..(p.walk and 'Walk' or'Teleport')..' — '..p.detail
+        return p.walk
+    end
+    function app.cancelDungeonWalk()
+        local w=d.walking;d.walking=nil
+        if not w then return end
+        if w.blocked then w.blocked:Disconnect()end
+        if w.service then pcall(function()w.service:UnbindFromRenderStep(w.binding)end)end
+        pcall(function()w.humanoid:Move(Vector3.new(0,0,0),false)end)
+        pcall(function()w.humanoid:MoveTo(w.root.Position)end)
+        if w.controls and w.restoreControls then pcall(function()w.controls:Enable()end)end
+    end
+    local function jump(humanoid)
+        humanoid.Jump=true
+        pcall(function()humanoid:ChangeState(Enum.HumanoidStateType.Jumping)end)
+    end
+    local function fresh(run,character,renderOnly)
+        local r=d.view and d.view.run
+        return app.alive and d.enabled and app.config.dungeonWalk and player.Character==character
+            and r and r.id==run.id and r.room==run.room and (run.walkAhead or r.phase==run.phase)
+            and not app.frenzy.active and not app.burrow.enabled and (renderOnly or not priorityReason())
+    end
+    local function walkRoute(destination,range,run,targetObject,transfer)
+        local character,root,humanoid=body()
+        if not root or not humanoid or humanoid.Health<=0 then return false end
+        local origin=root.Position
+        local function arrived()
+            if transfer and(root.Position-origin).Magnitude>80 and(root.Position-destination).Magnitude>40 then return true end
+            if(root.Position-destination).Magnitude>range then return false end
+            local ok,hit=pcall(function()
+                local params=RaycastParams.new();params.FilterType=Enum.RaycastFilterType.Exclude;params.FilterDescendantsInstances={character}
+                return Workspace:Raycast(root.Position,destination-root.Position,params)
+            end)
+            if not ok then return(root.Position-destination).Magnitude<=3 end
+            if not hit then return true end
+            local matched=false
+            pcall(function()matched=targetObject and(hit.Instance==targetObject or hit.Instance:IsDescendantOf(targetObject))end)
+            return matched
+        end
+        if arrived()and not transfer then return true end
+        local w={character=character,root=root,humanoid=humanoid,binding='AquaDungeonWalk_'..tostring(player.UserId)}
+        d.walking=w
+        local ok,controls=pcall(function()
+            local scripts=player:FindFirstChild('PlayerScripts');local module=scripts and scripts:FindFirstChild('PlayerModule')
+            return module and require(module):GetControls()
+        end)
+        if ok and controls and type(controls.Disable)=='function'then
+            local enabled=controls.controlsEnabled~=false
+            if pcall(function()controls:Disable()end)then w.controls=controls;w.restoreControls=enabled end
+        end
+        local valid,service=pcall(function()return game:GetService('RunService')end)
+        if valid and service and service.BindToRenderStep then
+            local bound=pcall(function()
+                service:BindToRenderStep(w.binding,201,function()
+                    if d.walking~=w or not w.destination or not fresh(run,character,true)or humanoid.Health<=0 then return end
+                    local dx,dz=w.destination.X-root.Position.X,w.destination.Z-root.Position.Z
+                    local length=math.sqrt(dx*dx+dz*dz)
+                    humanoid:Move(length>.7 and Vector3.new(dx/length,0,dz/length)or Vector3.new(0,0,0),false)
+                end)
+            end)
+            if bound then w.service=service end
+        end
+        local deadline=os.clock()+60
+        for attempt=1,3 do
+            if not fresh(run,character)or not app.dungeonShouldWalk()then return false end
+            local start=root.Position
+            local computed,path=pcall(function()
+                local p=game:GetService('PathfindingService'):CreatePath({AgentRadius=1.75,AgentHeight=5,AgentCanJump=true,WaypointSpacing=3})
+                p:ComputeAsync(start,destination);return p
+            end)
+            if not fresh(run,character)or d.walking~=w then return false end
+            if computed and path.Status==Enum.PathStatus.Success and(root.Position-start).Magnitude<=6 then
+                local blockedAt
+                if path.Blocked then w.blocked=path.Blocked:Connect(function(index)blockedAt=index end)end
+                for index,point in ipairs(path:GetWaypoints())do
+                    if not fresh(run,character)or not app.dungeonShouldWalk()or humanoid.Health<=0 then return false end
+                    if arrived()and not transfer then return true end
+                    local segmentStart=root.Position
+                    local function nearPoint()
+                        local dx,dz=point.Position.X-root.Position.X,point.Position.Z-root.Position.Z
+                        if math.abs(point.Position.Y-root.Position.Y)>5 then return false end
+                        if dx*dx+dz*dz<=4 then return true end
+                        local sx,sz=point.Position.X-segmentStart.X,point.Position.Z-segmentStart.Z
+                        local length2=sx*sx+sz*sz
+                        if length2<.01 then return false end
+                        local px,pz=root.Position.X-segmentStart.X,root.Position.Z-segmentStart.Z
+                        return px*sx+pz*sz>=length2 and math.abs(px*sz-pz*sx)/math.sqrt(length2)<=2
+                    end
+                    if point.Action==Enum.PathWaypointAction.Jump then jump(humanoid)end
+                    if nearPoint()then continue end
+                    w.destination=point.Position
+                    if not w.service then humanoid:MoveTo(point.Position)end
+                    local previous=root.Position;local progressAt=os.clock();local jumped=false;local segmentAt=os.clock()
+                    while not nearPoint()do
+                        task.wait(.05);check()
+                        if not fresh(run,character)or d.walking~=w or not app.dungeonShouldWalk()or humanoid.Health<=0 then return false end
+                        if arrived()then return true end
+                        if(root.Position-previous).Magnitude>=1 then previous=root.Position;progressAt=os.clock()end
+                        if os.clock()-progressAt>1 and not jumped then jump(humanoid);jumped=true end
+                        if(blockedAt and blockedAt>=index)or os.clock()-progressAt>2 or os.clock()-segmentAt>8 or os.clock()>deadline then break end
+                    end
+                    if not nearPoint()then break end
+                end
+                if w.blocked then w.blocked:Disconnect();w.blocked=nil end
+                if arrived()then
+                    if not transfer then return true end
+                    local untilAt=os.clock()+5
+                    repeat
+                        if not fresh(run,character)or not app.dungeonShouldWalk()then return false end
+                        if(root.Position-destination).Magnitude>80 then return true end
+                        humanoid:MoveTo(destination);task.wait(.1);check()
+                    until os.clock()>untilAt
+                    return false
+                end
+            end
+            if os.clock()>deadline then return false end
+            setStatus('Walking route blocked — retrying path ('..attempt..'/3)');pause(.2)
+        end
+        return false
+    end
+    function app.walkDungeonTo(destination,range,run,targetObject,transfer)
+        local result=table.pack(pcall(walkRoute,destination,range,run,targetObject,transfer))
+        app.cancelDungeonWalk()
+        if not result[1]then error(result[2],0)end
+        return result[2]
+    end
+    function app.walkDungeonPortal(run,target)
+        if run.room<=10 then return true end
+        local map=scope();local area=map and map:FindFirstChild('Area 1',true)
+        local portal=area and area:FindFirstChild('NextAreaPortal',true)
+        local pos=portal and position(portal)
+        if not pos then return true end
+        local _,root=body();if not root then return false end
+        local nearestRoom,nearestDistance=nil,math.huge
+        local folder=Workspace:FindFirstChild('Dungeon Guards')
+        for _,obj in ipairs(folder and folder:GetDescendants()or {})do
+            if obj:IsA('Model')then
+                local room=obj:GetAttribute('DungeonRoom');local p=room and position(obj)
+                if p and app.dungeonGuardInScope(p)and(root.Position-p).Magnitude<nearestDistance then nearestRoom=room;nearestDistance=(root.Position-p).Magnitude end
+            end
+        end
+        if nearestRoom and nearestRoom<=10 and(root.Position-target).Magnitude>80 then
+            setStatus('Walking to the Area 2 portal')
+            return app.walkDungeonTo(pos,2.5,run,portal,true)
+        end
+        return true
+    end
+end
+-- Range checks remain server-authoritative. Walk failures never fall back to teleport.
+local function approachDungeonGuard(run,walkAhead)
     if app.frenzy.active then return false end
     if not app.config.dungeonWalk then return true end
     check()
-    local folder=Workspace:FindFirstChild('Dungeon Guards')
-    local guard
-    if folder then
-        for _,obj in ipairs(folder:GetDescendants()) do
-            if obj:IsA('Model') and obj:GetAttribute('DungeonRoom')==run.room then guard=obj;break end
-        end
-    end
-    if not guard then setStatus('Waiting for Room '..run.room..' NPC to stream in');pause(.3);return false end
     local character=player.Character
     local root=character and character:FindFirstChild('HumanoidRootPart')
     local humanoid=character and character:FindFirstChildOfClass('Humanoid')
     if not root or not humanoid or humanoid.Health<=0 then setStatus('Waiting for character');pause(.3);return false end
-    local targetRoot=guard:FindFirstChild('HumanoidRootPart')
-    local target=targetRoot and targetRoot.Position or guard:GetPivot().Position
-    if (root.Position-target).Magnitude>12 then
+    local folder=Workspace:FindFirstChild('Dungeon Guards')
+    local guard,target,distance=nil,nil,math.huge
+    for _,obj in ipairs(folder and folder:GetDescendants()or {})do
+        if obj:IsA('Model')and obj:GetAttribute('DungeonRoom')==(walkAhead and run.room+1 or run.room) then
+            local r=obj:FindFirstChild('HumanoidRootPart');local pos=r and r.Position or obj:GetPivot().Position
+            local candidate=(root.Position-pos).Magnitude
+            if candidate<distance and app.dungeonGuardInScope(pos)then guard=obj;target=pos;distance=candidate end
+        end
+    end
+    if not guard then setStatus('Waiting for Room '..run.room..' NPC to stream in');pause(.3);return false end
+    local travel=walkAhead and {id=run.id,room=run.room,phase=run.phase,walkAhead=true}or run
+    if app.dungeonShouldWalk(true)then
+        if not walkAhead and not app.walkDungeonPortal(run,target)then pause(.2);return false end
+        setStatus(walkAhead and ('Combat — walking ahead to NPC '..(run.room+1))or('Walking to Room '..run.room..' NPC'))
+        if not app.walkDungeonTo(target,14,travel,guard)then
+            setStatus('Walk interrupted or no safe route — waiting');pause(.3);return false
+        end
+    elseif walkAhead then return false
+    elseif distance>12 then
+        -- Recheck immediately before moving, including players arriving during a path calculation.
+        if app.dungeonShouldWalk(true)then return false end
         setStatus('Teleporting to Room '..run.room..' NPC')
         local ok=pcall(function()root.CFrame=CFrame.new(target.X,target.Y+3,target.Z+5)end)
         if not ok then setStatus('NPC teleport unavailable');pause(.5);return false end
         task.wait(.05);check()
     end
     local current=app.dungeon.view and app.dungeon.view.run
-    if not current or current.id~=run.id or current.room~=run.room or current.phase~=run.phase
+    if not current or current.id~=run.id or current.room~=run.room or (not walkAhead and current.phase~=run.phase)
         or player.Character~=character or humanoid.Health<=0 or not guard.Parent then return false end
-    if (root.Position-target).Magnitude>18 then
-        setStatus('Waiting for Room '..run.room..' NPC teleport to settle');pause(.5);return false
-    end
+    if(root.Position-target).Magnitude>18 then setStatus('Waiting to reach Room '..run.room..' NPC');pause(.3);return false end
     return true
 end
 local function runDungeonLoop()
@@ -1545,7 +1834,10 @@ local function runDungeonLoop()
     if not remote then error('DungeonAction not found.',0) end
     local waitingSince=nil
     local enteredRun=nil
+    local aheadKey=nil
+    local decisionRange=nil
     local function enterDungeon()
+        app.cancelDungeonWalk()
         local started=os.clock()
         while true do
             setStatus('Entering Dungeon')
@@ -1582,6 +1874,7 @@ local function runDungeonLoop()
             end
             setStatus(name..' rejected: '..tostring(result.reason)..' — move near the guard/door if requested')
             local rangeError=tostring(result.reason):lower():find('walk up',1,true)
+            if rangeError and (name=='Door' or name=='Continue' or name=='CashOut')then decisionRange=true end
             pause(rangeError and .3 or 3);return false
         end
         if not waitFor(function()return app.dungeon.version>before and confirmed()end,12,.03) then
@@ -1622,6 +1915,18 @@ local function runDungeonLoop()
             waitingSince=waitingSince or os.clock()
             setStatus(run.away and 'Waiting for server to recover the previous fight' or ('Fighting room '..tostring(run.room)))
             if os.clock()-waitingSince>app.config.timeout then error('Dungeon fight State timed out; no duplicate Fight was sent.',0) end
+            local key=tostring(run.id)..':'..tostring(run.room)
+            if enteredRun==run.id and not run.away and run.fighting and type(run.room)=='number'and run.room<20 and run.room~=10
+                and aheadKey~=key and app.config.dungeonWalk and app.dungeonShouldWalk()then
+                local alive,average=dungeonVitals(run)
+                local cash=run.room%5==0 and(run.room>=app.config.dungeonCashOut or run.trouble==true or alive<=1 or average<.35
+                    or(app.config.dungeonPath=='Safe'and(alive<3 or average<.6)))
+                aheadKey=key
+                if not cash then
+                    setStatus('Fighting room '..run.room..' — walking ahead to NPC '..(run.room+1))
+                    approachDungeonGuard(run,true)
+                end
+            end
             task.wait(.03);check()
         else
             waitingSince=nil
@@ -1632,7 +1937,8 @@ local function runDungeonLoop()
                 enteredRun=nil
                 continue
             end
-            if not approachDungeonGuard(run) then continue end
+            if (run.phase=='fight' or decisionRange)and not approachDungeonGuard(run)then continue end
+            decisionRange=nil
             if run.phase=='fight' then
                 setStatus('Starting room '..room)
                 mutate('Fight',room,function()
@@ -1968,6 +2274,7 @@ do
         local g=app.burrow
         g.generation=g.generation+1;local token=g.generation
         restoreBurrow();g.enabled=enabled==true
+        if g.enabled then app.cancelDungeonWalk()end
         if not g.enabled then g.status='Off';redraw();return end
         g.status='Waiting for chest movement to stop';redraw()
         task.spawn(function()
@@ -2125,6 +2432,7 @@ do
     local motionName='AquaFrenzyWalk_'..tostring(player.UserId)
     function h.acquireMovement()
         if h.movementOwned then return end
+        app.cancelDungeonWalk()
         h.movementOwned=true
         -- Default character controls can overwrite Humanoid.MoveTo every frame.
         local ok,controls=pcall(function()
@@ -2811,6 +3119,7 @@ local function stopController(ctx)
     local mode=ctx==app.rush and 'rush' or ctx==app.hunt and 'hunt' or ctx==app.hardcore and 'hardcore' or ctx==app.climb and 'climb' or (ctx==app.story and 'story' or (ctx==app.dungeon and 'dungeon' or 'draft'))
     app.config[mode..'Enabled']=false;app.config.savedModeSelection=true
     ctx.enabled=false
+    if ctx==app.dungeon then app.cancelDungeonWalk()end
     ctx.status=ctx.worker and 'Stopping — current server fight continues' or 'Stopped'
 end
 function app.stop(mode)
@@ -2836,6 +3145,7 @@ function app.start(mode)
         local thread=coroutine.running()
         workerContexts[thread]=ctx
         local ok,err=pcall(mode=='rush' and runRushLoop or mode=='hunt' and runHuntLoop or mode=='hardcore' and runHardcoreLoop or mode=='climb' and runClimbLoop or (mode=='story' and runStoryLoop or (mode=='dungeon' and runDungeonLoop or runLoop)))
+        if ctx==app.dungeon then app.cancelDungeonWalk()end
         if ctx==app.rush then ctx.inFlight=false;ctx.busy=false end
         if ctx==app.hardcore then ctx.ready=false;ctx.busy=false;ctx.inFlightRaid=nil;ctx.inFlightSlot=nil end
         ctx.enabled=false;ctx.worker=false
@@ -3645,7 +3955,9 @@ end
 dungeonUI.current=dungeonUI.groups.Overview
 section('Dungeon','Expedition control')
 addToggle('Dungeon','Auto Dungeon','DungeonRunning')
-addToggle('Dungeon','Teleport to room NPCs','dungeonWalk')
+addToggle('Dungeon','Move to room NPCs','dungeonWalk')
+addDropdown('Dungeon','Movement','dungeonMovement',{'Auto','Teleport','Walk'})
+local dungeonTravel=addStatus('Dungeon','Movement status','Auto — checking area')
 -- Auto Dungeon is controlled only by its toggle.
 local dungeonLive=addStatus('Dungeon','Status','Ready — Start requests the server directly')
 local dungeonProgress=addStatus('Dungeon','Room / phase','--')
@@ -4183,6 +4495,7 @@ local function refreshOverview()
         showStatus(hardcoreTimers[id],text)
     end
     showStatus(dungeonLive,app.dungeon.status)
+    showStatus(dungeonTravel,app.dungeon.travelStatus or 'Auto — checking area')
     local dr=app.dungeon.view and app.dungeon.view.run
     showStatus(dungeonProgress,dr and ('Room '..tostring(dr.room)..' / '..tostring(dr.phase)) or 'No active Dungeon')
     if dr then local alive,average=ctx.dungeonVitals(dr);showStatus(dungeonHealth,alive..' alive / '..math.floor(average*100+.5)..'% HP') else showStatus(dungeonHealth,'--') end
@@ -4237,7 +4550,7 @@ local profileView={}
 local flagKeys={AO_UI_Theme='theme',AO_UI_Transparency='transparency',AO_UI_WindowW='windowW',AO_UI_WindowH='windowH',AO_UI_WindowX='windowX',AO_UI_WindowY='windowY'}
 local function syncUI()
     for key,configKey in pairs(flagKeys) do uiFlags[key]=app.config[configKey] end
-    for _,key in ipairs({'frenzyDash','frenzyMovement','frenzyTiming','autoFrenzy','rushBoons','dungeonWalk','autoRealm','realmPotion','huntCashOut','farm','bossFarm','delay','timeout','autoRealm','antiAfk','autoExecuteOnHop','pauseForRift','sequenceBossDungeon','storyDifficulty','dungeonDifficulty','dungeonPath','dungeonCashOut','dungeonTeam','dungeonReserves'}) do uiFlags[key]=app.config[key] end
+    for _,key in ipairs({'frenzyDash','frenzyMovement','frenzyTiming','autoFrenzy','rushBoons','dungeonMovement','dungeonWalk','autoRealm','realmPotion','huntCashOut','farm','bossFarm','delay','timeout','autoRealm','antiAfk','autoExecuteOnHop','pauseForRift','sequenceBossDungeon','storyDifficulty','dungeonDifficulty','dungeonPath','dungeonCashOut','dungeonTeam','dungeonReserves'}) do uiFlags[key]=app.config[key] end
     uiFlags.DungeonCollectionRevision=app.dungeon.collection.revision..'/'..app.dungeon.collection.status
     for _,id in ipairs(hardcoreIds)do uiFlags['hardcore_'..id]=app.config['hardcore_'..id]end
     uiFlags.ManualUnderground=app.burrow.enabled
@@ -4262,6 +4575,8 @@ local function setUIFlag(key,value)
     if range then
         local number=tonumber(value)
         if number and number==number and number>=range[1] and number<=range[2] then app.config[configKey]=range[3] and math.floor(number) or number end
+    elseif configKey=='dungeonMovement' then
+        if table.find({'Auto','Teleport','Walk'},value)then app.config.dungeonMovement=value;app.cancelDungeonWalk()end
     elseif configKey=='frenzyMovement' then
         if table.find({'Walk','Underground (11)'},value)then app.config.frenzyMovement=value end
     elseif configKey=='frenzyTiming' then
@@ -4280,7 +4595,10 @@ local function setUIFlag(key,value)
         if themesAllowed[value] then app.config.theme=value end
     elseif configKey=='storyDifficulty' then
         if table.find(storyDifficulties,value) then app.config.storyDifficulty=value end
-    elseif type(app.config[configKey])=='boolean' and type(value)=='boolean' then app.config[configKey]=value end
+    elseif type(app.config[configKey])=='boolean' and type(value)=='boolean' then
+        app.config[configKey]=value
+        if configKey=='dungeonWalk' and not value then app.cancelDungeonWalk()end
+    end
     redraw()
 end
 function app.destroy()
@@ -4315,3 +4633,4 @@ monitorConnection()
 task.delay(3,app.realm.monitor)
 app.refreshDungeonCollection()
 if autoLoaded then app.restoreSavedModes() end
+
