@@ -1843,7 +1843,7 @@ local function runDungeonLoop()
             setStatus('Entering Dungeon')
             local result=call('Enter',nil,nil,remote)
             if result.uncertain then error('Enter response lost; paused without replaying: '..tostring(result.reason),0) end
-            if result.ok then task.wait(.05);check();return end
+            if result.ok then app.dungeon.entryRevision=(app.dungeon.entryRevision or 0)+1;task.wait(.05);check();return end
             if not tostring(result.reason):lower():find('already teleporting',1,true) then
                 error('Enter rejected: '..tostring(result.reason),0)
             end
@@ -2227,13 +2227,7 @@ end
 do
     local h=app.frenzy
     local prompts=setmetatable({},{__mode='k'})
-    local lobbyAnchors=setmetatable({},{__mode='k'})
-    local returnPortals=setmetatable({},{__mode='k'})
-    local function register(obj)
-        if obj:IsA('ProximityPrompt')then prompts[obj]=true end
-        if obj.Name=='Treasure Hunter'or obj.Name=='LuckFountain'then lobbyAnchors[obj]=true end
-        if obj.Name=='ReturnPortal'then returnPortals[obj]=true end
-    end
+    local function register(obj)if obj:IsA('ProximityPrompt')then prompts[obj]=true end end
     if Workspace.DescendantAdded then track(Workspace.DescendantAdded,register)end
     local function clock()
         local ok,now=pcall(function()return Workspace:GetServerTimeNow()end)
@@ -2244,10 +2238,6 @@ do
         if elapsed>=900 or (app.config.frenzyTiming=='After xx:10' and elapsed<600)then return nil end
         local wave=math.floor(elapsed/300)+1
         return math.floor(now/3600),wave,wave*8
-    end
-    local function targetObserved(target)
-        if h.serverKnown then return h.count>=target end
-        return (h.localCount or 0)>=target
     end
     local function checkF()
         if not app.alive or not app.config.autoFrenzy or app.burrow.enabled then error('__FRENZY_STOP__',0)end
@@ -2690,35 +2680,31 @@ do
         end
         return total,recent,unknown
     end
-    local function resetChestSlot(slot)
-        h.slot=slot;h.count=0;h.localCount=0;h.serverCount=0;h.serverKnown=false;h.countSource='unknown'
-        h.opened=setmetatable({},{__mode='k'});h.openedTargets={};h.visualSeen={};h.tripTargets={}
-    end
     local lastRead=-math.huge
     function h.acceptSnapshot(data,explicit)
         if type(data)~='table' then return false end
         local record=data.Frenzy or data.frenzy
         if type(record)~='table' and explicit then record=data end
-        if type(record)=='table' then record=record.state or record.view or record end
         if type(record)~='table' then return false end
-        local now=clock();local slot=now and now%3600<900 and math.floor(now/3600)or nil
+        local now=clock();local slot=now and h.schedule(now)
         if slot==nil then return false end
         local recordSlot=record.Slot or record.slot
         if recordSlot~=nil and recordSlot~=slot then return false end
         local count=tonumber(record.Count or record.count)
         if not count or count~=count or count<0 or count>24 or count%1~=0 then return false end
-        if h.slot~=slot then resetChestSlot(slot)end
+        if h.slot~=slot then h.slot=slot;h.count=0;h.localCount=0;h.serverCount=0;h.opened=setmetatable({},{__mode='k'})end
         h.serverCount=math.max(h.serverCount or 0,count)
-        h.count=math.max(h.serverCount,h.localCount or 0);h.serverKnown=true;h.countSource='server'
+        h.count=math.max(h.localCount or 0,h.serverCount)
+        h.countSource=h.serverCount>=(h.localCount or 0)and 'server' or 'prompt'
         h.recordHistory()
         return true
     end
     local frenzyEvent=findRemote('FrenzyEvent')
     if frenzyEvent and frenzyEvent.OnClientEvent then track(frenzyEvent.OnClientEvent,function(kind,data)
-        if kind=='State' or(type(data)=='table' and(data.Slot~=nil or data.slot~=nil))then h.acceptSnapshot(data,true)end
+        if kind=='State' then h.acceptSnapshot(data,true)end
     end)end
     local function sync(force)
-        if os.clock()-lastRead<(force and .5 or 1)then return false end
+        if not force and os.clock()-lastRead<1 then return false end
         if app.requestBusy then return false end
         local getter=findRemote('GetSnapshot');if not getter then return false end
         app.requestBusy=true;lastRead=os.clock()
@@ -2736,12 +2722,7 @@ do
         end
         return false
     end
-    local nextPromptScan=-math.huge
     local function scanPrompts()
-        if h.promptSeeded and Workspace.DescendantAdded then return end
-        if os.clock()<nextPromptScan then return end
-        h.promptSeeded=true
-        nextPromptScan=os.clock()+2
         for _,obj in ipairs(Workspace:GetDescendants())do register(obj)end
     end
     local function nearbyChest(maxDistance)
@@ -2751,13 +2732,10 @@ do
             if pos and (not maxDistance or (root.Position-pos).Magnitude<maxDistance)then return pos end
         end
     end
-    local anchorAt=-math.huge;local anchorPosition
     local function lobbyAnchor()
-        if os.clock()-anchorAt<3 then return anchorPosition end
-        anchorAt=os.clock();anchorPosition=nil
-        for obj in pairs(lobbyAnchors)do
+        for _,obj in ipairs(Workspace:GetDescendants())do
             if obj.Name=='Treasure Hunter' or obj.Name=='LuckFountain' then
-                local pos=positionOf(obj);if pos then anchorPosition=pos;return pos end
+                local pos=positionOf(obj);if pos then return pos end
             end
         end
     end
@@ -2768,48 +2746,37 @@ do
     end
     local function returnToLobby()
         scanPrompts()
-        if nearLobby()then return true end
-        h.status='Returning to lobby before searching for chests';redraw()
-        local remote=findRemote('Teleport')
-        if remote then
-            while app.requestBusy do sleep(.1)end
-            checkF();app.requestBusy=true
-            local result=table.pack(pcall(function()return remote:InvokeServer('Lobby')end))
-            app.requestBusy=false;checkF()
-            local rejected=not result[1]or result[2]==false or (type(result[2])=='table' and result[2].ok==false)
-            if not rejected then
-                local untilAt=os.clock()+20
-                repeat
-                    sleep(.5);scanPrompts()
-                    if nearLobby()then return true end
-                until os.clock()>untilAt
-            end
+        local character,root=body()
+        if not root then h.status='Waiting for character';return false end
+        local proof=h.lobbyArrival
+        if nearLobby()then
+            h.lobbyArrival={character=character,position=root.Position,entryRevision=app.dungeon.entryRevision or 0}
+            return true
         end
-        -- Use a real return portal if the game's Lobby action is unavailable.
-        local untilAt=os.clock()+12
-        local closest,distance
-        repeat
-            local _,root=body()
-            for obj in pairs(returnPortals)do
-                if obj.Name=='ReturnPortal' then
-                    local ancestor=obj.Parent;local dungeon=false
-                    while ancestor and ancestor~=Workspace do if ancestor.Name=='Dungeon Run'then dungeon=true end;ancestor=ancestor.Parent end
-                    local pos=dungeon and positionOf(obj)
-                    if pos and root then local d=(root.Position-pos).Magnitude;if not distance or d<distance then closest=pos;distance=d end end
-                end
-            end
-            if closest then break end
-            h.status='Waiting for Dungeon return portal to load';redraw();sleep(.5)
-        until os.clock()>untilAt
-        if not closest then h.status='Lobby not confirmed; return action/portal unavailable — retrying later';return false end
-        h.status='Walking through Dungeon return portal';redraw()
-        if not walk(closest,1,nearLobby)then h.status='No walkable route to return portal — retrying later';return false end
-        local transferred=os.clock()+15
+        if proof and proof.character==character and proof.entryRevision==(app.dungeon.entryRevision or 0)
+            and(root.Position-proof.position).Magnitude<1200 then return true end
+        h.lobbyArrival=nil
+        local remote=findRemote('Teleport')
+        if not remote then h.status='Game Lobby teleport unavailable — retrying later';return false end
+        while app.requestBusy do sleep(.1)end
+        checkF();app.requestBusy=true
+        h.status='Teleporting to Lobby';redraw()
+        local values=table.pack(pcall(function()return remote:InvokeServer('Lobby')end))
+        app.requestBusy=false;checkF()
+        local rejected=not values[1]or values[2]==false or(type(values[2])=='table'and values[2].ok==false)
+        if rejected then h.status='Lobby teleport rejected — retrying later';return false end
+        h.lobbyArrival={character=character,position=root.Position,entryRevision=app.dungeon.entryRevision or 0}
+        local start=root.Position;local untilAt=os.clock()+10
         repeat
             sleep(.5);scanPrompts()
-            if nearLobby()then return true end
-        until os.clock()>transferred
-        h.status='Waiting for lobby arrival confirmation — retrying later';return false
+            if player.Character~=character then h.lobbyArrival=nil;return false end
+            if nearLobby()or(root.Position-start).Magnitude>30 then
+                h.lobbyArrival.position=root.Position
+                return true
+            end
+        until os.clock()>untilAt
+        -- The accepted request is not resent just because lobby geometry is still streaming.
+        return true
     end
     local function waitForLobbyChests()
         h.status='In lobby — waiting for chest streaming';redraw()
@@ -2826,8 +2793,7 @@ do
         return false
     end
     local function claimChest(prompt,position,slot,target)
-        local _,_,claimTarget=chest(prompt)
-        claimTarget=claimTarget or prompt.Parent or prompt
+        local _,_,physicalChest=chest(prompt)
         local function stillHere(character)
             local _,root,humanoid=body()
             return player.Character==character and root and humanoid and humanoid.Health>0
@@ -2835,7 +2801,7 @@ do
         end
         for attempt=1,3 do
             checkF();sync(true)
-            if targetObserved(target)then return true end
+            if h.count>=target then return true end
             local before=h.count
             local character=player.Character
             if not stillHere(character)then
@@ -2916,18 +2882,12 @@ do
             until os.clock()>untilAt
             if triggerConnection then triggerConnection:Disconnect();h.triggerConnection=nil end
             if confirmed then
-                local chestTarget=claimTarget
-                h.openedTargets=h.openedTargets or {};h.visualSeen=h.visualSeen or {};h.tripTargets=h.tripTargets or {}
-                h.tripTargets[chestTarget]=true
-                if h.count>before then h.opened[prompt]=slot;h.openedTargets[chestTarget]=slot end
-                if not h.visualSeen[chestTarget]then
-                    h.visualSeen[chestTarget]=true
-                    if h.count<=before then h.localCount=math.min(24,math.max(h.localCount or 0,before)+1)
-                    else h.localCount=math.max(h.localCount or 0,h.count)end
-                    h.count=math.max(h.localCount,h.serverCount or 0);h.countSource='claim'
-                    h.opened[prompt]=slot;h.openedTargets[chestTarget]=slot
-                end
-                h.recordHistory()
+                h.opened[prompt]=slot
+                if physicalChest then h.opened[physicalChest]=slot end
+                if h.count<=before then
+                    h.localCount=math.max(h.localCount or 0,before)+1
+                    h.count=math.max(h.localCount,h.serverCount or 0);h.countSource='prompt'
+                else h.localCount=math.max(h.localCount or 0,h.count)end
                 return true
             end
             h.status='Claim not confirmed — retrying this same chest';redraw()
@@ -2940,10 +2900,8 @@ do
         return false,'claim not confirmed after 3 holds'
     end
     local function collect(slot,wave,target)
-        sync(true)
-        h.tripTargets={}
-        h.recordHistory()
-        if targetObserved(target)then return end
+        sync(true) -- Count is optional: visible chest prompts can confirm opening too.
+        if h.count>=target then return end
         h.active=true;h.status='Waiting for Dungeon movement to finish'
         local deadline=os.clock()+15
         -- Existing fights can finish; no new Dungeon movement while active.
@@ -2954,7 +2912,8 @@ do
         if not waitForLobbyChests()then return end
         local untilAt=os.clock()+240
         local failures=setmetatable({},{__mode='k'})
-        while not targetObserved(target)and os.clock()<untilAt do
+        local disabledWait
+        while h.count<target and os.clock()<untilAt do
             checkF()
             scanPrompts()
             local _,root=body();if not root then h.status='Waiting for character';return end
@@ -2967,7 +2926,7 @@ do
                     if reason=='disabled'then filtered.disabled=filtered.disabled+1
                     elseif reason=='no part'then filtered.noPart=filtered.noPart+1
                     elseif pos then
-                        if h.opened[prompt]==slot or(h.openedTargets and h.openedTargets[targetObject]==slot)or h.tripTargets[targetObject]then filtered.opened=filtered.opened+1
+                        if h.opened[prompt]==slot or h.opened[targetObject]==slot then filtered.opened=filtered.opened+1
                         elseif failures[prompt]or (app.config.frenzyMovement=='Walk'and os.clock()<(h.routeRetryAt[prompt]or 0))then
                             filtered.failed=filtered.failed+1
                             local retry=h.routeRetryAt[prompt]
@@ -2982,9 +2941,16 @@ do
             end
             h.scanState=filtered
             if not best then
+                if filtered.disabled>0 then
+                    disabledWait=disabledWait or os.clock()
+                    if os.clock()-disabledWait<7 then
+                        h.status='Waiting for chest prompts to finish loading';redraw();sleep(.5);continue
+                    end
+                end
                 h.status='No eligible chest: '..filtered.opened..' already opened, '..filtered.disabled..' disabled, '..filtered.failed..' unreachable, '..filtered.noPart..' missing part — Dungeon resumes'
                 return
             end
+            disabledWait=nil
             h.currentChest=best
             h.status='Walking to chest '..(h.count+1)..' / '..target
             local approached
@@ -3005,7 +2971,7 @@ do
             end
             sync(false);redraw()
         end
-        h.status=h.serverKnown and h.count>=target and ('Server confirmed '..h.count..' / '..target..' — Dungeon resumes')or targetObserved(target)and ('Observed '..h.localCount..' prompt receipts; awaiting game count — Dungeon resumes')or'Collection window ended — Dungeon resumes'
+        h.status=h.count>=target and ('Opened '..h.count..' / '..target..(h.countSource=='prompt' and ' (prompt confirmed)' or '')..' — Dungeon resumes')or'Collection window ended — Dungeon resumes'
     end
     function h.tick()
         if not app.alive or h.worker then return end
@@ -3017,14 +2983,12 @@ do
         if not slot then h.status=now and now%3600<600 and app.config.frenzyTiming=='After xx:10' and 'Waiting for xx:10 lobby collection' or 'Waiting for next Treasure Frenzy';return end
         if h.wave~=wave or h.slot~=slot then h.nextTry=0;h.wave=wave end
         if os.clock()<h.nextTry then return end
-        if h.slot~=slot then resetChestSlot(slot)end
+        if h.slot~=slot then h.slot=slot;h.count=0;h.localCount=0;h.serverCount=0;h.countSource=nil;h.opened=setmetatable({},{__mode='k'})end
         if h.count>=24 then h.status='Collected 24/24 — waiting for next hourly Frenzy';return end
-        if targetObserved(target)then
-            h.status=h.serverKnown and ('Collected '..h.count..' — waiting for next chest wave')or('Observed '..h.localCount..' prompt receipts; server count unavailable')
-            return
-        end
+        if h.count>=target then h.status='Collected '..h.count..' — waiting for next chest wave';return end
         h.worker=true
         local ok,err=pcall(collect,slot,wave,target)
+        h.recordHistory()
         h.cancel();h.active=false;h.worker=false;h.nextTry=math.max(os.clock()+20,h.retryAfter or 0);h.retryAfter=nil
         if not ok then
             h.status=tostring(err)=='__FRENZY_COMPLETE__' and 'Collected 24/24 — waiting for next hourly Frenzy' or tostring(err)=='__FRENZY_LOBBY_RECOVERY__' and h.walkRecoveryOutcome or tostring(err)=='__FRENZY_STOP__' and (app.config.autoFrenzy and 'Frenzy closed — Dungeon resumes' or 'Off') or ('Chest collection: '..tostring(err))
