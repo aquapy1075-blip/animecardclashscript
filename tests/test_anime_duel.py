@@ -3323,3 +3323,33 @@ schedule(10.5,function()assert(ticks==11,'single timer remains single: '..ticks)
 drain()
 assert(ticks==11 and not app.frenzy.monitorPending)
 ''')
+fps_ping_mock=r'''
+local frames=signal();local pingReads=0
+services.RunService={RenderStepped=frames}
+services.Stats={Network={ServerStatsItem={['Data Ping']={GetValue=function()pingReads=pingReads+1;return 46.4 end}}}}
+'''
+run_case('Header FPS and ping sample locally once per second and disconnect on Unload',mock+fps_ping_mock,r'''
+local app=env.AnimeDuelScript;local label
+for _,obj in ipairs(objects)do if obj.Name=='PerformanceStats'then label=obj end end
+assert(label and not app.uiError,tostring(app.uiError))
+for i=1,49 do frames:Fire(.02)end;assert(pingReads==0)
+frames:Fire(.02);assert(label.Text=='50 FPS | 46 ms'and pingReads==1,label.Text)
+app.Root.Enabled=false
+for i=1,50 do frames:Fire(.02)end;assert(pingReads==1,'hidden UI does not poll ping')
+app.Root.Enabled=true
+for i=1,50 do frames:Fire(.02)end;assert(pingReads==2)
+app.destroy()
+for i=1,100 do frames:Fire(.02)end;assert(pingReads==2,'frame connection released')
+''')
+run_case('Header falls back to local network ping and displays N/A when unavailable',mock+fps_ping_mock+r'''
+services.Stats=nil
+local fallbackAllowed=true
+function player:GetNetworkPing()if not fallbackAllowed then error('blocked')end;return .025 end
+''',r'''
+local app=env.AnimeDuelScript;local label
+for _,obj in ipairs(objects)do if obj.Name=='PerformanceStats'then label=obj end end
+for i=1,50 do frames:Fire(.02)end;assert(label.Text=='50 FPS | 50 ms',label.Text)
+fallbackAllowed=false
+for i=1,50 do frames:Fire(.02)end;assert(label.Text=='50 FPS | Ping: N/A',label.Text)
+app.destroy()
+''')
