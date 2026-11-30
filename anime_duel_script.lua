@@ -42,7 +42,7 @@ assert(action and event, 'DraftAction/DraftEvent not found')
 local app = {build='studio-v20-guild-hunt',alive=true, enabled=false, worker=false, bosses={}, connections={}, snapshot=nil,
     version=0, resultVersion=0, wins=0, losses=0, clears=0,
     status='Ready — press START', recovery={}, stage=nil, runId=nil,
-    config={farm=3, bossFarm=4, delay=.8, timeout=180, theme='Midnight', transparency=15, autoExecuteOnHop=true,antiAfk=true,autoReconnect=true,autoFrenzy=false,frenzyMovement='Walk',frenzyDash=true,frenzyTiming='After xx:10',autoRealm=false,realmPotion='Kimetsu',rushEnabled=false,rushBoons='Safe',huntEnabled=false,huntCashOut=10,hardcoreEnabled=false,hardcore_broly_hc=false,hardcore_beerus_hc=false,hardcore_wheel_hc=true,savedModeSelection=false,draftEnabled=false,climbEnabled=false,storyEnabled=false,dungeonEnabled=false,pauseForRift=true,sequenceBossDungeon=true,mode='draft', dungeonWalk=true,dungeonMovement='Auto',dungeonDifficulty='Normal',dungeonPath='Balanced',dungeonCashOut=20,dungeonTeam='blonde_commander_rainbow,blue_duo_gold,first_emperor_gold,rose_evil_roku_gold',dungeonReserves='barrier_pirate_rainbow,blue_roku_gold', storyDifficulty='Nightmare', storyInterval=1.5, windowW=805,windowH=565,windowX=.5,windowY=.5, story_purple_forest=false, story_android_games=false, story_hollow_world=false, story_purple_town=false, story_toy_kingdom=true}}
+    config={farm=3, bossFarm=4, delay=.8, timeout=180, theme='Midnight', transparency=15, autoExecuteOnHop=true,antiAfk=true,autoReconnect=true,autoFrenzy=false,frenzyMovement='Walk',frenzyTiming='After xx:10',autoRealm=false,realmPotion='Kimetsu',rushEnabled=false,rushBoons='Safe',huntEnabled=false,huntCashOut=10,hardcoreEnabled=false,hardcore_broly_hc=false,hardcore_beerus_hc=false,hardcore_wheel_hc=true,savedModeSelection=false,draftEnabled=false,climbEnabled=false,storyEnabled=false,dungeonEnabled=false,pauseForRift=true,sequenceBossDungeon=true,mode='draft', dungeonWalk=true,dungeonMovement='Auto',dungeonDifficulty='Normal',dungeonPath='Balanced',dungeonCashOut=20,dungeonTeam='blonde_commander_rainbow,blue_duo_gold,first_emperor_gold,rose_evil_roku_gold',dungeonReserves='barrier_pirate_rainbow,blue_roku_gold', storyDifficulty='Nightmare', storyInterval=1.5, windowW=805,windowH=565,windowX=.5,windowY=.5, story_purple_forest=false, story_android_games=false, story_hollow_world=false, story_purple_town=false, story_toy_kingdom=true}}
 app.climb={enabled=false,worker=false,status='Ready — press START CLIMB'}
 app.dungeon={enabled=false,worker=false,status='Ready — press START DUNGEON',version=0,history={},historySeen={}}
 app.story={enabled=false,worker=false,status='Ready — press START BOSS',requests=0,cooldowns={},nextAttemptAt=0}
@@ -259,7 +259,7 @@ function app.loadProfile(name)
         if type(incoming[key])=='boolean' then app.config[key]=incoming[key] end
     end
     if themesAllowed[incoming.theme] then app.config.theme=incoming.theme end
-    for _,key in ipairs({'frenzyDash','autoFrenzy','dungeonWalk','autoRealm','antiAfk','autoExecuteOnHop','pauseForRift','sequenceBossDungeon','hardcore_broly_hc','hardcore_beerus_hc','hardcore_wheel_hc'}) do
+    for _,key in ipairs({'autoFrenzy','dungeonWalk','autoRealm','antiAfk','autoExecuteOnHop','pauseForRift','sequenceBossDungeon','hardcore_broly_hc','hardcore_beerus_hc','hardcore_wheel_hc'}) do
         if type(incoming[key])=='boolean' then app.config[key]=incoming[key] end
     end
     local hasModes=false
@@ -2227,7 +2227,13 @@ end
 do
     local h=app.frenzy
     local prompts=setmetatable({},{__mode='k'})
-    local function register(obj)if obj:IsA('ProximityPrompt')then prompts[obj]=true end end
+    local lobbyAnchors=setmetatable({},{__mode='k'})
+    local returnPortals=setmetatable({},{__mode='k'})
+    local function register(obj)
+        if obj:IsA('ProximityPrompt')then prompts[obj]=true end
+        if obj.Name=='Treasure Hunter'or obj.Name=='LuckFountain'then lobbyAnchors[obj]=true end
+        if obj.Name=='ReturnPortal'then returnPortals[obj]=true end
+    end
     if Workspace.DescendantAdded then track(Workspace.DescendantAdded,register)end
     local function clock()
         local ok,now=pcall(function()return Workspace:GetServerTimeNow()end)
@@ -2245,7 +2251,6 @@ do
     end
     local function checkF()
         if not app.alive or not app.config.autoFrenzy or app.burrow.enabled then error('__FRENZY_STOP__',0)end
-        if h.readNativeCount then h.readNativeCount(h.count>=24)end
         if h.count>=24 then error('__FRENZY_COMPLETE__',0)end
         local now=clock()
         if not now or not h.schedule(now)then error('__FRENZY_STOP__',0)end
@@ -2383,52 +2388,6 @@ do
             if not head then requestJump(w)end
         end)
     end
-    local function tryDash(w)
-        if not app.config.frenzyDash or app.config.frenzyMovement~='Walk' or h.underground
-            or os.clock()<(h.nextDash or 0) or (w.jumpUntil and os.clock()<w.jumpUntil)then return false end
-        local airborne=false
-        pcall(function()local state=w.humanoid:GetState();airborne=state==Enum.HumanoidStateType.Jumping or state==Enum.HumanoidStateType.Freefall end)
-        if airborne then return false end
-        local dx=w.destination.X-w.root.Position.X
-        local dz=w.destination.Z-w.root.Position.Z
-        local length=math.sqrt(dx*dx+dz*dz)
-        if length<1 or not w.route or not w.index then return false end
-        local ux,uz=dx/length,dz/length
-        -- Native forward dash is roughly 62 studs. Require a straight section
-        -- longer than that, with a stopping margin before a chest or corner.
-        local dashDistance=62;local straight=0
-        for i=w.index,#w.route do
-            local pos=w.route[i].Position
-            local x,z=pos.X-w.root.Position.X,pos.Z-w.root.Position.Z
-            local along=x*ux+z*uz;local side=math.abs(x*uz-z*ux)
-            if side>1.5 or math.abs(pos.Y-w.destination.Y)>3 or w.route[i].Action==Enum.PathWaypointAction.Jump then break end
-            straight=math.max(straight,along)
-        end
-        if straight<dashDistance+18 then return false end
-        local focused=false;pcall(function()focused=UIS:GetFocusedTextBox()~=nil end)
-        if focused then return false end
-        local clear=pcall(function()
-            local params=RaycastParams.new();params.FilterType=Enum.RaycastFilterType.Exclude
-            params.FilterDescendantsInstances={w.character}
-            local pos=w.root.Position
-            local hit=Workspace:Blockcast(CFrame.new(pos.X,pos.Y,pos.Z),Vector3.new(4,5,4),Vector3.new(ux*(dashDistance+4),0,uz*(dashDistance+4)),params)
-            if hit then error('blocked')end
-            local ground=Workspace:Raycast(Vector3.new(pos.X+ux*dashDistance,pos.Y+5,pos.Z+uz*dashDistance),Vector3.new(0,-20,0),params)
-            if not ground or math.abs(ground.Position.Y-(pos.Y-(w.standingHeight or 4)))>4 then error('no safe landing')end
-        end)
-        if not clear then return false end
-        h.nextDash=os.clock()+.95
-        local ok=pcall(function()
-            local input=game:GetService('VirtualInputManager')
-            local release=function()input:SendKeyEvent(false,Enum.KeyCode.Q,false,game)end
-            h.dashRelease=release
-            input:SendKeyEvent(true,Enum.KeyCode.Q,false,game)
-            task.delay(.04,function()if h.dashRelease==release then pcall(release);h.dashRelease=nil end end)
-        end)
-        if not ok then if h.dashRelease then pcall(h.dashRelease);h.dashRelease=nil end;return false end
-        h.dashUntil=os.clock()+.4
-        return true
-    end
     local motionName='AquaFrenzyWalk_'..tostring(player.UserId)
     function h.acquireMovement()
         if h.movementOwned then return end
@@ -2455,8 +2414,6 @@ do
                     local w=h.walking
                     if not h.active or not w or not w.destination or player.Character~=w.character
                         or not w.root.Parent or w.humanoid.Health<=0 then return end
-                    if os.clock()<(h.dashUntil or 0)then return end
-                    if tryDash(w)then return end
                     probeObstacle(w)
                     if w.jumpUntil and os.clock()<w.jumpUntil and os.clock()-(w.lastJump or 0)>.12 then performJump(w)end
                     if not w.atWaypoint and w.reachedCheck and w.reachedCheck()then w.atWaypoint=true end
@@ -2485,11 +2442,11 @@ do
         end
     end
     function h.cancel()
+        if h.restoreWalkSpeed then h.restoreWalkSpeed()end
         if h.release then pcall(h.release);h.release=nil end
         if h.triggerConnection then h.triggerConnection:Disconnect();h.triggerConnection=nil end
         if h.holdConnection then h.holdConnection:Disconnect();h.holdConnection=nil end
         h.walkWatch=nil;h.currentChest=nil
-        if h.dashRelease then pcall(h.dashRelease);h.dashRelease=nil end
         stopWalk();restoreSurface();releaseMovement()
     end
     checkWalkStuck=function()
@@ -2634,12 +2591,22 @@ do
         end
         stopWalk();return false
     end
+    local function restoreWalkSpeed()
+        local speed=h.speedSession;h.speedSession=nil
+        if speed then pcall(function()speed.humanoid.WalkSpeed=speed.original end)end
+    end
+    h.restoreWalkSpeed=restoreWalkSpeed
     local function walk(position,range,arrived,targetObject)
-        local character,root=body()
+        local character,root,humanoid=body()
+        local speed
+        if app.config.frenzyMovement=='Walk'and humanoid and type(humanoid.WalkSpeed)=='number'then
+            restoreWalkSpeed();speed={humanoid=humanoid,original=humanoid.WalkSpeed};h.speedSession=speed;humanoid.WalkSpeed=65
+        end
         if app.config.frenzyMovement=='Walk' and root then
             h.walkWatch={character=character,root=root,anchor=root.Position,progressAt=os.clock(),started=false}
         end
         local values=table.pack(pcall(walkRoute,position,range,arrived,targetObject))
+        if speed and h.speedSession==speed then restoreWalkSpeed()end
         h.walkWatch=nil
         if not values[1]then error(values[2],0)end
         return values[2]
@@ -2704,7 +2671,7 @@ do
         local created=not row
         if not row then row={slot=h.slot,observed=0};h.history[#h.history+1]=row end
         local oldCount,oldObserved=row.confirmed,row.observed
-        if h.serverKnown then row.confirmed=h.serverCount or 0 end
+        if h.countSource~='unknown'and h.countSource~=nil then row.confirmed=h.count or 0 end
         row.observed=math.max(row.observed or 0,h.localCount or 0)
         table.sort(h.history,function(a,b)return a.slot>b.slot end)
         while #h.history>168 do table.remove(h.history)end
@@ -2727,59 +2694,6 @@ do
         h.slot=slot;h.count=0;h.localCount=0;h.serverCount=0;h.serverKnown=false;h.countSource='unknown'
         h.opened=setmetatable({},{__mode='k'});h.openedTargets={};h.visualSeen={};h.tripTargets={}
     end
-    local lastNativeRead=-math.huge
-    function h.readNativeCount(force)
-        if not force and os.clock()-lastNativeRead<.5 then return false end
-        lastNativeRead=os.clock()
-        local now=clock();if not now or now%3600>=900 then return false end
-        local ok,objects=pcall(function()return playerGui:GetDescendants()end)
-        if not ok then return false end
-        local function own(obj)return app.Root and obj:IsDescendantOf(app.Root)end
-        local function visible(obj)
-            local node=obj
-            while node and node~=playerGui do
-                if node:IsA('ScreenGui')and node.Enabled==false then return false end
-                if node:IsA('GuiObject')and node.Visible==false then return false end
-                node=node.Parent
-            end
-            return true
-        end
-        local scopes={}
-        for _,obj in ipairs(objects)do
-            if not own(obj)and visible(obj)and(obj:IsA('TextLabel')or obj:IsA('TextButton'))then
-                local text=tostring(obj.Text):gsub('<.->',''):lower()
-                if text:find('treasure frenzy',1,true)or text:find('treasure hunter',1,true)then
-                    if obj.Parent then scopes[obj.Parent]=true end
-                    if obj.Parent and obj.Parent.Parent and obj.Parent.Parent~=playerGui then scopes[obj.Parent.Parent]=true end
-                end
-            end
-        end
-        local found
-        for _,obj in ipairs(objects)do
-            if not own(obj)and visible(obj)and(obj:IsA('TextLabel')or obj:IsA('TextButton'))then
-                local scoped=false;local node=obj
-                while node and node~=playerGui do
-                    local name=node.Name:lower()
-                    if scopes[node]or name:find('frenzy',1,true)or name:find('treasurehunter',1,true)or name:find('treasure hunter',1,true)then scoped=true;break end
-                    node=node.Parent
-                end
-                if scoped then
-                    local text=tostring(obj.Text):gsub('<.->','')
-                    local count=tonumber(text:match('(%d+)%s*/%s*24%f[%D]'))
-                    if count and count>=0 and count<=24 then
-                        if found~=nil and found~=count then return false end
-                        found=count
-                    end
-                end
-            end
-        end
-        if found==nil then return false end
-        local slot=math.floor(now/3600)
-        if h.slot~=slot then resetChestSlot(slot)end
-        h.guiSlot=slot;h.guiCount=found;h.guiAt=now
-        h.serverCount=found;h.count=found;h.serverKnown=true;h.countSource='game UI'
-        h.recordHistory();return true
-    end
     local lastRead=-math.huge
     function h.acceptSnapshot(data,explicit)
         if type(data)~='table' then return false end
@@ -2795,8 +2709,8 @@ do
         if not count or count~=count or count<0 or count>24 or count%1~=0 then return false end
         if h.slot~=slot then resetChestSlot(slot)end
         h.serverCount=math.max(h.serverCount or 0,count)
-        h.count=h.serverCount;h.serverKnown=true;h.countSource='server'
-        if not h.readNativeCount(true)then h.recordHistory()end
+        h.count=math.max(h.serverCount,h.localCount or 0);h.serverKnown=true;h.countSource='server'
+        h.recordHistory()
         return true
     end
     local frenzyEvent=findRemote('FrenzyEvent')
@@ -2804,7 +2718,7 @@ do
         if kind=='State' or(type(data)=='table' and(data.Slot~=nil or data.slot~=nil))then h.acceptSnapshot(data,true)end
     end)end
     local function sync(force)
-        if not force and os.clock()-lastRead<1 then return false end
+        if os.clock()-lastRead<(force and .5 or 1)then return false end
         if app.requestBusy then return false end
         local getter=findRemote('GetSnapshot');if not getter then return false end
         app.requestBusy=true;lastRead=os.clock()
@@ -2822,7 +2736,12 @@ do
         end
         return false
     end
+    local nextPromptScan=-math.huge
     local function scanPrompts()
+        if h.promptSeeded and Workspace.DescendantAdded then return end
+        if os.clock()<nextPromptScan then return end
+        h.promptSeeded=true
+        nextPromptScan=os.clock()+2
         for _,obj in ipairs(Workspace:GetDescendants())do register(obj)end
     end
     local function nearbyChest(maxDistance)
@@ -2832,10 +2751,13 @@ do
             if pos and (not maxDistance or (root.Position-pos).Magnitude<maxDistance)then return pos end
         end
     end
+    local anchorAt=-math.huge;local anchorPosition
     local function lobbyAnchor()
-        for _,obj in ipairs(Workspace:GetDescendants())do
+        if os.clock()-anchorAt<3 then return anchorPosition end
+        anchorAt=os.clock();anchorPosition=nil
+        for obj in pairs(lobbyAnchors)do
             if obj.Name=='Treasure Hunter' or obj.Name=='LuckFountain' then
-                local pos=positionOf(obj);if pos then return pos end
+                local pos=positionOf(obj);if pos then anchorPosition=pos;return pos end
             end
         end
     end
@@ -2868,7 +2790,7 @@ do
         local closest,distance
         repeat
             local _,root=body()
-            for _,obj in ipairs(Workspace:GetDescendants())do
+            for obj in pairs(returnPortals)do
                 if obj.Name=='ReturnPortal' then
                     local ancestor=obj.Parent;local dungeon=false
                     while ancestor and ancestor~=Workspace do if ancestor.Name=='Dungeon Run'then dungeon=true end;ancestor=ancestor.Parent end
@@ -2999,10 +2921,12 @@ do
                 h.tripTargets[chestTarget]=true
                 if h.count>before then h.opened[prompt]=slot;h.openedTargets[chestTarget]=slot end
                 if not h.visualSeen[chestTarget]then
-                    h.visualSeen[chestTarget]=true;h.localCount=math.min(24,(h.localCount or 0)+1)
+                    h.visualSeen[chestTarget]=true
+                    if h.count<=before then h.localCount=math.min(24,math.max(h.localCount or 0,before)+1)
+                    else h.localCount=math.max(h.localCount or 0,h.count)end
+                    h.count=math.max(h.localCount,h.serverCount or 0);h.countSource='claim'
+                    h.opened[prompt]=slot;h.openedTargets[chestTarget]=slot
                 end
-                -- A closed/triggered prompt is an observation, not proof that the
-                -- reward was awarded. Only the server count drives totals and 24/24.
                 h.recordHistory()
                 return true
             end
@@ -3085,7 +3009,6 @@ do
     end
     function h.tick()
         if not app.alive or h.worker then return end
-        h.readNativeCount(true)
         if app.burrow.enabled then h.status='Paused — underground visibility test';return end
         if not app.config.autoFrenzy then h.status='Off';return end
         if type(game.PrivateServerId)=='string' and game.PrivateServerId~='' then h.status='Treasure Frenzy needs a public server';return end
@@ -3110,7 +3033,7 @@ do
     end
     function h.monitor()
         if not app.alive then return end
-        h.readNativeCount(false);h.tick();redraw()
+        h.tick();redraw()
         if app.alive then task.delay(1,h.monitor)end
     end
 end
@@ -4141,7 +4064,6 @@ addToggle('Settings','Auto execute after hop','autoExecuteOnHop')
 section('Frenzy','Treasure Frenzy')
 addToggle('Frenzy','Auto collect chests','autoFrenzy')
 addDropdown('Frenzy','Chest movement','frenzyMovement',{'Walk','Underground (11)'})
-addToggle('Frenzy','Dash on clear paths (Q)','frenzyDash')
 addDropdown('Frenzy','Chest collection time','frenzyTiming',{'After xx:10','Each wave'})
 local frenzyLive=addStatus('Frenzy','Chest collection','Off')
 addToggle('Frenzy','Underground visibility test (11 studs)','ManualUnderground')
@@ -4455,7 +4377,7 @@ local function refreshOverview()
     showStatus(burrowLive,app.burrow.status)
     showStatus(frenzyLive,app.frenzy.status)
     local f=app.frenzy
-    showStatus(frenzyCount,(f.serverKnown and (f.count..' / 24 confirmed by server')or'Server count unavailable')..' / '..tostring(f.localCount or 0)..' prompt receipts (estimate)')
+    showStatus(frenzyCount,tostring(f.count or 0)..' / 24 collected')
     local total,recent,unknown=f.historyTotals()
     showStatus(frenzyTotals,total..' recorded / '..recent..' in last 12h / '..unknown..' events without server count'..(f.historySaved==false and ' / Session only: file storage unavailable' or ''))
     for i,label in ipairs(frenzyHistory)do
@@ -4525,7 +4447,13 @@ do
             if not lifecycle.alive or not root.Enabled or window.minimized then return end
             local phase=os.clock()*.35
             for label in pairs(textGradients) do
-                if label.Parent then
+                local shown=label.Parent~=nil
+                local node=label
+                while shown and node and node~=root do
+                    if node:IsA('GuiObject')and not node.Visible then shown=false end
+                    node=node.Parent
+                end
+                if shown then
                     local gradient=label:FindFirstChild('OriginTextGradient')
                     if gradient then
                         gradient.Offset=Vector2.new(math.sin(phase)*.28,0)
@@ -4550,7 +4478,7 @@ local profileView={}
 local flagKeys={AO_UI_Theme='theme',AO_UI_Transparency='transparency',AO_UI_WindowW='windowW',AO_UI_WindowH='windowH',AO_UI_WindowX='windowX',AO_UI_WindowY='windowY'}
 local function syncUI()
     for key,configKey in pairs(flagKeys) do uiFlags[key]=app.config[configKey] end
-    for _,key in ipairs({'frenzyDash','frenzyMovement','frenzyTiming','autoFrenzy','rushBoons','dungeonMovement','dungeonWalk','autoRealm','realmPotion','huntCashOut','farm','bossFarm','delay','timeout','autoRealm','antiAfk','autoExecuteOnHop','pauseForRift','sequenceBossDungeon','storyDifficulty','dungeonDifficulty','dungeonPath','dungeonCashOut','dungeonTeam','dungeonReserves'}) do uiFlags[key]=app.config[key] end
+    for _,key in ipairs({'frenzyMovement','frenzyTiming','autoFrenzy','rushBoons','dungeonMovement','dungeonWalk','autoRealm','realmPotion','huntCashOut','farm','bossFarm','delay','timeout','autoRealm','antiAfk','autoExecuteOnHop','pauseForRift','sequenceBossDungeon','storyDifficulty','dungeonDifficulty','dungeonPath','dungeonCashOut','dungeonTeam','dungeonReserves'}) do uiFlags[key]=app.config[key] end
     uiFlags.DungeonCollectionRevision=app.dungeon.collection.revision..'/'..app.dungeon.collection.status
     for _,id in ipairs(hardcoreIds)do uiFlags['hardcore_'..id]=app.config['hardcore_'..id]end
     uiFlags.ManualUnderground=app.burrow.enabled
