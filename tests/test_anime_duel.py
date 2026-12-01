@@ -1965,6 +1965,14 @@ app.destroy()
 
 rush_mock='local rushCfg=(function()\nlocal u231={}\nu231.BOONS = table.freeze({\n    {\n        id = "fury",\n        name = "Battle Fury",\n        kind = "buff",\n        icon = "rbxassetid://132184544254620",\n        risk = 0,\n        dealt = 0.25,\n    },\n    {\n        id = "ironwill",\n        name = "Iron Will",\n        kind = "buff",\n        icon = "rbxassetid://73974816357267",\n        risk = 0,\n        dmg = -0.15,\n    },\n    {\n        id = "crack",\n        name = "Cracked Armor",\n        kind = "buff",\n        icon = "rbxassetid://124271745695321",\n        risk = 0,\n        hp = -0.15,\n    },\n    {\n        id = "hunter",\n        name = "Bounty Hunter",\n        kind = "risk",\n        icon = "rbxassetid://134056399095683",\n        risk = 1,\n        bounty = 0.3,\n        hp = 0.25,\n    },\n    {\n        id = "stakes",\n        name = "High Stakes",\n        kind = "risk",\n        icon = "rbxassetid://108899266718276",\n        risk = 3,\n        bounty = 0.6,\n        hp = 0.3,\n        dmg = 0.2,\n        regen = 0.02,\n    },\n    {\n        id = "slippery",\n        name = "Slippery Foes",\n        kind = "mixed",\n        icon = "rbxassetid://72959750658951",\n        risk = 1,\n        bounty = 0.35,\n        dodge = 0.1,\n        dmg = -0.1,\n    },\n    {\n        id = "glass",\n        name = "Glass Cannon",\n        kind = "mixed",\n        icon = "rbxassetid://102512499438480",\n        risk = 1,\n        dealt = 0.4,\n        dmg = 0.2,\n    },\n    {\n        id = "ambush",\n        name = "Ambush",\n        kind = "risk",\n        icon = "rbxassetid://75097395470412",\n        risk = 1,\n        bounty = 0.25,\n        first = true,\n    },\n    {\n        id = "unshakable",\n        name = "Unshakable Foes",\n        kind = "risk",\n        icon = "rbxassetid://83746243964123",\n        risk = 2,\n        bounty = 0.4,\n        immune = {"Stun"},\n    },\n    {\n        id = "berserk",\n        name = "Berserk Foes",\n        kind = "risk",\n        icon = "rbxassetid://102512499438480",\n        risk = 2,\n        bounty = 0.3,\n        dmg = 0.35,\n        hp = -0.15,\n    },\n    {\n        id = "double",\n        name = "Double or Nothing",\n        kind = "risk",\n        icon = "rbxassetid://136758769844566",\n        risk = 4,\n        bounty = 1,\n        hp = 0.6,\n        dmg = 0.35,\n    },\n    {\n        id = "scent",\n        name = "Card Scent",\n        kind = "mixed",\n        icon = "rbxassetid://83746243964123",\n        risk = 1,\n        card = 0.5,\n        hp = 0.2,\n    },\n})\nlocal u247 = {}\n\nfor i, j in u231.BOONS do\n    u247[j.id] = j\nend\n\nu231.DODGE_MAX = 0.4\nu231.WEAK_MIN = 0.4\nfunction u231.Totals(a1) -- Line: 220; upvalues: u247 (val), u231 (val)\n    local v1\n    local v2 = {\n        dealt = 1,\n        hp = 1,\n        dmg = 1,\n        dodge = 0,\n        regen = 0,\n        bounty = 1,\n        card = 1,\n        first = false,\n        risk = 0,\n        immune = {},\n    }\n\n    if typeof(a1) ~= "table" then\n        return v2\n    end\n\n    local v3 = nil\n    local v4 = nil\n\n    for i, j in a1, v3, v4 do\n        v1 = u247[j]\n\n        if v1 then\n            v2.dealt = v2.dealt + (v1.dealt or 0)\n            v2.hp = v2.hp + (v1.hp or 0)\n            v2.dmg = v2.dmg + (v1.dmg or 0)\n            v2.dodge = v2.dodge + (v1.dodge or 0)\n            v2.regen = v2.regen + (v1.regen or 0)\n            v2.bounty = v2.bounty + (v1.bounty or 0)\n            v2.card = v2.card + (v1.card or 0)\n            v2.risk = v2.risk + v1.risk\n\n            if v1.first then\n                v2.first = true\n            end\n\n            for k, n in v1.immune or {} do\n                if not table.find(v2.immune, n) then\n                    table.insert(v2.immune, n)\n                end\n            end\n        end\n    end\n\n    v2.hp = math.max(v2.hp, u231.WEAK_MIN)\n    v2.dmg = math.max(v2.dmg, u231.WEAK_MIN)\n    v2.dodge = math.clamp(v2.dodge, 0, u231.DODGE_MAX)\n\n    return v2\nend\n\nfunction u231.AutoBoon(a1, a2, a3) -- Line: 318; upvalues: u231 (val), u247 (val)\n    if typeof(a1) == "table" and #a1 ~= 0 then\n        local v1, v2, v3\n        local risk = u231.Totals(a2).risk\n        local v4 = 1\n        local v5 = (-1 / 0)\n        local v6 = nil\n        local v7 = nil\n        local v8 = a3\n\n        for i, j in a1, v6, v7 do\n            v1 = u247[j]\n\n            if v1 then\n                v2 = (v1.dealt or 0) - math.min(v1.hp or 0, 0)\n                    - math.min(v1.dmg or 0, 0)\n                v3 = if v8 == "Greedy" then\n                    (v1.bounty or 0) * 100 + v2 - v1.risk * 0.01\n                else\n                    if v8 ~= "Balanced" or not (risk + v1.risk <= 3) then\n                        v2 - v1.risk * 10\n                    else\n                        (v1.bounty or 0) * 10 + v2 - v1.risk * 0.5\n\n                if v5 < v3 then\n                    v4 = i\n                    v5 = v3\n                end\n            end\n        end\n\n        return v4\n    end\n\n    return nil\nend\n\n\nreturn u231\nend)()\nlocal module={}\nlocal function require(m)assert(m==module);return rushCfg end\nRS.FindFirstChild=function(_,name)\n if name==\'Shared\' then return {FindFirstChild=function(_,n)if n==\'BossRushConfig\' then return module end end} end\nend\nlocal re={OnClientEvent=signal()}\nlocal raw={};local rrun=nil\nlocal rcalls={};local rstarts=0;local rfights=0;local rpicks={}\nlocal nativeAuto=false\nlocal loseResponse=false;local noConfirm=false;local defeat=false\nlocal function rview()\n local run\n if rrun then run={id=rrun.Id,step=rrun.Step,wave=math.min(rrun.Step,20),phase=rrun.Phase,\n   offer=rrun.Offer,boons=rrun.Boons,earned=rrun.Earned,fighting=rrun.Fight~=nil}end\n return {run=run,marks=0,auto=nativeAuto,autoRunning=false}\nend\nlocal function rstate()re.OnClientEvent:Fire(\'State\',rview())end\nlocal rr={}\nfunction rr:InvokeServer(name,arg)\n rcalls[#rcalls+1]={name,arg,at=now}\n if name==\'Start\' then\n  assert(arg==nil);rstarts=rstarts+1\n  if rstarts==2 then env.AnimeDuelScript.stop(\'rush\');return true end\n  rrun={Id=rstarts,Step=1,Phase=\'fight\',Boons={},Earned=0};raw.Run=rrun\n  if not noConfirm then rstate()else raw={}end\n elseif name==\'Fight\' then\n  assert(arg==nil and rrun.Phase==\'fight\' and not rrun.Fight,\'no duplicate Fight\')\n  rfights=rfights+1;rrun.Fight={Id=\'rush\'..rfights};rstate()\n  schedule(.2,function()\n   local step=rrun.Step;rrun.Fight=nil;rrun.Earned=rrun.Earned+10\n   if step==21 or defeat then\n    local summary={id=rrun.Id,cleared=not defeat,wave=math.min(step,20),earned=rrun.Earned}\n    raw.Run=nil;rrun=nil;re.OnClientEvent:Fire(\'Result\',{summary=summary});rstate()\n   else\n    rrun.Step=step+1\n    if step==5 or step==10 or step==15 then rrun.Phase=\'boon\';rrun.Offer={\'double\',\'hunter\',\'fury\'} end\n    rstate()\n   end\n  end)\n elseif name==\'Boon\' then\n  assert(rrun.Phase==\'boon\' and rrun.Offer[arg]);rpicks[#rpicks+1]=arg\n  table.insert(rrun.Boons,rrun.Offer[arg]);rrun.Offer=nil;rrun.Phase=\'fight\';rstate()\n else error(\'unobserved Boss Rush action: \'..name)end\n if loseResponse then error(\'connection lost\')end\n return {ok=true}\nend\nlocal snap={InvokeServer=function()return {BossRush=raw}end}\nremotes.FindFirstChild=function(_,name)\n if name==\'BossRushAction\' then return rr elseif name==\'BossRushEvent\' then return re elseif name==\'GetSnapshot\' then return snap end\nend\n'
 
+rush_mock+=r'''
+local capturedRushInvoke=rr.InvokeServer
+function rr:InvokeServer(name,arg)
+ if name=='State'then if noConfirm and rrun then return {ok=true}end;local v=rview();v.best=0;return true,v end
+ return capturedRushInvoke(self,name,arg)
+end
+'''
+
 for policy,index in [('Safe',3),('Balanced',2),('Most Marks',1)]:
  run_case('Fast Boss Rush completes 21 fights and chooses '+policy+' boons using actual game scoring',mock+rush_mock,r'''
 local app=env.AnimeDuelScript;app.config.rushBoons='POLICY'
@@ -3571,4 +3579,64 @@ app.destroy();loadScript();app=prepareEx()
 assert(app.ex.worker and app.ex.enabled and not app.rush.enabled and not app.dungeon.enabled)
 drain();assert(exCalls==3 and not app.ex.worker,app.ex.status)
 app.destroy()
+''')
+run_case('Mobile stale saved snapshot cannot trigger Start when live State has an existing Boss Rush',mock+rush_mock+r'''
+rrun={Id=77,Step=19,Phase='fight',Boons={},Earned=0};raw.Run=rrun
+local snapshotReads=0
+snap.InvokeServer=function()snapshotReads=snapshotReads+1;return {BossRush={Wins=5}}end
+''',r'''
+local app=env.AnimeDuelScript;app.start('rush')
+schedule(.5,function()app.stop('rush')end);drain()
+assert(rstarts==0 and rfights>0 and app.rush.stateSynced,app.rush.status)
+app.destroy()
+''')
+run_case('Already-running Start rejection recovers the existing run without repeated Start attempts',mock+rush_mock+r'''
+rrun={Id=77,Step=19,Phase='fight',Boons={},Earned=0};raw.Run=rrun
+local startAttempts=0;local stateReads=0;local priorRush=rr.InvokeServer
+rr.InvokeServer=function(self,name,arg)
+ if name=='State'then
+  stateReads=stateReads+1
+  if stateReads==1 then return {marks=0,best=0}end
+  return priorRush(self,name,arg)
+ elseif name=='Start'then startAttempts=startAttempts+1;return {ok=false,reason='You already have a Boss Rush run going.'}end
+ return priorRush(self,name,arg)
+end
+''',r'''
+local app=env.AnimeDuelScript;app.start('rush');schedule(.8,function()app.stop('rush')end);drain()
+assert(startAttempts==1 and rfights>0 and not app.rush.requireExisting,app.rush.status)
+app.destroy()
+''')
+run_case('Already-running rejection followed only by idle replies waits without spamming Start',mock+rush_mock+r'''
+local startAttempts=0;local stateReads=0
+rr.InvokeServer=function(_,name)
+ if name=='State'then stateReads=stateReads+1;return {marks=0,best=0}end
+ if name=='Start'then startAttempts=startAttempts+1;return {ok=false,reason='You already have a Boss Rush run going.'}end
+ error('must wait for the actual run')
+end
+snap.InvokeServer=function()return {BossRush={}}end
+''',r'''
+local app=env.AnimeDuelScript;app.start('rush');schedule(8,function()app.stop('rush')end);drain()
+assert(startAttempts==1 and stateReads<=6 and app.rush.requireExisting)
+app.destroy()
+''')
+run_case('Mobile snapshot-only idle data never authorizes Start without live State confirmation',mock+rush_mock+r'''
+snap.InvokeServer=function()return {BossRush={}}end
+rr.InvokeServer=function(_,name)assert(name=='State');return {ok=true}end
+''',r'''
+local app=env.AnimeDuelScript;app.start('rush');schedule(5,function()app.stop('rush')end);drain()
+assert(rstarts==0 and rfights==0 and not app.rush.stateSynced)
+app.destroy()
+''')
+run_case('A later incomplete account snapshot cannot erase the synchronized active Boss Rush',mock+rush_mock+r'''
+rrun={Id=77,Step=19,Phase='fight',Boons={},Earned=0};raw.Run=rrun
+snap.InvokeServer=function()return {BossRush={Wins=9}}end
+''',r'''
+local app=env.AnimeDuelScript;app.start('rush')
+schedule(.1,function()app.refreshDungeonCollection()end)
+schedule(.3,function()
+ assert(app.rush.view and app.rush.view.run and app.rush.view.run.id==77)
+ assert(not app.rush.ended[77]and rstarts==0,'partial snapshots do not mark the run finished')
+ app.stop('rush')
+end)
+drain();app.destroy()
 ''')
