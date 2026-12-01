@@ -1850,7 +1850,7 @@ app.destroy()
 
 run_case('Compact UI contains only requested tabs and no redundant descriptions or startup toggles',mock,r'''
 local app=env.AnimeDuelScript
-local expected={Boss=true,Dungeon=true,['Boss Rush']=true,Frenzy=true,Hardcore=true,Hunt=true,Config=true,Settings=true}
+local expected={Boss=true,Dungeon=true,['Boss Rush']=true,EX=true,Frenzy=true,Hardcore=true,Hunt=true,Config=true,Settings=true}
 local nav=0;local version=false;local arrow=false
 local forbidden={['Selected targets']=true,['Attempt interval']=true,['Cycle tracking']=true,['Priorities']=true,['Team selection']=true,['Checkpoints']=true,['Auto Start saved modes']=true,['Auto reconnect']=true,['Teleport execution']=true,['Connection']=true,['Saved mode preferences']=true}
 for _,o in ipairs(objects)do
@@ -1863,7 +1863,7 @@ for _,o in ipairs(objects)do
  if o.Text=='V20' then version=true end
  if o.Name=='DropdownChevron1' then arrow=true;assert(o.ClassName=='Frame')end
 end
-assert(nav==8 and version and arrow and not app.uiError,tostring(app.uiError))
+assert(nav==9 and version and arrow and not app.uiError,tostring(app.uiError))
 app.destroy()
 ''')
 run_case('Save automatically sets Auto Load and restores all enabled supported modes without Auto Start',mock+file_mock,r'''
@@ -3448,5 +3448,127 @@ request=function(args)
 end
 app.joinLowPlayerServer();drain()
 assert(httpCalls==2 and selectedServer=='second-page')
+app.destroy()
+''')
+ex_mock=r'''
+local exEvent={OnClientEvent=signal()};local exCalls=0;local equips={};local exActive=false;local suppressExResult=false
+local exRemote={InvokeServer=function(_,action,stage)
+ assert(action=='Fight'and stage=='sun_user','captured EX Fight protocol')
+ assert(not exActive,'no duplicate EX Fight while active');exCalls=exCalls+1;exActive=true
+ if not suppressExResult then schedule(.5,function()
+  exActive=false
+  exEvent.OnClientEvent:Fire('Result',{card='sun_user',result=exCalls==2 and 'Defeat'or'Victory',paidToday=exCalls*40})
+  if exCalls>=3 then env.AnimeDuelScript.stop('ex')end
+ end)end
+ return {ok=true}
+end}
+local equipRemote={InvokeServer=function(_,slot,id)
+ assert(slot==4 and id=='sun_user_secret','captured attack slot protocol and required variant')
+ equips[#equips+1]={slot,id};return {ok=true}
+end}
+local priorFind=remotes.FindFirstChild
+remotes.FindFirstChild=function(self,name)
+ if name=='ExAction'then return exRemote elseif name=='ExEvent'then return exEvent elseif name=='SetAttackSlot'then return equipRemote end
+ return priorFind and priorFind(self,name)
+end
+local function prepareEx()
+ local app=env.AnimeDuelScript;app.config.exStage='sun_user'
+ local c=app.dungeon.collection;c.ready=true;c.cards={sun_user={damage=10,health=10},sun_user_secret={damage=100,health=100}}
+ c.definitions={sun_user={},sun_user_secret={BaseId='sun_user'}}
+ return app
+end
+'''
+run_case('Auto EX equips the required strongest owned variant in slot 4, repeats confirmed fights and tracks win/loss',mock+ex_mock,r'''
+local app=prepareEx();app.start('ex');drain()
+assert(exCalls==3 and #equips==1 and app.ex.wins==2 and app.ex.losses==1,app.ex.status)
+assert(not app.ex.enabled and not app.ex.worker and app.ex.status=='Stopped',app.ex.status)
+assert(not app.enabled and not app.dungeon.enabled and not app.rush.enabled)
+app.destroy()
+''')
+run_case('EX acceptance without a completion event stops on timeout and never replays the accepted Fight',mock+ex_mock,r'''
+local app=prepareEx();suppressExResult=true;app.config.timeout=1
+app.start('ex');drain()
+assert(exCalls==1 and app.ex.lastError:find('completion not confirmed',1,true))
+app.start('ex');drain();assert(exCalls==1,'an unresolved pending fight survives Stop/Start')
+app.destroy()
+''')
+run_case('EX missing required card waits without spamming equips or Fight',mock+ex_mock,r'''
+local app=prepareEx();app.dungeon.collection.cards={}
+app.start('ex');schedule(2,function()assert(exCalls==0 and #equips==0);app.stop('ex')end);drain()
+assert(not app.ex.worker);app.destroy()
+''')
+run_case('EX equip rejection sends no Fight',mock+ex_mock,r'''
+local app=prepareEx();equipRemote.InvokeServer=function()return {ok=false,reason='Slot locked'}end
+app.start('ex');drain()
+assert(exCalls==0 and app.ex.lastError:find('Slot locked',1,true));app.destroy()
+''')
+run_case('Lost EX Fight response is not replayed',mock+ex_mock,r'''
+local app=prepareEx();exRemote.InvokeServer=function()exCalls=exCalls+1;error('network interrupted')end
+app.start('ex');drain()
+assert(exCalls==1 and app.ex.pending and app.ex.lastError:find('response lost',1,true))
+app.destroy()
+''')
+run_case('Stopping EX leaves Dungeon and Boss Rush enabled and waits for its current battle',mock+ex_mock,r'''
+local app=prepareEx();app.dungeon.enabled=true;app.rush.enabled=true
+app.start('ex');schedule(.2,function()app.stop('ex');assert(app.dungeon.enabled and app.rush.enabled)end);drain()
+assert(exCalls==1 and not app.ex.worker and app.dungeon.enabled and app.rush.enabled)
+app.destroy()
+''')
+run_case('EX waits for a free battle slot without touching equipped cards',mock+ex_mock,r'''
+local app=prepareEx();app.priority.battles={other={lane=1,mode='bossrush'}}
+app.start('ex')
+schedule(.3,function()assert(exCalls==0 and #equips==0)end)
+schedule(.5,function()app.priority.battles={}end)
+schedule(.8,function()assert(exCalls==1);app.stop('ex')end)
+drain();app.destroy()
+''')
+run_case('EX waits at the confirmed daily cap and resumes after the server UTC reset',mock+ex_mock,r'''
+local app=prepareEx();local serverTime=1
+Workspace.GetServerTimeNow=function()return serverTime end
+app.ex.paid=600;app.ex.cap=600;app.ex.firsts.sun_user=true;app.ex.resetAt=100
+app.start('ex')
+schedule(.5,function()assert(exCalls==0);serverTime=101 end)
+drain();assert(exCalls==3,app.ex.status);app.destroy()
+''')
+run_case('EX stage, automatic slot 4 equipment and daily cap options persist in profiles',mock+file_mock,r'''
+local app=env.AnimeDuelScript
+app.config.exStage='sun_user';app.config.exAutoEquip=false;app.config.exStopAtCap=false
+assert(app.saveProfile('ExSetup'))
+app.config.exStage='flame_captain';app.config.exAutoEquip=true;app.config.exStopAtCap=true
+assert(app.loadProfile('ExSetup'))
+assert(app.config.exStage=='sun_user'and not app.config.exAutoEquip and not app.config.exStopAtCap)
+app.destroy()
+''')
+ex_battle_mock=ex_mock+r'''
+local bs={OnClientEvent=signal()};local be={OnClientEvent=signal()}
+local exFind=remotes.FindFirstChild
+remotes.FindFirstChild=function(self,name)
+ if name=='BattleState'then return bs elseif name=='BattleEvent'then return be end
+ return exFind(self,name)
+end
+exRemote.InvokeServer=function(_,action,stage)
+ assert(action=='Fight'and stage=='sun_user'and not exActive)
+ exActive=true;exCalls=exCalls+1
+ local id='ex-'..exCalls
+ bs.OnClientEvent:Fire({active=true,mode='ex',battleId=id,lane=1})
+ schedule(.5,function()
+  exActive=false
+  bs.OnClientEvent:Fire({active=false,lane=1})
+  exEvent.OnClientEvent:Fire('Result',{card='sun_user',result='Victory',paidToday=exCalls*40})
+  if exCalls==3 then env.AnimeDuelScript.stop('ex')end
+ end)
+ return {ok=true}
+end
+'''
+run_case('EX completion follows its battle lane even when the closing BattleState omits the ID',mock+ex_battle_mock,r'''
+local app=prepareEx();app.start('ex');drain()
+assert(exCalls==3 and app.ex.wins==3 and not app.ex.busy and not app.ex.worker,app.ex.status)
+app.destroy()
+''')
+run_case('Saved enabled EX mode auto-loads and runs without turning Dungeon or Boss Rush on',mock+file_mock+ex_mock,r'''
+local app=prepareEx();app.ex.enabled=true;assert(app.saveProfile('AutoEX'))
+app.destroy();loadScript();app=prepareEx()
+assert(app.ex.worker and app.ex.enabled and not app.rush.enabled and not app.dungeon.enabled)
+drain();assert(exCalls==3 and not app.ex.worker,app.ex.status)
 app.destroy()
 ''')
