@@ -1491,7 +1491,7 @@ for _,o in ipairs(objects)do
  assert(o.Text~='START DUNGEON' and o.Text~='STOP DUNGEON')
  if o.Text=='Auto Dungeon' then label=o end
 end
-assert(label and label.Font==Enum.Font.BuilderSansBold and label.TextSize==15)
+assert(label and label.Font==Enum.Font.BuilderSansBold and label.TextSize==13)
 app.destroy()
 ''')
 run_case('Boss and Dungeon preferences both survive profile recreation and Auto Start restores both',mock+file_mock+dungeon_mock+priority_mock,r'''
@@ -1520,7 +1520,7 @@ local app=env.AnimeDuelScript;local selected=0
 for _,o in ipairs(objects)do
  assert(o.Text~='START BOSS' and o.Text~='STOP BOSS' and o.Text~='START DUNGEON' and o.Text~='STOP DUNGEON')
  if o.Name:match('^Nav') and o.ClassName=='TextButton' then
-  assert(o.TextSize==15 and o:FindFirstChild('SelectedMarker'))
+  assert(o.TextSize==12 and o:FindFirstChild('SelectedMarker'))
   if o:FindFirstChild('SelectedMarker').Visible then selected=selected+1 end
  end
 end
@@ -1846,7 +1846,8 @@ local forbidden={['Selected targets']=true,['Attempt interval']=true,['Cycle tra
 for _,o in ipairs(objects)do
  if o.Name:match('^Nav') and o.ClassName=='TextButton'then
   nav=nav+1;assert(expected[o.Text],o.Text)
-  local marker=o:FindFirstChild('SelectedMarker');assert(marker and marker.Position.X.Offset==14 and marker.Size.X.Offset==6,'selected dot has its own padding, clear of the text')
+  local marker=o:FindFirstChild('SelectedMarker');local padding=o:FindFirstChild('UIPadding')
+  assert(marker and padding and marker.Position.X.Offset+padding.PaddingLeft.Offset==10 and marker.Size.X.Offset==6,'selected dot stays before the padded text')
  end
  assert(not forbidden[o.Text],o.Text)
  if type(o.Text)=='string'then assert(not o.Text:find('▾',1,true) and not o.Text:find('NATIVE EDITION',1,true))end
@@ -3763,7 +3764,7 @@ for _,dims in ipairs({{390,844},{844,390},{320,568},{1280,720}})do
  assert(window.Position.X.Offset+w<=dims[1]and window.Position.Y.Offset+h<=dims[2])
  for _,obj in ipairs(objects)do if obj.Parent and obj.Text=='ANIME DUEL'then
   local titleRight=obj.Position.X.Offset+window.Size.X.Offset*obj.Size.X.Scale+obj.Size.X.Offset
-  assert(titleRight<=window.Size.X.Offset-125-8,'header reserves space for the Size shortcut')
+  assert(titleRight<=window.Size.X.Offset-114-8,'header reserves space for the Size shortcut')
  end end
 end
 assert(app.config.windowW==805 and app.config.windowH==565,'rotation never overwrites desktop dimensions')
@@ -3794,7 +3795,7 @@ named('DeselectAllOptions').Activated:Fire();assert(#app.selectedExStages()==0 a
 named('DeselectAllOptions').Activated:Fire();assert(#app.selectedExStages()==0)
 assert(not app.ex.worker and not app.ex.enabled and #calls==0)
 named('CloseDropdown').Activated:Fire();named('WindowSizeButton').Activated:Fire()
-assert(not toolbar.Visible and named('DropdownOptions').Position.Y.Offset==50,'bulk toolbar only belongs to multi-selects')
+assert(not toolbar.Visible and named('DropdownOptions').Position.Y.Offset==42,'bulk toolbar only belongs to multi-selects')
 app.destroy()
 ''')
 run_case('Story Boss bulk selection updates config without starting any mode',mock+size_ui_helpers,r'''
@@ -3807,5 +3808,135 @@ assert(n>=8)
 named('DeselectAllOptions').Activated:Fire()
 for key,value in pairs(app.config)do if key:match('^story_')then assert(value==false,key)end end
 assert(not app.story.worker and not app.story.enabled and #calls==0)
+app.destroy()
+''')
+run_case('Dense inline rows keep labels and all control types separate across themes and mobile viewports',mock+size_ui_helpers+r'''
+UIS.TouchEnabled=true
+''',r'''
+local app=env.AnimeDuelScript
+local function rowFor(label)
+ for _,obj in ipairs(objects)do if obj.Parent and obj.Name=='OptionLabel'and obj.Text==label then return obj.Parent end end
+ error('missing option row '..label)
+end
+local function theme(value)
+ local r=rowFor('Theme')
+ for _,obj in ipairs(r:GetChildren())do if obj:IsA('GuiButton')then obj.Activated:Fire();break end end
+ for _,obj in ipairs(objects)do if obj.Parent and obj:GetAttribute('ChoiceLabel')==value then obj.Activated:Fire();return end end
+ error('missing theme '..value)
+end
+for _,palette in ipairs({'Midnight','Ocean','Violet','Emerald','Rose','Light'})do
+ theme(palette);assert(app.config.theme==palette)
+ for _,view in ipairs({{390,844},{320,568},{844,390}})do
+  Workspace.CurrentCamera.ViewportSize=Vector2.new(view[1],view[2]);Workspace.CurrentCamera:GetPropertyChangedSignal('ViewportSize'):Fire()
+  local win=named('Window');local compact=view[1]<680
+  local rowWidth=win.Size.X.Offset-(compact and 22 or 165)
+  local controlTypes={toggle=false,choice=false,action=false,input=false}
+  for _,r in ipairs(objects)do if r.Parent and r.Name=='OptionRow'and r.Size.Y.Offset==44 then
+   local label=r:FindFirstChild('OptionLabel')
+   assert(label and label.TextWrapped and label.TextSize<=13)
+   for _,control in ipairs(r:GetChildren())do if control:IsA('GuiButton')or control:IsA('TextBox')then
+    local left=rowWidth*control.Position.X.Scale+control.Position.X.Offset
+    local top=44*control.Position.Y.Scale+control.Position.Y.Offset
+    local width=rowWidth*control.Size.X.Scale+control.Size.X.Offset
+    local height=44*control.Size.Y.Scale+control.Size.Y.Offset
+    local labelRight=label.Position.X.Offset+rowWidth*label.Size.X.Scale+label.Size.X.Offset
+    assert(left>=0 and left+width<=rowWidth+.001,'horizontal control bounds '..label.Text)
+    assert(top>=0 and top+height<=44,'vertical control bounds '..label.Text)
+    assert(labelRight<=left-8,'label/control overlap '..label.Text)
+    if control:FindFirstChild('ToggleTrack')then controlTypes.toggle=true;assert(width==48 and height==36)
+    elseif control:IsA('TextBox')then controlTypes.input=true;assert(height==28)
+    elseif control.Name=='StoryBossSelection'then controlTypes.action=true;assert(height==28)
+    elseif label.Text=='Difficulty'then controlTypes.choice=true;assert(height==28)end
+   end end
+  end end
+  for kind,present in pairs(controlTypes)do assert(present,'missing test coverage '..kind)end
+  local body=named('WindowBody');assert(body.Position.Y.Offset==(compact and 80 or 44))
+ end
+end
+assert(#calls==0 and not app.worker and not app.dungeon.worker and not app.rush.worker)
+app.destroy()
+''')
+
+run_case('Dense header and minimize use the same 44 pixel height before and after rotation',mock+size_ui_helpers+r'''
+UIS.TouchEnabled=true
+''',r'''
+local app=env.AnimeDuelScript;local header=named('WindowHeader');local win=named('Window')
+local minimize
+for _,obj in ipairs(header:GetChildren())do if obj:IsA('TextButton')and obj.Text=='—'then minimize=obj;break end end
+assert(minimize and header.Size.Y.Offset==44)
+for _,view in ipairs({{390,844},{320,568},{844,390},{1280,720}})do
+ Workspace.CurrentCamera.ViewportSize=Vector2.new(view[1],view[2]);Workspace.CurrentCamera:GetPropertyChangedSignal('ViewportSize'):Fire()
+ minimize.MouseButton1Click:Fire()
+ assert(win.Size.Y.Offset==44 and not named('WindowBody').Visible and not named('Sidebar').Visible,'minimized header')
+ Workspace.CurrentCamera:GetPropertyChangedSignal('ViewportSize'):Fire()
+ assert(win.Size.Y.Offset==44,'rotation preserves minimized height')
+ minimize.MouseButton1Click:Fire()
+ assert(win.Size.Y.Offset>44 and named('WindowBody').Visible and named('Sidebar').Visible,'restore content')
+ assert(header.Size.Y.Offset==44)
+end
+app.destroy()
+''')
+
+run_case('Dense card grids recalculate exact panel heights on collection changes and cached rotation',mock+collection_mock+size_ui_helpers+r'''
+UIS.TouchEnabled=true
+''',r'''
+drain()
+local app=env.AnimeDuelScript
+local function layout(parent)
+ for _,child in ipairs(parent:GetChildren())do if child.ClassName=='UIGridLayout'then return child end end
+ error('missing card grid')
+end
+local function panelHeight(count,columns)
+ local rows=math.ceil(count/columns)
+ return rows*88+math.max(0,rows-1)*6
+end
+for _,count in ipairs({1,2,3,7,12})do
+ for i=1,20 do owned['card_'..i]=i<=count and i or 0 end
+ app.refreshDungeonCollection();drain()
+ for _,view in ipairs({{390,844},{320,568},{844,390},{390,844}})do
+  local revision=app.dungeon.collection.revision
+  Workspace.CurrentCamera.ViewportSize=Vector2.new(view[1],view[2]);Workspace.CurrentCamera:GetPropertyChangedSignal('ViewportSize'):Fire()
+  assert(app.dungeon.collection.revision==revision,'rotation does not invalidate inventory cache')
+  local width=named('Window').Size.X.Offset-(view[1]<680 and 22 or 165)
+  local columns=width>=330 and 3 or 2
+  local cards=named('DungeonOwnedCards');local team=named('DungeonTeamSlots')
+  for _,parent in ipairs({cards,team})do
+   local grid=layout(parent)
+   assert(grid.FillDirectionMaxCells==columns and math.abs(grid.CellSize.X.Scale-1/columns)<.001)
+   assert(grid.CellSize.Y.Offset==88 and grid.CellPadding.X.Offset==6 and grid.CellPadding.Y.Offset==6)
+  end
+  assert(cards.Size.Y.Offset==panelHeight(count,columns),'owned panel extent')
+  assert(team.Size.Y.Offset==panelHeight(6,columns),'six team slots extent')
+  local visible=0
+  for i=1,12 do if named('DungeonOwnedCard'..i).Visible then visible=visible+1 end end
+  assert(visible==count)
+  assert(named('DungeonSlot1'):FindFirstChild('CardName').TextSize==11,'refresh cannot enlarge slot names')
+ end
+end
+app.destroy()
+''')
+
+run_case('Dense status rows use bounded width and offset height children for automatic text growth',mock+size_ui_helpers,r'''
+local app=env.AnimeDuelScript;local count=0
+for _,view in ipairs({{390,844},{320,568},{844,390},{1280,720}})do
+ Workspace.CurrentCamera.ViewportSize=Vector2.new(view[1],view[2]);Workspace.CurrentCamera:GetPropertyChangedSignal('ViewportSize'):Fire()
+ for _,r in ipairs(objects)do if r.Parent and r.Name=='OptionRow'and r.AutomaticSize==Enum.AutomaticSize.Y then
+  count=count+1;assert(r.Size.Y.Scale==0 and r.Size.Y.Offset==58,'status minimum height')
+  local body
+  for _,child in ipairs(r:GetChildren())do
+   if child:IsA('TextLabel')and child.AutomaticSize==Enum.AutomaticSize.Y then body=child end
+   if child:IsA('GuiObject')and child.Visible then
+    assert(child.Size.Y.Scale==0,'visible child must not form an automatic-height cycle')
+    assert(child.Position.Y.Scale==0,'offset vertical placement')
+   end
+  end
+  assert(body and body.TextWrapped and body.TextTruncate==Enum.TextTruncate.None)
+  assert(body.Size.X.Scale==1 and body.Size.X.Offset==-20 and body.Size.Y.Offset==0)
+  assert(body.Position.Y.Offset==27 and body.TextSize==12)
+  body.Text='A long server reason that wraps across many lines. '..string.rep('waiting for confirmation ',20)
+  assert(body.AutomaticSize==Enum.AutomaticSize.Y,'text changes retain automatic sizing')
+ end end
+end
+assert(count>40,'all status row variants are covered')
 app.destroy()
 ''')
