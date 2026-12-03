@@ -829,7 +829,7 @@ for _,obj in ipairs(objects)do
  if obj.Name=='OriginTextGradient' then gradient=obj end
  if obj.ClassName=='TextButton' and obj.Text=='START DRAFT' then action=obj end
 end
-assert(sidebar and window.ClassName=='CanvasGroup' and slider and gradient,'exact Online library components')
+assert(sidebar and window.ClassName=='Frame' and slider and gradient,'exact Online library components')
 assert(action.Position.X.Scale==0 and action.Size.X.Scale==.64,'paired primary action placement')
 assert(action.Parent.Size.Y.Offset==49,'reference compact row height')
 Workspace.CurrentCamera.ViewportSize=Vector2.new(390,844)
@@ -2039,6 +2039,7 @@ local result={summary={id=7,cleared=true,wave=20,seconds=54.32,earned=1168}}
 re.OnClientEvent:Fire('Result',result);re.OnClientEvent:Fire('Result',result)
 assert(#app.rush.history==1 and app.rush.history[1].seconds==54.32)
 assert(app.rush.history[1].cleared and app.rush.history[1].earned==1168)
+for _,o in ipairs(objects)do if o.Name=='NavBoss Rush'then o.MouseButton1Click:Fire()end end
 local found=false
 for _,o in ipairs(objects)do if type(o.Text)=='string' and o.Text:find('CLEAR / 0m 54.3s',1,true)then found=true end end
 assert(found,'history duration rendered in Boss Rush tab')
@@ -3731,20 +3732,19 @@ chooseSize('Auto');assert(app.config.windowScale==0 and zoom.Scale==1)
 assert(#calls==0 and not app.worker and not app.rush.worker and not app.dungeon.worker)
 app.destroy()
 ''')
-run_case('Mobile Auto is smaller and the size popup and touch shortcut remain unscaled',mock+size_ui_helpers+r'''
+run_case('Mobile Auto is smaller and the size popup remains unscaled without a floating Size shortcut',mock+size_ui_helpers+r'''
 UIS.TouchEnabled=true;Workspace.CurrentCamera.ViewportSize=Vector2.new(390,844)
 ''',r'''
 local app=env.AnimeDuelScript;local window=named('Window');local zoom=window:FindFirstChild('UIScale')
 assert(math.abs(zoom.Scale-.8)<.001)
 assert(window.Size.X.Offset*zoom.Scale<374)
 chooseSize('Small (65%)');assert(math.abs(zoom.Scale-.65)<.001)
-local touch=named('TouchWindowSize');assert(touch.Size.X.Offset==46 and touch.Size.Y.Offset==40 and not touch:IsDescendantOf(window))
-named('TouchWindowToggle').MouseButton1Click:Fire();assert(app.Root.Enabled,'hide animation has not disabled root yet')
+local touch=named('TouchWindowToggle');assert(touch.Size.X.Offset==46 and touch.Size.Y.Offset==40 and not touch:IsDescendantOf(window))
+for _,obj in ipairs(objects)do assert(obj.Name~='TouchWindowSize','only the UI toggle floats on mobile')end
+touch.MouseButton1Click:Fire();assert(app.Root.Enabled,'hide animation has not disabled root yet')
 local delayedHide=maintenance[#maintenance]
-touch.Activated:Fire();assert(app.Root.Enabled and named('DropdownMenu').Visible)
-delayedHide();assert(app.Root.Enabled,'Size cancels a pending hide animation')
-named('CloseDropdown').Activated:Fire()
-app.Root.Enabled=false;touch.Activated:Fire();assert(app.Root.Enabled and named('DropdownMenu').Visible)
+touch.MouseButton1Click:Fire();delayedHide();assert(app.Root.Enabled,'the UI toggle can reopen during a pending hide')
+named('WindowSizeButton').Activated:Fire();assert(named('DropdownMenu').Visible)
 local popup=named('DropdownMenu');assert(popup.Parent==app.Root and not popup:IsDescendantOf(window))
 for _,obj in ipairs(objects)do if obj.Parent and obj:GetAttribute('ChoiceLabel')=='Large (100%)'then
  assert(obj.Size.Y.Offset==44,'finger-size option independent of main zoom');obj.Activated:Fire();break
@@ -3938,5 +3938,230 @@ for _,view in ipairs({{390,844},{320,568},{844,390},{1280,720}})do
  end end
 end
 assert(count>40,'all status row variants are covered')
+app.destroy()
+''')
+
+run_case('Hop server selects a low-population candidate using server ping estimates without starting automatically',mock+hop_mock,r'''
+local app=env.AnimeDuelScript
+response={data={{id='current',playing=0,maxPlayers=20,ping=1},{id='full',playing=1,maxPlayers=1,ping=1},
+ {id='quiet',playing=1,maxPlayers=20,ping=120},{id='nearby',playing=3,maxPlayers=20,ping=35},
+ {id='crowded',playing=12,maxPlayers=20,ping=2},{id='unknown',playing=0,maxPlayers=20,ping=0},
+ {id='invalid',playing=0,maxPlayers=math.huge,ping=1}}}
+assert(not selectedServer and httpCalls==0)
+assert(app.hopServer()and not app.hopServer()and not app.joinLowPlayerServer());drain()
+assert(selectedServer=='nearby'and httpCalls==1)
+assert(app.serverHop.status:find('estimate',1,true)or app.serverHop.status:find('compare after joining',1,true))
+TeleportService.TeleportInitFailed:Fire(player,'Failure','unavailable')
+assert(not app.serverHop.busy and not app.serverHop.pending)
+app.destroy()
+''')
+run_case('Hop server falls back honestly when ping is unavailable and remembers recent choices across reloads',mock+file_mock+hop_mock,r'''
+local app=env.AnimeDuelScript
+app.hopServer();drain();assert(selectedServer=='quiet')
+assert(app.serverHop.status:find('ping unavailable',1,true))
+assert(files['AnimeDuelScript/42/servers.json'])
+app.destroy();loadScript();app=env.AnimeDuelScript
+response={data={{id='quiet',playing=0,maxPlayers=20,ping=1},{id='fresh',playing=3,maxPlayers=20,ping=80}}}
+app.hopServer();drain();assert(selectedServer=='fresh','recent server is avoided across script executions')
+app.destroy()
+''')
+run_case('Hop server exhaustion revisits the oldest eligible server rather than locking out or rejoining the current server',mock+file_mock+hop_mock+r'''
+files['AnimeDuelScript/42/servers.json']=HttpService:JSONEncode({place=game.PlaceId,ids={'recent','old'}})
+''',r'''
+local app=env.AnimeDuelScript
+response={data={{id='current',playing=0,maxPlayers=20},{id='recent',playing=0,maxPlayers=20,ping=1},{id='old',playing=1,maxPlayers=20,ping=50}}}
+app.hopServer();drain();assert(selectedServer=='old')
+app.destroy()
+''')
+run_case('Hop server pagination is bounded and HTTP failures or unload never cause fallback teleports',mock+hop_mock,r'''
+local app=env.AnimeDuelScript
+function HttpService:UrlEncode(s)return s end
+request=function(args)
+ httpCalls=httpCalls+1
+ return {StatusCode=200,Body=HttpService:JSONEncode({data={{id='current',playing=0,maxPlayers=20}},nextPageCursor='page'..httpCalls})}
+end
+app.hopServer();drain();assert(httpCalls==3 and not selectedServer and not app.serverHop.busy)
+request=function()return {StatusCode=429,Body='limited'}end
+app.hopServer();drain();assert(not selectedServer and not app.serverHop.busy and app.serverHop.status:find('429',1,true))
+request=function()
+ app.destroy()
+ return {StatusCode=200,Body=HttpService:JSONEncode({data={{id='quiet',playing=1,maxPlayers=20}}})}
+end
+app.hopServer();drain();assert(not selectedServer and not app.serverHop.busy and not app.serverHop.pending)
+''')
+run_case('An older hop timeout cannot clear a newer request to the same server',mock+hop_mock,r'''
+local app=env.AnimeDuelScript
+response={data={{id='quiet',playing=1,maxPlayers=20}}}
+app.hopServer();drain();local oldTimeout=maintenance[#maintenance]
+TeleportService.TeleportInitFailed:Fire(player,'Failure','retry')
+app.hopServer();drain();assert(app.serverHop.busy and app.serverHop.pending=='quiet')
+oldTimeout();assert(app.serverHop.busy and app.serverHop.pending=='quiet','old timer is scoped to its request')
+app.destroy()
+''')
+
+run_case('Strong Boost hides world draw calls locally while preserving chest interaction, rigs and restore',mock+graphics_mock+r'''
+part.LocalTransparencyModifier=0;part.CanTouch=true;part.CanQuery=true
+local chestPrompt={Enabled=true,Parent=part}
+local worldLight={Name='Lamp',ClassName='PointLight',Parent=Workspace,Enabled=true,IsA=function()return false end}
+local worldSign={Name='Sign',ClassName='BillboardGui',Parent=Workspace,Enabled=true,IsA=function()return false end}
+local npcAura={Name='Aura',ClassName='ParticleEmitter',Parent=nested,Enabled=true,IsA=function()return false end}
+Workspace.GetDescendants=function()return {part,smoke,npcPart,worldLight,worldSign,npcAura}end
+''',r'''
+local app=env.AnimeDuelScript
+app.config.boostFps=true;app.applyPerformance();drain()
+assert(part.LocalTransparencyModifier==1 and part.Transparency==0,'hide world rendering only on this client')
+assert(part.CanCollide and part.CanTouch and part.CanQuery and chestPrompt.Enabled,'chest collision/query/prompt data is preserved')
+assert(npcPart.Material=='Original'and npcAura.Enabled,'humanoid rigs and their visible contents stay intact')
+assert(not worldLight.Enabled and not worldSign.Enabled,'world lighting and signs stop drawing')
+app.config.boostFps=false;app.applyPerformance()
+assert(part.LocalTransparencyModifier==0 and worldLight.Enabled and worldSign.Enabled)
+assert(next(app.graphics.queue)==nil and next(app.graphics.queued)==nil and not app.graphics.worker)
+app.destroy()
+''')
+
+run_case('Boost rejects irrelevant streaming objects before ancestor scans and releases processed and removed references',mock+graphics_mock+r'''
+local scans=0;local classChecks=0
+Workspace.GetDescendants=function()scans=scans+1;return {}end
+''',r'''
+local app=env.AnimeDuelScript
+app.config.boostFps=true;app.applyPerformance();drain()
+local before=#pending
+for i=1,1000 do
+ local irrelevant={ClassName='Folder',Parent=Workspace,IsA=function(_,kind)
+  if kind=='BasePart'then classChecks=classChecks+1 end;assert(kind~='Model','irrelevant nodes must not walk ancestors');return false
+ end}
+ Workspace.DescendantAdded:Fire(irrelevant)
+end
+assert(classChecks==1000 and #pending==before and not app.graphics.worker,'irrelevant values/folders spawn no graphics workers')
+local items={}
+for i=1,130 do
+ local item={ClassName='Part',Parent=Workspace,LocalTransparencyModifier=0,CastShadow=true,Material='Original',Reflectance=0,IsA=part.IsA}
+ items[i]=item;Workspace.DescendantAdded:Fire(item)
+end
+assert(#pending==before+1,'one queued worker for the whole streaming burst')
+local removed=items[1];local index=app.graphics.queued[removed]
+Workspace.DescendantRemoving:Fire(removed);removed.Parent=nil
+assert(index and not app.graphics.queue[index]and not app.graphics.queued[removed],'removal releases pending strong references')
+drain()
+assert(items[2].LocalTransparencyModifier==1 and removed.LocalTransparencyModifier==0)
+assert(scans==1,'streamed updates never rescan the map')
+assert(next(app.graphics.queue)==nil and next(app.graphics.kinds)==nil and next(app.graphics.queued)==nil,'processed queue is empty')
+app.config.boostFps=false;app.applyPerformance();assert(items[2].LocalTransparencyModifier==0)
+app.destroy()
+''')
+
+run_case('Boost bounds each graphics batch and cancels a deferred scan when disabled before it starts',mock+graphics_mock+r'''
+local frameWrites={};local mapParts={}
+for i=1,257 do
+ local values={ClassName='Part',Parent=Workspace,LocalTransparencyModifier=0,CastShadow=true,Material='Original',Reflectance=.5,IsA=part.IsA}
+ mapParts[i]=setmetatable({}, {__index=values,__newindex=function(_,key,value)
+  if key=='LocalTransparencyModifier'and value==1 then frameWrites[now]=(frameWrites[now]or 0)+1 end
+  values[key]=value
+ end})
+end
+Workspace.GetDescendants=function()return table.clone(mapParts)end
+''',r'''
+local app=env.AnimeDuelScript
+app.config.boostFps=true;app.applyPerformance()
+app.config.boostFps=false;app.applyPerformance();drain()
+assert(lighting.GlobalShadows and next(frameWrites)==nil,'cancelled scan cannot change lighting after restore')
+app.config.boostFps=true;app.applyPerformance();drain()
+local total,batches=0,0
+for _,writes in pairs(frameWrites)do assert(writes<=64,'a graphics batch may not exceed 64 world parts');total=total+writes;batches=batches+1 end
+assert(total==257 and batches>=5,'large maps spread property edits over several frames')
+app.config.boostFps=false;app.applyPerformance()
+for _,obj in ipairs(mapParts)do assert(obj.LocalTransparencyModifier==0)end
+app.destroy()
+''')
+
+run_case('Only the mobile UI toggle floats and Hop is directly below Rejoin without starting automation',mock+size_ui_helpers+r'''
+UIS.TouchEnabled=true
+''',r'''
+local app=env.AnimeDuelScript;local toggle=named('TouchWindowToggle');local floating=0
+for _,obj in ipairs(toggle.Parent:GetChildren())do if obj:IsA('GuiButton')then floating=floating+1 end end
+assert(floating==1 and named('WindowSizeButton')and named('WindowSizePreset'))
+assert(named('Window').ClassName=='Frame','UI does not allocate an off-screen CanvasGroup surface')
+local rejoin,hop
+for _,obj in ipairs(objects)do if obj.Name=='OptionLabel'then
+ if obj.Text=='Rejoin same server'then rejoin=obj.Parent elseif obj.Text=='Hop server'then hop=obj.Parent end
+end end
+assert(rejoin and hop and hop.LayoutOrder==rejoin.LayoutOrder+1)
+local hops=0;app.hopServer=function()hops=hops+1 end
+for _,obj in ipairs(hop:GetChildren())do if obj:IsA('GuiButton')then obj.MouseButton1Click:Fire()end end
+assert(hops==1 and #calls==0 and not app.dungeon.enabled)
+app.destroy()
+''')
+
+run_case('Hidden tabs perform no history or slot calculations and switching tabs renders the latest state',mock+size_ui_helpers,r'''
+local app=env.AnimeDuelScript
+local totals,slots=0,0
+local oldTotals,oldSlots=app.frenzy.historyTotals,app.battleSlots
+app.frenzy.historyTotals=function(...)totals=totals+1;return oldTotals(...)end
+app.battleSlots=function(...)slots=slots+1;return oldSlots(...)end
+app.ex.status='Changed in the background'
+for i=1,1000 do app.ui.Refresh()end
+assert(totals==0 and slots==0,'Boss tab never formats hidden Frenzy history or Dungeon slots')
+named('NavEX').MouseButton1Click:Fire()
+local shown=false
+for _,obj in ipairs(objects)do if obj.Parent and obj.Text==app.ex.status then shown=true end end
+assert(shown,'tab switch immediately renders background state')
+named('NavFrenzy').MouseButton1Click:Fire();assert(totals==1)
+named('NavDungeon').MouseButton1Click:Fire();assert(slots==0,'Dungeon overview does not compute settings-only data')
+named('DungeonNavSettings').Activated:Fire();assert(slots==1)
+assert(#calls==0)
+app.destroy()
+''')
+
+run_case('Repeated battle state packets retain metadata without repainting and still close the correct lane',mock+slots_mock,r'''
+local app=env.AnimeDuelScript
+local paints=0;local repaint=app.ui.Repaint
+app.ui.Repaint=function(...)paints=paints+1;return repaint(...)end
+local packet={active=true,battleId='stable-battle',lane=2,mode='rift'}
+bs.OnClientEvent:Fire(packet)
+local record=app.priority.battles['stable-battle'];assert(record and record.rift and paints==1)
+for i=1,1000 do now=i/1000;bs.OnClientEvent:Fire(packet)end
+assert(paints==1 and app.priority.battles['stable-battle']==record,'identical progress does not allocate/repaint metadata')
+assert(app.priority.riftProgressAt==now,'Rift progress lease still updates')
+be.OnClientEvent:Fire({type='BattleEnd',battleId='stable-battle'})
+assert(not app.priority.battles['stable-battle']and paints==2)
+be.OnClientEvent:Fire({type='BattleEnd',battleId='stable-battle'});assert(paints==2)
+app.destroy()
+''')
+run_case('Frenzy event index collects24chests without scanning the map again for each target',mock+frenzy_mock+r'''
+local scanCount=0;local originalScan=Workspace.GetDescendants
+Workspace.GetDescendants=function()scanCount=scanCount+1;return originalScan()end
+''',r'''
+drain()
+local app=env.AnimeDuelScript;app.config.autoFrenzy=true;shift=600
+task.spawn(app.frenzy.tick);drain()
+assert(holds==24 and app.frenzy.count==24,app.frenzy.status)
+assert(scanCount<=2,'24normalclaims must not trigger24worldscans: '..scanCount)
+app.destroy()
+''')
+
+run_case('Frenzy missed streaming events recover with world scans spaced at least5seconds apart',mock+missed_chest_event_mock+r'''
+local scanTimes={};local scanMissing=Workspace.GetDescendants
+Workspace.GetDescendants=function()scanTimes[#scanTimes+1]=now;return scanMissing()end
+''',r'''
+local app=env.AnimeDuelScript;app.config.autoFrenzy=true;app.config.frenzyTiming='Each wave'
+task.spawn(app.frenzy.tick);drain()
+assert(record.Count==8 and app.frenzy.count==8,app.frenzy.status)
+assert(#scanTimes>=2 and #scanTimes<=3,'bounded missed-event recovery')
+for i=2,#scanTimes do assert(scanTimes[i]-scanTimes[i-1]>=4.99,'full-scan throttle')end
+app.destroy()
+''')
+
+run_case('Frenzy normal DescendantAdded streaming reaches a chest before the5second recovery poll',mock+lobby_stream_mock+r'''
+local firstHold
+for _,prompt in ipairs(promptList)do
+ local oldHold=prompt.InputHoldBegin
+ function prompt:InputHoldBegin()firstHold=firstHold or now;return oldHold(self)end
+end
+''',r'''
+local app=env.AnimeDuelScript;app.config.autoFrenzy=true;app.dungeon.enabled=true
+task.spawn(app.frenzy.tick);drain()
+assert(lobbyCalls==1 and holds==24 and app.frenzy.count==24,app.frenzy.status)
+assert(firstHold and firstHold<5,'normal streaming must bypass fallback polling')
+assert(app.dungeon.enabled and app.dungeon.needsReenter)
 app.destroy()
 ''')
