@@ -3552,12 +3552,12 @@ local function newText(parent,label,size,bold)
 end
 local function uiButton(parent,caption,size)
     local b=make('TextButton',parent,{
-        Text=caption,Size=size or UDim2.fromOffset(135,32),
+        Text=caption,Size=size or UDim2.fromOffset(120,28),
         BackgroundTransparency=0,BorderSizePixel=0,
-        Font=Enum.Font.BuilderSansMedium,TextSize=14,AutoButtonColor=true,
+        Font=Enum.Font.BuilderSansMedium,TextSize=12,AutoButtonColor=true,
         TextTruncate=Enum.TextTruncate.AtEnd,
     })
-    corner(b,10)
+    corner(b,8)
     skin(b,'BackgroundColor3','row')
     skin(b,'TextColor3','text')
     local outline=make('UIStroke',b,{Thickness=1,Transparency=1})
@@ -3628,7 +3628,7 @@ local function sizeForDevice()
     local fit=math.min(math.max(.01,(view.X-16)/width),math.max(.01,(view.Y-16)/height))
     window.zoom=window.scalePercent==0 and(UIS.TouchEnabled and .8 or 1)or window.scalePercent/100
     scale.Scale=math.min(fit,math.min(1,fit)*window.zoom)
-    local actualHeight=window.minimized and 57 or height
+    local actualHeight=window.minimized and 44 or height
     main.Size=UDim2.fromOffset(width,actualHeight)
     main.Position=UDim2.fromOffset(math.max(0,view.X-width*scale.Scale)*window.x,
         math.max(0,view.Y-actualHeight*scale.Scale)*window.y)
@@ -3656,28 +3656,28 @@ readGeometry()
 bindCamera()
 trackUI(Workspace:GetPropertyChangedSignal('CurrentCamera'):Connect(bindCamera))
 local header=make('Frame',main,{
-    Size=UDim2.new(1,0,0,57),BackgroundTransparency=1,
+    Name='WindowHeader',Size=UDim2.new(1,0,0,44),BackgroundTransparency=1,
 })
 local headerRule=make('Frame',header,{Position=UDim2.new(0,16,1,-1),Size=UDim2.new(1,-32,0,1),
     BackgroundTransparency=.5,BorderSizePixel=0})
 skin(headerRule,'BackgroundColor3','line')
 local iconTile=make('Frame',header,{
-    Position=UDim2.fromOffset(16,12),Size=UDim2.fromOffset(34,34),BorderSizePixel=0,
+    Position=UDim2.fromOffset(12,8),Size=UDim2.fromOffset(28,28),BorderSizePixel=0,
 })
 corner(iconTile,10)
 skin(iconTile,'BackgroundColor3','accent')
 local gameIconImage=make('ImageLabel',iconTile,{Name='GameIcon',BackgroundTransparency=1,Size=UDim2.fromScale(1,1),Image=state.gameIcon or '',ScaleType=Enum.ScaleType.Crop})
 corner(gameIconImage,10)
-local bigTitle=newText(header,'ANIME DUEL',19,true)
-bigTitle.Position=UDim2.fromOffset(62,10)
-bigTitle.Size=UDim2.fromOffset(250,22)
-local smallTitle=newText(header,'V20',11,false)
-smallTitle.Position=UDim2.fromOffset(63,32)
-smallTitle.Size=UDim2.fromOffset(42,16)
-local performanceStats=newText(header,'FPS: -- | Ping: --',11,false)
+local bigTitle=newText(header,'ANIME DUEL',16,true)
+bigTitle.Position=UDim2.fromOffset(48,5)
+bigTitle.Size=UDim2.fromOffset(220,19)
+local smallTitle=newText(header,'V20',10,false)
+smallTitle.Position=UDim2.fromOffset(49,25)
+smallTitle.Size=UDim2.fromOffset(30,13)
+local performanceStats=newText(header,'FPS: -- | Ping: --',10,false)
 performanceStats.Name='PerformanceStats'
-performanceStats.Position=UDim2.fromOffset(110,32)
-performanceStats.Size=UDim2.new(1,-245,0,16)
+performanceStats.Position=UDim2.fromOffset(82,25)
+performanceStats.Size=UDim2.new(1,-206,0,13)
 performanceStats.TextTruncate=Enum.TextTruncate.AtEnd
 -- One lightweight frame counter. Ping reads local engine statistics, never a remote.
 do
@@ -3706,35 +3706,35 @@ do
     end))else performanceStats.Text='FPS: N/A | Ping: N/A'end
 end
 local sessionBadge=newText(header,'● READY',11,true)
-sessionBadge.Position=UDim2.new(1,-250,0,20)
-sessionBadge.Size=UDim2.fromOffset(105,20)
+sessionBadge.Position=UDim2.new(1,-230,0,13)
+sessionBadge.Size=UDim2.fromOffset(105,18)
 do
-    local sizeShortcut=uiButton(header,'Size',UDim2.fromOffset(42,28))
-    sizeShortcut.Name='WindowSizeButton';sizeShortcut.Position=UDim2.new(1,-125,0,14)
+    local sizeShortcut=uiButton(header,'Size',UDim2.fromOffset(38,26))
+    sizeShortcut.Name='WindowSizeButton';sizeShortcut.Position=UDim2.new(1,-114,0,9)
     trackUI(sizeShortcut.Activated:Connect(function()openSizeMenu(sizeShortcut)end))
 end
-local hide=uiButton(header,'—',UDim2.fromOffset(30,28))
-hide.Position=UDim2.new(1,-77,0,14)
-local dismiss=uiButton(header,'×',UDim2.fromOffset(30,28))
-dismiss.Position=UDim2.new(1,-42,0,14)
+local hide=uiButton(header,'—',UDim2.fromOffset(28,26))
+hide.Position=UDim2.new(1,-70,0,9)
+local dismiss=uiButton(header,'×',UDim2.fromOffset(28,26))
+dismiss.Position=UDim2.new(1,-38,0,9)
 
 local sidebar=make('ScrollingFrame',main,{Name='Sidebar',
     CanvasSize=UDim2.fromOffset(0,0),AutomaticCanvasSize=Enum.AutomaticSize.Y,ScrollBarThickness=0,BackgroundTransparency=.38,
-    Position=UDim2.fromOffset(0,57),Size=UDim2.new(0,174,1,-57),BorderSizePixel=0,
+    Position=UDim2.fromOffset(0,44),Size=UDim2.new(0,142,1,-44),BorderSizePixel=0,
 })
 skin(sidebar,'BackgroundColor3','side')
 local divider=make('Frame',main,{
-    Position=UDim2.fromOffset(173,57),Size=UDim2.new(0,1,1,-57),BorderSizePixel=0,
+    Position=UDim2.fromOffset(141,44),Size=UDim2.new(0,1,1,-44),BorderSizePixel=0,
 })
 skin(divider,'BackgroundColor3','line')
 local navLayout=make('UIListLayout',sidebar,{
-    Padding=UDim.new(0,8),FillDirection=Enum.FillDirection.Vertical,
+    Padding=UDim.new(0,5),FillDirection=Enum.FillDirection.Vertical,
     HorizontalAlignment=Enum.HorizontalAlignment.Center,
     SortOrder=Enum.SortOrder.LayoutOrder,
 })
-local navPadding=make('UIPadding',sidebar,{PaddingTop=UDim.new(0,22)})
+local navPadding=make('UIPadding',sidebar,{PaddingTop=UDim.new(0,12)})
 local body=make('Frame',main,{
-    Position=UDim2.fromOffset(175,57),Size=UDim2.new(1,-175,1,-57),
+    Name='WindowBody',Position=UDim2.fromOffset(143,44),Size=UDim2.new(1,-143,1,-44),
     BackgroundTransparency=1,ClipsDescendants=true,
 })
 local selectedTab='Boss'
@@ -3742,14 +3742,15 @@ local navButtons={}
 local tabPages={}
 local tabNames={'Boss','Dungeon','EX','Boss Rush','Frenzy','Hardcore','Hunt','Config','Settings'}
 for i,name in ipairs(tabNames) do
-    local tab=uiButton(sidebar,name,UDim2.new(1,-20,0,39))
-    tab.Name='Nav'..name;tab.TextSize=15;tab.Font=Enum.Font.BuilderSansMedium
-    local marker=make('Frame',tab,{Name='SelectedMarker',Position=UDim2.new(0,14,.5,-3),Size=UDim2.fromOffset(6,6),BorderSizePixel=0,Visible=false})
+    local tab=uiButton(sidebar,name,UDim2.new(1,-16,0,32))
+    tab.Name='Nav'..name;tab.TextSize=12;tab.Font=Enum.Font.BuilderSansMedium
+    -- UIPadding shifts child coordinates too: keep the dot at x=10, before the text at x=24.
+    local marker=make('Frame',tab,{Name='SelectedMarker',Position=UDim2.new(0,-14,.5,-3),Size=UDim2.fromOffset(6,6),BorderSizePixel=0,Visible=false})
     surfaces[tab]=nil
     corner(marker,3);skin(marker,'BackgroundColor3','accent')
     tab.LayoutOrder=i
     tab.TextXAlignment=Enum.TextXAlignment.Left
-    make('UIPadding',tab,{PaddingLeft=UDim.new(0,32)})
+    make('UIPadding',tab,{PaddingLeft=UDim.new(0,24)})
     navButtons[name]=tab
     local page=make('ScrollingFrame',body,{
         Name=name,Position=UDim2.fromOffset(0,0),Size=UDim2.fromScale(1,1),
@@ -3759,11 +3760,11 @@ for i,name in ipairs(tabNames) do
     })
     skin(page,'ScrollBarImageColor3','accent')
     make('UIPadding',page,{
-        PaddingTop=UDim.new(0,14),PaddingBottom=UDim.new(0,16),
-        PaddingLeft=UDim.new(0,18),PaddingRight=UDim.new(0,19),
+        PaddingTop=UDim.new(0,8),PaddingBottom=UDim.new(0,12),
+        PaddingLeft=UDim.new(0,10),PaddingRight=UDim.new(0,10),
     })
     make('UIListLayout',page,{
-        Padding=UDim.new(0,12),SortOrder=Enum.SortOrder.LayoutOrder,
+        Padding=UDim.new(0,7),SortOrder=Enum.SortOrder.LayoutOrder,
     })
     tabPages[name]=page
     tab.MouseButton1Click:Connect(function()
@@ -3784,11 +3785,11 @@ local function contentParent(tab)
 end
 local function section(tab,label)
     orderCounter=orderCounter+1
-    local t=newText(contentParent(tab),label,20,true)
-    t.Size=UDim2.new(1,0,0,44)
+    local t=newText(contentParent(tab),label,14,true)
+    t.Size=UDim2.new(1,0,0,24)
     gradientText(t)
     t.LayoutOrder=orderCounter
-    t.TextSize=20
+    t.TextSize=14
     t.TextTruncate=Enum.TextTruncate.None
     return t
 end
@@ -3796,28 +3797,31 @@ local function row(tab,label)
     orderCounter=orderCounter+1
     local parent=contentParent(tab)
     local r=make('Frame',parent,{
-        Size=UDim2.new(1,-2,0,58),BorderSizePixel=0,
+        Name='OptionRow',Size=UDim2.new(1,-2,0,44),BorderSizePixel=0,
         LayoutOrder=orderCounter,
     })
-    corner(r,14)
+    corner(r,10)
     skin(r,'BackgroundColor3','panel')
     -- Flat neutral rows keep small text crisp.
     stroke(r)
-    local nameLabel=newText(r,label,15,true)
-    nameLabel.Position=UDim2.fromOffset(14,0)
-    nameLabel.Size=UDim2.new(1,-221,1,0)
+    local nameLabel=newText(r,label,13,true)
+    nameLabel.Name='OptionLabel';nameLabel.TextWrapped=true
+    nameLabel.Position=UDim2.fromOffset(10,4)
+    nameLabel.Size=UDim2.new(1,-174,1,-8)
     responsiveRows[r]={label=nameLabel,kind='row'}
     return r
 end
 local function addStatus(tab,label,initial)
     local r=row(tab,label)
-    r.Size=UDim2.new(1,-2,0,88)
+    r.Size=UDim2.new(1,-2,0,58);r.AutomaticSize=Enum.AutomaticSize.Y
+    make('UIPadding',r,{PaddingBottom=UDim.new(0,8)})
     local heading=responsiveRows[r].label
-    heading.Position=UDim2.fromOffset(16,10);heading.Size=UDim2.new(1,-32,0,19)
+    heading.Position=UDim2.fromOffset(10,7);heading.Size=UDim2.new(1,-20,0,16)
     local accent=make('Frame',r,{Position=UDim2.fromOffset(0,14),Size=UDim2.new(0,3,1,-28),BorderSizePixel=0})
     accent.Visible=false;corner(accent,2);skin(accent,'BackgroundColor3','accent')
-    local s=newText(r,initial or '--',14,false)
-    s.Position=UDim2.fromOffset(16,35);s.Size=UDim2.new(1,-32,0,43)
+    local s=newText(r,initial or '--',12,false)
+    s.Position=UDim2.fromOffset(10,27);s.Size=UDim2.new(1,-20,0,0)
+    s.AutomaticSize=Enum.AutomaticSize.Y
     s.TextXAlignment=Enum.TextXAlignment.Left;s.TextYAlignment=Enum.TextYAlignment.Top
     s.TextWrapped=true;s.TextTruncate=Enum.TextTruncate.None
     skin(s,'TextColor3','text')
@@ -3828,14 +3832,19 @@ local function addStatus(tab,label,initial)
 end
 local function addToggle(tab,label,key)
     local r=row(tab,label)
-    local b=uiButton(r,'OFF',UDim2.fromOffset(94,31))
-    b.Position=UDim2.new(1,-109,.5,-15)
-    b.MouseButton1Click:Connect(function() setFlag(key,not flags[key]) end)
+    local b=make('TextButton',r,{Name=key..'Toggle',Text='',BackgroundTransparency=1,BorderSizePixel=0,
+        Size=UDim2.fromOffset(48,36),Position=UDim2.new(1,-58,.5,-18),AutoButtonColor=false})
+    local rail=make('Frame',b,{Name='ToggleTrack',Position=UDim2.fromOffset(3,7),Size=UDim2.fromOffset(42,22),BorderSizePixel=0})
+    corner(rail,11);skin(rail,'BackgroundColor3','line')
+    local thumb=make('Frame',rail,{Name='ToggleThumb',Position=UDim2.fromOffset(3,3),Size=UDim2.fromOffset(16,16),BorderSizePixel=0})
+    corner(thumb,8);skin(thumb,'BackgroundColor3','panel')
+    responsiveRows[r].kind='toggle';responsiveRows[r].control=b
+    trackUI(b.MouseButton1Click:Connect(function() setFlag(key,not flags[key]) end))
     widgets[#widgets+1]=function()
         local on=flags[key]==true
-        b.Text=on and 'ON' or 'OFF'
-        animate(b,{BackgroundColor3=on and color('accent') or color('row'),
-            TextColor3=on and color('selectedText') or color('text')},.16)
+        b:SetAttribute('ToggleState',on)
+        skin(rail,'BackgroundColor3',on and 'accent'or'line')
+        animate(thumb,{Position=UDim2.fromOffset(on and 23 or 3,3)},.12)
     end
     return b
 end
@@ -3864,18 +3873,18 @@ corner(menu,10)
 skin(menu,'BackgroundColor3','side')
 stroke(menu)
 local menuConnections={}
-local menuSearch=make('TextBox',menu,{Name='DropdownSearch',Position=UDim2.fromOffset(8,8),
-    Size=UDim2.new(1,-96,0,36),Text='',PlaceholderText='Search targets or maps…',ClearTextOnFocus=false,
-    Font=Enum.Font.BuilderSans,TextSize=13,BorderSizePixel=0,ZIndex=152})
+local menuSearch=make('TextBox',menu,{Name='DropdownSearch',Position=UDim2.fromOffset(6,6),
+    Size=UDim2.new(1,-82,0,30),Text='',PlaceholderText='Search…',ClearTextOnFocus=false,
+    Font=Enum.Font.BuilderSans,TextSize=12,BorderSizePixel=0,ZIndex=152})
 corner(menuSearch,8);skin(menuSearch,'BackgroundColor3','row');skin(menuSearch,'TextColor3','text')
 skin(menuSearch,'PlaceholderColor3','muted')
-local menuList=make('ScrollingFrame',menu,{Name='DropdownOptions',Position=UDim2.fromOffset(6,50),
-    Size=UDim2.new(1,-12,1,-56),BackgroundTransparency=1,BorderSizePixel=0,ZIndex=151,
+local menuList=make('ScrollingFrame',menu,{Name='DropdownOptions',Position=UDim2.fromOffset(6,42),
+    Size=UDim2.new(1,-12,1,-48),BackgroundTransparency=1,BorderSizePixel=0,ZIndex=151,
     CanvasSize=UDim2.fromOffset(0,0),AutomaticCanvasSize=Enum.AutomaticSize.Y,ScrollBarThickness=3})
 skin(menuList,'ScrollBarImageColor3','accent')
-make('UIListLayout',menuList,{Padding=UDim.new(0,5),SortOrder=Enum.SortOrder.LayoutOrder})
+make('UIListLayout',menuList,{Padding=UDim.new(0,4),SortOrder=Enum.SortOrder.LayoutOrder})
 local multiToolbar=make('Frame',menu,{Name='MultiSelectToolbar',Visible=false,BackgroundTransparency=1,
-    Position=UDim2.fromOffset(6,50),Size=UDim2.new(1,-12,0,36),ZIndex=153})
+    Position=UDim2.fromOffset(6,42),Size=UDim2.new(1,-12,0,30),ZIndex=153})
 local selectAll=uiButton(multiToolbar,'Select all',UDim2.new(.5,-3,1,0))
 selectAll.Name='SelectAllOptions';selectAll.ZIndex=154
 local deselectAll=uiButton(multiToolbar,'Deselect all',UDim2.new(.5,-3,1,0))
@@ -3898,8 +3907,8 @@ local function hideMenu()
 end
 do
     menuDismiss.Activated:Connect(hideMenu)
-    local close=uiButton(menu,'Close',UDim2.fromOffset(72,36))
-    close.Name='CloseDropdown';close.Position=UDim2.new(1,-80,0,8);close.ZIndex=153
+    local close=uiButton(menu,'Close',UDim2.fromOffset(64,30))
+    close.Name='CloseDropdown';close.Position=UDim2.new(1,-70,0,6);close.ZIndex=153
     close.Activated:Connect(hideMenu)
 end
 local function paintOption(option,label,checked)
@@ -3911,8 +3920,8 @@ local function renderMenuOptions()
     if not menuData then return end
     local multi=menuData.multi==true
     multiToolbar.Visible=multi
-    menuList.Position=UDim2.fromOffset(6,multi and 94 or 50)
-    menuList.Size=UDim2.new(1,-12,1,multi and -100 or -56)
+    menuList.Position=UDim2.fromOffset(6,multi and 78 or 42)
+    menuList.Size=UDim2.new(1,-12,1,multi and -84 or -48)
     for _,connection in ipairs(menuConnections) do connection:Disconnect() end
     menuConnections={}
     for _,child in ipairs(menuList:GetChildren()) do
@@ -3926,7 +3935,7 @@ local function renderMenuOptions()
             count=count+1
             local selected=menuData.multi and menuData.selected and menuData.selected()[label]
             local caption=tostring(label)
-            local choice=uiButton(menuList,caption,UDim2.new(1,-4,0,menuData.rowHeight or 38))
+            local choice=uiButton(menuList,caption,UDim2.new(1,-4,0,menuData.rowHeight))
             choice.LayoutOrder=index;choice.ZIndex=152;choice:SetAttribute('ChoiceLabel',tostring(label))
             choice.TextXAlignment=Enum.TextXAlignment.Left
             make('UIPadding',choice,{PaddingLeft=UDim.new(0,12),PaddingRight=UDim.new(0,12)})
@@ -3975,8 +3984,9 @@ menuSearch:GetPropertyChangedSignal('Text'):Connect(function() menuList.CanvasPo
 local function openMenu(anchor,options,choose,rowHeight)
     hideMenu()
     local view=viewport()
-    local width=math.min(420,view.X-24)
-    local height=math.min(math.max(110,#options*((rowHeight or 38)+5)+60),420,view.Y-24)
+    rowHeight=rowHeight or(UIS.TouchEnabled and 36 or 30)
+    local width=math.min(336,view.X-20)
+    local height=math.min(math.max(116,#options*(rowHeight+4)+48),340,view.Y-20)
     local position=anchor.AbsolutePosition
     local top=position.Y+anchor.AbsoluteSize.Y+6
     if top+height>view.Y-8 then top=position.Y-height-6 end
@@ -4008,9 +4018,10 @@ local function dropdownChevron(button)
 end
 local function addDropdown(tab,label,key,choices,indexed)
     local r=row(tab,label)
-    local b=uiButton(r,'--',UDim2.fromOffset(180,31))
+    local b=uiButton(r,'--',UDim2.fromOffset(144,28))
     dropdownChevron(b)
-    b.Position=UDim2.new(1,-195,.5,-15)
+    b.Position=UDim2.new(1,-154,.5,-14)
+    responsiveRows[r].kind='choice';responsiveRows[r].control=b
     b.Activated:Connect(function()
         if menu.Visible then hideMenu();return end
         openMenu(b,choices,function(index,value)
@@ -4027,12 +4038,13 @@ end
 local function addInput(tab,label,key,placeholder)
     local r=row(tab,label)
     local box=make('TextBox',r,{
-        Size=UDim2.fromOffset(180,31),Position=UDim2.new(1,-195,.5,-15),
-        BackgroundTransparency=0,BorderSizePixel=0,TextSize=13,
+        Size=UDim2.fromOffset(144,28),Position=UDim2.new(1,-154,.5,-14),
+        BackgroundTransparency=0,BorderSizePixel=0,TextSize=12,
         Font=Enum.Font.BuilderSansMedium,PlaceholderText=placeholder or '',
         ClearTextOnFocus=false,TextXAlignment=Enum.TextXAlignment.Center,
     })
-    corner(box,10)
+    corner(box,8)
+    responsiveRows[r].kind='input';responsiveRows[r].control=box
     skin(box,'BackgroundColor3','row')
     skin(box,'TextColor3','text')
     skin(box,'PlaceholderColor3','muted')
@@ -4044,8 +4056,9 @@ local function addInput(tab,label,key,placeholder)
 end
 local function addAction(tab,label,caption,callback)
     local r=row(tab,label)
-    local b=uiButton(r,caption,UDim2.fromOffset(180,31))
-    b.Position=UDim2.new(1,-195,.5,-15)
+    local b=uiButton(r,caption,UDim2.fromOffset(144,28))
+    b.Position=UDim2.new(1,-154,.5,-14)
+    responsiveRows[r].kind='action';responsiveRows[r].control=b
     b.MouseButton1Click:Connect(callback)
     local actionRole=({START='mint',STOP='rose',['START DRAFT']='mint',['STOP DRAFT']='rose',['START CLIMB']='mint',['STOP CLIMB']='rose',['START BOSS']='mint',['STOP BOSS']='rose',SAVE='mint',LOAD='violet',DELETE='rose',PREVIEW='gold',['SET AUTO LOAD']='gold'})[caption]
     if actionRole then
@@ -4237,13 +4250,13 @@ for _,boss in ipairs(ctx.storyBosses) do
 end
 do
     local tabs={'Overview','Team','Cards','History','Settings'}
-    local navigation=make('Frame',tabPages.Dungeon,{Name='DungeonNavigation',LayoutOrder=-10,Size=UDim2.new(1,-2,0,42),BackgroundTransparency=1})
+    local navigation=make('Frame',tabPages.Dungeon,{Name='DungeonNavigation',LayoutOrder=-10,Size=UDim2.new(1,-2,0,30),BackgroundTransparency=1})
     for i,name in ipairs(tabs) do
         local panel=make('Frame',tabPages.Dungeon,{Name='DungeonGroup'..name,LayoutOrder=i,Size=UDim2.new(1,0,0,0),AutomaticSize=Enum.AutomaticSize.Y,BackgroundTransparency=1,Visible=name=='Overview'})
-        make('UIListLayout',panel,{Padding=UDim.new(0,9),SortOrder=Enum.SortOrder.LayoutOrder})
+        make('UIListLayout',panel,{Padding=UDim.new(0,6),SortOrder=Enum.SortOrder.LayoutOrder})
         dungeonUI.groups[name]=panel
         local button=uiButton(navigation,name,UDim2.new(.2,-5,1,0));button.Name='DungeonNav'..name
-        button.Position=UDim2.new((i-1)*.2,0,0,0);button.TextSize=13
+        button.Position=UDim2.new((i-1)*.2,0,0,0);button.TextSize=11
         dungeonUI.buttons[name]=button
         trackUI(button.Activated:Connect(function()
             dungeonUI.active=name
@@ -4280,7 +4293,7 @@ widgets[#widgets+1]=function()pathButton.Text=({Balanced='Balanced',Loot='Most L
 addDropdown('Dungeon','Cash out at room','dungeonCashOut',{5,10,15,20})
 do
     local app=ctx.app
-    local picker={query='',border='All',sort='Power',page=1,active=1,revision=nil,tiles={},slots={}}
+    local picker={query='',border='All',sort='Power',page=1,active=1,revision=nil,tiles={},slots={},grids={},visible=0}
     dungeonUI.current=dungeonUI.groups.Cards
     local collectionStatus=addStatus('Dungeon','Collection','Loading your collection…')
     local function panel(name,height)
@@ -4288,15 +4301,15 @@ do
         return make('Frame',contentParent('Dungeon'),{Name=name,LayoutOrder=orderCounter,Size=UDim2.new(1,-2,0,height),BackgroundTransparency=1,BorderSizePixel=0})
     end
     local function grid(parent,height)
-        make('UIGridLayout',parent,{CellSize=UDim2.new(1/3,-6,0,height),CellPadding=UDim2.fromOffset(8,8),SortOrder=Enum.SortOrder.LayoutOrder})
+        picker.grids[parent]=make('UIGridLayout',parent,{CellSize=UDim2.new(1/3,-4,0,height),CellPadding=UDim2.fromOffset(6,6),SortOrder=Enum.SortOrder.LayoutOrder})
     end
     local function tile(parent,name,index)
         local b=make('TextButton',parent,{Name=name,Text='',LayoutOrder=index,AutoButtonColor=false,BorderSizePixel=0})
         corner(b,10);skin(b,'BackgroundColor3','row')
         local ring=make('UIStroke',b,{Thickness=1,Color=Color3.fromRGB(110,120,145),Transparency=.15})
-        local image=make('ImageLabel',b,{Name='CardArt',BackgroundTransparency=1,Position=UDim2.fromOffset(8,8),Size=UDim2.fromOffset(42,56),ScaleType=Enum.ScaleType.Fit,Image=''})
-        local title=newText(b,'',11,true);title.Name='CardName';title.Position=UDim2.new(0,55,0,8);title.Size=UDim2.new(1,-61,0,55);title.TextWrapped=true
-        local detail=newText(b,'',10,false);detail.Name='CardDetail';detail.Position=UDim2.fromOffset(8,70);detail.Size=UDim2.new(1,-16,0,42);detail.TextWrapped=true
+        local image=make('ImageLabel',b,{Name='CardArt',BackgroundTransparency=1,Position=UDim2.fromOffset(6,6),Size=UDim2.fromOffset(34,46),ScaleType=Enum.ScaleType.Fit,Image=''})
+        local title=newText(b,'',11,true);title.Name='CardName';title.Position=UDim2.new(0,46,0,6);title.Size=UDim2.new(1,-52,0,40);title.TextWrapped=true
+        local detail=newText(b,'',10,false);detail.Name='CardDetail';detail.Position=UDim2.fromOffset(6,55);detail.Size=UDim2.new(1,-12,0,28);detail.TextWrapped=true
         skin(title,'TextColor3','text');skin(detail,'TextColor3','muted')
         return {button=b,image=image,title=title,detail=detail,ring=ring}
     end
@@ -4306,7 +4319,7 @@ do
     end
     dungeonUI.current=dungeonUI.groups.Team
     section('Dungeon','01 / Main squad     02 / Reserves')
-    local slotPanel=panel('DungeonTeamSlots',248);grid(slotPanel,120)
+    local slotPanel=panel('DungeonTeamSlots',182);grid(slotPanel,88)
     local refreshPicker
     for i=1,6 do
         local index=i
@@ -4321,7 +4334,8 @@ do
     addAction('Dungeon','Owned cards','REFRESH COLLECTION',function()app.refreshDungeonCollection()end)
     local searchRow=row('Dungeon','Find a card')
     local search=make('TextBox',searchRow,{Name='DungeonCardSearch',Text='',PlaceholderText='Search card name…',ClearTextOnFocus=false,
-        Position=UDim2.new(1,-210,.5,-17),Size=UDim2.fromOffset(196,34),BorderSizePixel=0,Font=Enum.Font.BuilderSans,TextSize=12})
+        Position=UDim2.new(1,-154,.5,-14),Size=UDim2.fromOffset(144,28),BorderSizePixel=0,Font=Enum.Font.BuilderSans,TextSize=12})
+    responsiveRows[searchRow].kind='input';responsiveRows[searchRow].control=search
     corner(search,8);skin(search,'BackgroundColor3','row');skin(search,'TextColor3','text');skin(search,'PlaceholderColor3','muted')
     trackUI(search:GetPropertyChangedSignal('Text'):Connect(function()picker.query=search.Text;picker.page=1;picker.revision=nil;refreshPicker()end))
     local borderButton,sortButton
@@ -4336,7 +4350,17 @@ do
         end)
     end)
     local pageStatus=addStatus('Dungeon','Available cards','--')
-    local listPanel=panel('DungeonOwnedCards',504);grid(listPanel,120)
+    local listPanel=panel('DungeonOwnedCards',370);grid(listPanel,88)
+    window.reflowCards=function(contentWidth)
+        local columns=contentWidth>=330 and 3 or 2
+        for parent,layout in pairs(picker.grids)do
+            layout.CellSize=UDim2.new(1/columns,-6*(columns-1)/columns,0,88)
+            layout.FillDirectionMaxCells=columns
+            local count=parent==slotPanel and 6 or picker.visible
+            local rows=math.ceil(count/columns)
+            parent.Size=UDim2.new(1,-2,0,rows*88+math.max(0,rows-1)*6)
+        end
+    end
     for i=1,12 do
         local t=tile(listPanel,'DungeonOwnedCard'..i,i);picker.tiles[i]=t
         trackUI(t.button.Activated:Connect(function()
@@ -4364,7 +4388,7 @@ do
         for i,t in ipairs(picker.slots) do
             local id=slots[i];local card=c.cards[id];local def=c.definitions[id]
             local name=card and card.name or (def and def.Name) or (id~='' and id or 'Empty')
-            t.title.TextSize=13
+            t.title.TextSize=11
             t.title.Text=name;t.image.Image=card and card.image or (def and def.Image) or ''
             t.detail.Text=(i<=4 and ('TEAM '..i) or ('RESERVE '..(i-4)))..(i==picker.active and ' · SELECTED' or '')..(id~='' and c.ready and not card and '\nNot owned' or '')
             paintRing(t,card and card.border or (def and def.Variant),i==picker.active)
@@ -4385,7 +4409,8 @@ do
                 skin(t.button,'BackgroundColor3',slot and 'selected' or 'row')
             end
         end
-        listPanel.Visible=visible>0;listPanel.Size=UDim2.new(1,-2,0,math.ceil(visible/3)*128)
+        picker.visible=visible;listPanel.Visible=visible>0
+        window.reflowCards(window.contentWidth or(window.shownWidth-(window.compact and 22 or 165)))
     end
     widgets[#widgets+1]=refreshPicker
     refreshPicker()
@@ -4501,12 +4526,12 @@ do
     sizePreset.Name='WindowSizePreset';dropdownChevron(sizePreset)
     local scaleRow=row('Settings','Size adjustment')
     local scaleControls=make('Frame',scaleRow,{Name='WindowScaleControls',BackgroundTransparency=1,
-        Position=UDim2.new(1,-202,.5,-21),Size=UDim2.fromOffset(188,42)})
+        Position=UDim2.new(1,-156,.5,-16),Size=UDim2.fromOffset(146,32)})
     responsiveRows[scaleRow].kind='windowScale';responsiveRows[scaleRow].controls=scaleControls
-    local smaller=uiButton(scaleControls,'-',UDim2.fromOffset(44,42));smaller.Name='WindowSizeDecrease'
-    local scaleValue=newText(scaleControls,'100%',14,true);scaleValue.Name='WindowScaleValue'
-    scaleValue.Position=UDim2.fromOffset(50,0);scaleValue.Size=UDim2.fromOffset(88,42);scaleValue.TextXAlignment=Enum.TextXAlignment.Center
-    local larger=uiButton(scaleControls,'+',UDim2.fromOffset(44,42));larger.Name='WindowSizeIncrease';larger.Position=UDim2.fromOffset(144,0)
+    local smaller=uiButton(scaleControls,'-',UDim2.fromOffset(32,32));smaller.Name='WindowSizeDecrease'
+    local scaleValue=newText(scaleControls,'100%',12,true);scaleValue.Name='WindowScaleValue'
+    scaleValue.Position=UDim2.fromOffset(36,0);scaleValue.Size=UDim2.fromOffset(74,32);scaleValue.TextXAlignment=Enum.TextXAlignment.Center
+    local larger=uiButton(scaleControls,'+',UDim2.fromOffset(32,32));larger.Name='WindowSizeIncrease';larger.Position=UDim2.fromOffset(114,0)
     local function stepScale(step)
         local current=tonumber(flags.AO_UI_WindowScale)or 0
         if current==0 then current=UIS.TouchEnabled and 80 or 100 end
@@ -4524,13 +4549,13 @@ end
 local transparencyRow=row('Settings','Transparency')
 responsiveRows[transparencyRow].kind='transparency'
 local transparencyText=newText(transparencyRow,'15%',12,true)
-transparencyText.Position=UDim2.new(1,-60,0,0)
-transparencyText.Size=UDim2.new(0,46,1,0)
+transparencyText.Position=UDim2.new(1,-42,0,0)
+transparencyText.Size=UDim2.new(0,32,1,0)
 transparencyText.TextXAlignment=Enum.TextXAlignment.Right
 local slider=make('TextButton',transparencyRow,{
     Name='TransparencySlider',Text='',AutoButtonColor=false,
-    BackgroundTransparency=1,Position=UDim2.new(1,-245,.5,-16),
-    Size=UDim2.fromOffset(170,32),BorderSizePixel=0,
+    BackgroundTransparency=1,Position=UDim2.new(1,-176,.5,-16),
+    Size=UDim2.fromOffset(124,32),BorderSizePixel=0,
 })
 local track=make('Frame',slider,{
     Position=UDim2.new(0,0,.5,-3),Size=UDim2.new(1,0,0,6),BorderSizePixel=0,
@@ -4699,7 +4724,7 @@ hide.MouseButton1Click:Connect(function()
     cancelInteraction();suspendOverlays();
     local position=main.Position
     window.minimized=not window.minimized
-    local height=window.minimized and 57 or window.shownHeight
+    local height=window.minimized and 44 or window.shownHeight
     local view=viewport()
     window.y=math.clamp(position.Y.Offset/math.max(1,view.Y-height*scale.Scale),0,1)
     sizeForDevice()
@@ -4734,76 +4759,70 @@ stopWrapper=function()
     destroyUI(true)
 end
 state.stop=stopWrapper
--- Capture desktop geometry once; compact layouts never overwrite that baseline.
-for r,entry in pairs(responsiveRows) do
-    entry.height=r.Size.Y.Offset
-    entry.children={}
-    for _,obj in ipairs(r:GetChildren()) do
-        if obj:IsA('GuiObject') then
-            entry.children[obj]={Position=obj.Position,Size=obj.Size,TextXAlignment=obj:IsA('TextLabel') and obj.TextXAlignment or nil}
-        end
-    end
-end
+-- Lay out controls by their role; narrow screens do not stretch every control into a second row.
 applyResponsiveLayout=function()
     local compact=window.compact
     local width=window.shownWidth
-    sidebar.Position=UDim2.fromOffset(0,57)
-    sidebar.Size=compact and UDim2.new(1,0,0,48) or UDim2.new(0,174,1,-57)
+    local contentWidth=width-(compact and 22 or 165)
+    window.contentWidth=contentWidth
+    sidebar.Position=UDim2.fromOffset(0,44)
+    sidebar.Size=compact and UDim2.new(1,0,0,36) or UDim2.new(0,142,1,-44)
     sidebar.AutomaticCanvasSize=compact and Enum.AutomaticSize.X or Enum.AutomaticSize.Y
     sidebar.ScrollingDirection=compact and Enum.ScrollingDirection.X or Enum.ScrollingDirection.Y
     navLayout.FillDirection=compact and Enum.FillDirection.Horizontal or Enum.FillDirection.Vertical
     navLayout.HorizontalAlignment=compact and Enum.HorizontalAlignment.Left or Enum.HorizontalAlignment.Center
-    navPadding.PaddingTop=UDim.new(0,compact and 5 or 22)
-    navPadding.PaddingLeft=UDim.new(0,compact and 10 or 0)
-    for _,button in pairs(navButtons) do button.Size=compact and UDim2.fromOffset(145,38) or UDim2.new(1,-20,0,39) end
-    body.Position=compact and UDim2.fromOffset(0,105) or UDim2.fromOffset(175,57)
-    body.Size=compact and UDim2.new(1,0,1,-105) or UDim2.new(1,-175,1,-57)
+    navPadding.PaddingTop=UDim.new(0,compact and 3 or 12)
+    navPadding.PaddingLeft=UDim.new(0,compact and 6 or 0)
+    for name,button in pairs(navButtons)do
+        button.Size=compact and UDim2.fromOffset(math.clamp(#name*7+26,54,104),30)or UDim2.new(1,-16,0,32)
+    end
+    body.Position=compact and UDim2.fromOffset(0,80) or UDim2.fromOffset(143,44)
+    body.Size=compact and UDim2.new(1,0,1,-80) or UDim2.new(1,-143,1,-44)
     sidebar.Visible=not window.minimized;body.Visible=not window.minimized
     divider.Visible=not compact and not window.minimized
     sessionBadge.Visible=not compact
-    bigTitle.Size=UDim2.new(1,-195,0,22)
-    smallTitle.Size=UDim2.fromOffset(42,16)
-    performanceStats.Visible=width>=320
+    bigTitle.Size=UDim2.new(1,-170,0,19)
+    performanceStats.Visible=width>=300
     resizeHandle.Visible=not window.minimized and not compact
-    for r,entry in pairs(responsiveRows) do
-        if not compact then
-            r.Size=UDim2.new(1,-2,0,entry.height)
-            for obj,properties in pairs(entry.children) do
-                obj.Position=properties.Position;obj.Size=properties.Size
-                if properties.TextXAlignment then obj.TextXAlignment=properties.TextXAlignment end
-            end
-        else
-            local contentWidth=width-40
-            r.Size=UDim2.new(1,-2,0,entry.kind=='status' and 96 or entry.kind=='boss' and 104 or entry.kind=='transparency' and 90 or 80)
-            entry.label.Position=UDim2.fromOffset(12,8)
-            entry.label.Size=UDim2.new(1,-24,0,22)
-            if entry.kind=='boss' then
-                entry.label.Size=UDim2.new(1,-130,0,28)
-                entry.timer.Position=UDim2.new(1,-112,0,8);entry.timer.Size=UDim2.fromOffset(100,28)
-                entry.toggle.Position=UDim2.fromOffset(12,51);entry.toggle.Size=UDim2.fromOffset(84,38)
-                entry.dropdown.Position=UDim2.fromOffset(108,51);entry.dropdown.Size=UDim2.new(1,-120,0,38)
-            elseif entry.kind=='stage' then
-                entry.timer.Position=UDim2.fromOffset(12,40);entry.timer.Size=UDim2.new(1,-130,0,30)
-                entry.timer.TextXAlignment=Enum.TextXAlignment.Left
-                entry.toggle.Position=UDim2.new(1,-106,0,36);entry.toggle.Size=UDim2.fromOffset(94,38)
-            elseif entry.kind=='windowScale'then
-                entry.controls.Position=UDim2.new(1,-202,0,34);entry.controls.Size=UDim2.fromOffset(188,42)
-            elseif entry.kind=='transparency' then
-                transparencyText.Position=UDim2.new(1,-60,0,8);transparencyText.Size=UDim2.fromOffset(46,22)
-                slider.Position=UDim2.fromOffset(14,36);slider.Size=UDim2.new(1,-28,0,38)
-            elseif entry.kind=='status' then
-                entry.value.Position=UDim2.fromOffset(12,36);entry.value.Size=UDim2.new(1,-24,0,50)
-                entry.value.TextXAlignment=Enum.TextXAlignment.Left
+    for r,entry in pairs(responsiveRows)do
+        r.Size=UDim2.new(1,-2,0,entry.kind=='status'and 58 or 44)
+        entry.label.Position=UDim2.fromOffset(10,4)
+        entry.label.Size=UDim2.new(1,-20,1,-8)
+        if entry.kind=='status'then
+            entry.label.Position=UDim2.fromOffset(10,7);entry.label.Size=UDim2.new(1,-20,0,16)
+            entry.value.Position=UDim2.fromOffset(10,27);entry.value.Size=UDim2.new(1,-20,0,0)
+        elseif entry.kind=='toggle'then
+            entry.label.Size=UDim2.new(1,-78,1,-8)
+            entry.control.Position=UDim2.new(1,-58,.5,-18);entry.control.Size=UDim2.fromOffset(48,36)
+        elseif entry.kind=='windowScale'then
+            entry.controls.Size=UDim2.fromOffset(146,32)
+            if contentWidth>=300 then
+                entry.label.Size=UDim2.new(1,-176,1,-8)
+                entry.controls.Position=UDim2.new(1,-156,.5,-16)
             else
-                for obj in pairs(entry.children) do
-                    if obj:IsA('GuiButton') or obj:IsA('TextBox') then
-                        local w=math.min(200,math.max(100,contentWidth-24))
-                        obj.Position=UDim2.new(1,-w-12,0,36);obj.Size=UDim2.fromOffset(w,36)
-                    end
-                end
+                r.Size=UDim2.new(1,-2,0,64)
+                entry.label.Size=UDim2.new(1,-20,0,18)
+                entry.controls.Position=UDim2.new(1,-156,0,26)
             end
+        elseif entry.kind=='transparency'then
+            if contentWidth>=300 then
+                entry.label.Size=UDim2.new(1,-200,1,-8)
+                transparencyText.Position=UDim2.new(1,-42,0,0);transparencyText.Size=UDim2.new(0,32,1,0)
+                slider.Position=UDim2.new(1,-176,.5,-16);slider.Size=UDim2.fromOffset(124,32)
+            else
+                r.Size=UDim2.new(1,-2,0,60)
+                entry.label.Position=UDim2.fromOffset(10,5);entry.label.Size=UDim2.new(1,-62,0,18)
+                transparencyText.Position=UDim2.new(1,-42,0,5);transparencyText.Size=UDim2.fromOffset(32,18)
+                slider.Position=UDim2.fromOffset(10,28);slider.Size=UDim2.new(1,-20,0,26)
+            end
+        elseif entry.control then
+            local controlWidth=math.min(144,math.max(112,math.floor(contentWidth*.42)))
+            entry.label.Size=UDim2.new(1,-controlWidth-30,1,-8)
+            entry.control.Position=UDim2.new(1,-controlWidth-10,.5,-14)
+            entry.control.Size=UDim2.fromOffset(controlWidth,28)
         end
     end
+    if window.reflowCards then window.reflowCards(contentWidth)end
 end
 sizeForDevice()
 local function showStatus(widget,value)
@@ -4882,9 +4901,6 @@ local function refreshOverview()
         label.Parent.Visible=item~=nil or i==1
         if item then
             local seconds=math.floor(item.seconds)
-            local lines=math.max(2,math.ceil(#item.rewards/math.max(20,math.floor(label.AbsoluteSize.X/7)))+1)
-            label.Parent.Size=UDim2.new(1,-2,0,50+lines*18)
-            label.Size=UDim2.new(1,-32,0,lines*18)
             showStatus(label,tostring(item.difficulty or '?')..' · '..tostring(item.reason)..' · '..string.format('%02d:%02d',math.floor(seconds/60),seconds%60)..' · '..tostring(item.cleared or '?')..' rooms\n'..item.rewards)
         else showStatus(label,'No completed runs yet') end
     end
