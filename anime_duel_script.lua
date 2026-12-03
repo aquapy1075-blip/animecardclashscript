@@ -43,7 +43,7 @@ local exStages={'flame_captain','almighty','pride','dracula','crimson_knight','a
 local app = {build='studio-v20-guild-hunt',alive=true, enabled=false, worker=false, bosses={}, connections={}, snapshot=nil,
     version=0, resultVersion=0, wins=0, losses=0, clears=0,
     status='Ready — press START', recovery={}, stage=nil, runId=nil,
-    config={exEnabled=false,exStage='flame_captain',exAutoEquip=true,exStopAtCap=true,boostFps=false,noRender=false,farm=3, bossFarm=4, delay=.8, timeout=180, theme='Midnight', transparency=15, autoExecuteOnHop=true,antiAfk=true,autoReconnect=true,autoFrenzy=false,frenzyMovement='Walk',frenzyTiming='After xx:10',autoRealm=false,realmPotion='Kimetsu',rushEnabled=false,rushBoons='Safe',huntEnabled=false,huntCashOut=10,hardcoreEnabled=false,hardcore_broly_hc=false,hardcore_beerus_hc=false,hardcore_wheel_hc=true,savedModeSelection=false,draftEnabled=false,climbEnabled=false,storyEnabled=false,dungeonEnabled=false,pauseForRift=true,sequenceBossDungeon=true,mode='draft', dungeonWalk=true,dungeonMovement='Auto',dungeonDifficulty='Normal',dungeonPath='Balanced',dungeonCashOut=20,dungeonTeam='blonde_commander_rainbow,blue_duo_gold,first_emperor_gold,rose_evil_roku_gold',dungeonReserves='barrier_pirate_rainbow,blue_roku_gold', storyDifficulty='Nightmare', storyInterval=1.5, windowW=805,windowH=565,windowX=.5,windowY=.5, story_purple_forest=false, story_android_games=false, story_hollow_world=false, story_purple_town=false, story_toy_kingdom=true}}
+    config={exEnabled=false,exStage='flame_captain',exAutoEquip=true,exStopAtCap=true,boostFps=false,noRender=false,farm=3, bossFarm=4, delay=.8, timeout=180, theme='Midnight', transparency=15, autoExecuteOnHop=true,antiAfk=true,autoReconnect=true,autoFrenzy=false,frenzyMovement='Walk',frenzyTiming='After xx:10',autoRealm=false,realmPotion='Kimetsu',rushEnabled=false,rushBoons='Safe',huntEnabled=false,huntCashOut=10,hardcoreEnabled=false,hardcore_broly_hc=false,hardcore_beerus_hc=false,hardcore_wheel_hc=true,savedModeSelection=false,draftEnabled=false,climbEnabled=false,storyEnabled=false,dungeonEnabled=false,pauseForRift=true,sequenceBossDungeon=true,mode='draft', dungeonWalk=true,dungeonMovement='Auto',dungeonDifficulty='Normal',dungeonPath='Balanced',dungeonCashOut=20,dungeonTeam='blonde_commander_rainbow,blue_duo_gold,first_emperor_gold,rose_evil_roku_gold',dungeonReserves='barrier_pirate_rainbow,blue_roku_gold', storyDifficulty='Nightmare', storyInterval=1.5, windowScale=0,windowW=805,windowH=565,windowX=.5,windowY=.5, story_purple_forest=false, story_android_games=false, story_hollow_world=false, story_purple_town=false, story_toy_kingdom=true}}
 app.climb={enabled=false,worker=false,status='Ready — press START CLIMB'}
 app.dungeon={enabled=false,worker=false,status='Ready — press START DUNGEON',version=0,history={},historySeen={}}
 app.ex={enabled=false,worker=false,busy=false,status='Ready',wins=0,losses=0,stages={},firsts={}}
@@ -191,7 +191,7 @@ local profileDir=storage..'/profiles'
 local disk=type(readfile)=='function' and type(writefile)=='function'
 app.profiles={current='Default',auto=nil,names={},status=disk and 'Storage ready' or 'File API unavailable'}
 app.reconnect={attempts=0,lastTry=-math.huge,status='Monitoring',limit=3,interval=9}
-local ranges={huntCashOut={5,1000,true},dungeonCashOut={5,20,true},windowW={600,1200},windowH={420,1000},windowX={0,1},windowY={0,1},farm={1,20,true},bossFarm={1,20,true},delay={.5,5},timeout={30,600},transparency={0,65}}
+local ranges={huntCashOut={5,1000,true},dungeonCashOut={5,20,true},windowScale={0,125,true},windowW={600,1200},windowH={420,1000},windowX={0,1},windowY={0,1},farm={1,20,true},bossFarm={1,20,true},delay={.5,5},timeout={30,600},transparency={0,65}}
 local themesAllowed={Midnight=true,Emerald=true,Violet=true,Light=true,Ocean=true,Rose=true}
 local function profileId(name)
     if type(name)~='string' then return nil end
@@ -266,7 +266,7 @@ function app.loadProfile(name)
     app.config.storyInterval=1.5 -- Migrate profiles saved with the old 5-second interval.
     for key,range in pairs(ranges) do
         local v=incoming[key]
-        if type(v)=='number' and v==v and v>=range[1] and v<=range[2] then
+        if type(v)=='number' and v==v and v>=range[1] and v<=range[2] and(key~='windowScale'or v==0 or v>=55)then
             app.config[key]=range[3] and math.floor(v) or v
         end
     end
@@ -3468,6 +3468,7 @@ local function animate(obj,properties,duration)
 end
 local window={width=805,height=565,x=.5,y=.5,compact=false,minimized=false,visible=true}
 local applyResponsiveLayout=function() end
+local openSizeMenu=function()end
 local cancelInteraction=function() end
 local notify=function() end
 local tooltip=function() end
@@ -3611,6 +3612,8 @@ local function readGeometry()
     end
     window.width=number('AO_UI_WindowW',805,600,1200)
     window.height=number('AO_UI_WindowH',565,420,1000)
+    local zoom=number('AO_UI_WindowScale',0,0,125)
+    window.scalePercent=zoom==0 and 0 or math.clamp(math.floor(zoom),55,125)
     window.x=number('AO_UI_WindowX',.5,0,1)
     window.y=number('AO_UI_WindowY',.5,0,1)
     if tonumber(flags.AO_UI_WindowX)==-1 then window.x=.5 end
@@ -3622,7 +3625,9 @@ local function sizeForDevice()
     local width=window.compact and math.min(window.width,math.max(240,view.X-16)) or window.width
     local height=window.compact and math.min(window.height,math.max(260,view.Y-16)) or window.height
     window.shownWidth=width;window.shownHeight=height
-    scale.Scale=math.min(1,math.max(.01,(view.X-16)/width),math.max(.01,(view.Y-16)/height))
+    local fit=math.min(math.max(.01,(view.X-16)/width),math.max(.01,(view.Y-16)/height))
+    window.zoom=window.scalePercent==0 and(UIS.TouchEnabled and .8 or 1)or window.scalePercent/100
+    scale.Scale=math.min(fit,math.min(1,fit)*window.zoom)
     local actualHeight=window.minimized and 57 or height
     main.Size=UDim2.fromOffset(width,actualHeight)
     main.Position=UDim2.fromOffset(math.max(0,view.X-width*scale.Scale)*window.x,
@@ -3633,6 +3638,7 @@ local function sizeForDevice()
     if window.reflowOverlays then window.reflowOverlays() end
 end
 local function saveGeometry()
+    flags.AO_UI_WindowScale=window.scalePercent
     flags.AO_UI_WindowW=window.width;flags.AO_UI_WindowH=window.height
     flags.AO_UI_WindowX=window.x;flags.AO_UI_WindowY=window.y
     saveAppearance()
@@ -3671,7 +3677,7 @@ smallTitle.Size=UDim2.fromOffset(42,16)
 local performanceStats=newText(header,'FPS: -- | Ping: --',11,false)
 performanceStats.Name='PerformanceStats'
 performanceStats.Position=UDim2.fromOffset(110,32)
-performanceStats.Size=UDim2.new(1,-195,0,16)
+performanceStats.Size=UDim2.new(1,-245,0,16)
 performanceStats.TextTruncate=Enum.TextTruncate.AtEnd
 -- One lightweight frame counter. Ping reads local engine statistics, never a remote.
 do
@@ -3700,8 +3706,11 @@ do
     end))else performanceStats.Text='FPS: N/A | Ping: N/A'end
 end
 local sessionBadge=newText(header,'● READY',11,true)
-sessionBadge.Position=UDim2.new(1,-190,0,20)
+sessionBadge.Position=UDim2.new(1,-250,0,20)
 sessionBadge.Size=UDim2.fromOffset(105,20)
+local sizeShortcut=uiButton(header,'Size',UDim2.fromOffset(42,28))
+sizeShortcut.Name='WindowSizeButton';sizeShortcut.Position=UDim2.new(1,-125,0,14)
+trackUI(sizeShortcut.Activated:Connect(function()openSizeMenu(sizeShortcut)end))
 local hide=uiButton(header,'—',UDim2.fromOffset(30,28))
 hide.Position=UDim2.new(1,-77,0,14)
 local dismiss=uiButton(header,'×',UDim2.fromOffset(30,28))
@@ -3863,6 +3872,12 @@ local menuList=make('ScrollingFrame',menu,{Name='DropdownOptions',Position=UDim2
     CanvasSize=UDim2.fromOffset(0,0),AutomaticCanvasSize=Enum.AutomaticSize.Y,ScrollBarThickness=3})
 skin(menuList,'ScrollBarImageColor3','accent')
 make('UIListLayout',menuList,{Padding=UDim.new(0,5),SortOrder=Enum.SortOrder.LayoutOrder})
+local multiToolbar=make('Frame',menu,{Name='MultiSelectToolbar',Visible=false,BackgroundTransparency=1,
+    Position=UDim2.fromOffset(6,50),Size=UDim2.new(1,-12,0,36),ZIndex=153})
+local selectAll=uiButton(multiToolbar,'Select all',UDim2.new(.5,-3,1,0))
+selectAll.Name='SelectAllOptions';selectAll.ZIndex=154
+local deselectAll=uiButton(multiToolbar,'Deselect all',UDim2.new(.5,-3,1,0))
+deselectAll.Name='DeselectAllOptions';deselectAll.Position=UDim2.new(.5,3,0,0);deselectAll.ZIndex=154
 local menuData=nil
 local function releaseOwnFocus()
     pcall(function()
@@ -3871,7 +3886,7 @@ local function releaseOwnFocus()
     end)
 end
 local function hideMenu()
-    menu.Visible=false;menuDismiss.Visible=false;menuData=nil
+    menu.Visible=false;menuDismiss.Visible=false;multiToolbar.Visible=false;menuData=nil
     releaseOwnFocus()
     for _,connection in ipairs(menuConnections) do connection:Disconnect() end
     menuConnections={}
@@ -3892,6 +3907,10 @@ local function paintOption(option,label,checked)
 end
 local function renderMenuOptions()
     if not menuData then return end
+    local multi=menuData.multi==true
+    multiToolbar.Visible=multi
+    menuList.Position=UDim2.fromOffset(6,multi and 94 or 50)
+    menuList.Size=UDim2.new(1,-12,1,multi and -100 or -56)
     for _,connection in ipairs(menuConnections) do connection:Disconnect() end
     menuConnections={}
     for _,child in ipairs(menuList:GetChildren()) do
@@ -3905,7 +3924,7 @@ local function renderMenuOptions()
             count=count+1
             local selected=menuData.multi and menuData.selected and menuData.selected()[label]
             local caption=tostring(label)
-            local choice=uiButton(menuList,caption,UDim2.new(1,-4,0,38))
+            local choice=uiButton(menuList,caption,UDim2.new(1,-4,0,menuData.rowHeight or 38))
             choice.LayoutOrder=index;choice.ZIndex=152;choice:SetAttribute('ChoiceLabel',tostring(label))
             choice.TextXAlignment=Enum.TextXAlignment.Left
             make('UIPadding',choice,{PaddingLeft=UDim.new(0,12),PaddingRight=UDim.new(0,12)})
@@ -3935,12 +3954,27 @@ local function renderMenuOptions()
     end
     menuList.CanvasPosition=scrollBefore
 end
+local function selectEveryOption(enabled)
+    local data=menuData
+    if not data or not data.multi then return end
+    if data.setAll then data.setAll(enabled)
+    else
+        local current=data.selected and data.selected()or {}
+        for index,label in ipairs(data.options)do
+            if menuData~=data then break end
+            if (current[label]==true)~=enabled then data.choose(index,label)end
+        end
+    end
+    if menuData==data then renderMenuOptions()end
+end
+trackUI(selectAll.Activated:Connect(function()selectEveryOption(true)end))
+trackUI(deselectAll.Activated:Connect(function()selectEveryOption(false)end))
 menuSearch:GetPropertyChangedSignal('Text'):Connect(function() menuList.CanvasPosition=Vector2.new(0,0);renderMenuOptions() end)
-local function openMenu(anchor,options,choose)
+local function openMenu(anchor,options,choose,rowHeight)
     hideMenu()
     local view=viewport()
     local width=math.min(420,view.X-24)
-    local height=math.min(math.max(110,#options*43+60),420,view.Y-24)
+    local height=math.min(math.max(110,#options*((rowHeight or 38)+5)+60),420,view.Y-24)
     local position=anchor.AbsolutePosition
     local top=position.Y+anchor.AbsoluteSize.Y+6
     if top+height>view.Y-8 then top=position.Y-height-6 end
@@ -3949,13 +3983,21 @@ local function openMenu(anchor,options,choose)
         math.clamp(top,8,math.max(8,view.Y-height-8)))
     menuList.CanvasPosition=Vector2.new(0,0)
     menuSearch.Text=''
-    menuData={options=options,choose=choose,anchor=anchor}
+    menuData={options=options,choose=choose,anchor=anchor,rowHeight=rowHeight}
     renderMenuOptions()
     menuDismiss.Visible=true;menu.Visible=true
     local target=menu.Size
     menu.Size=UDim2.fromOffset(width,math.max(72,height-12))
     animate(menu,{Size=target},.14)
 end
+openSizeMenu=function(anchor)
+    if menu.Visible then hideMenu();return end
+    local values={0,65,80,100,115}
+    openMenu(anchor,{'Auto','Small (65%)','Medium (80%)','Large (100%)','Extra large (115%)'},function(index)
+        setFlag('AO_UI_WindowScale',values[index])
+    end,44)
+end
+
 local function dropdownChevron(button)
     for i,rotation in ipairs({45,-45})do
         local arm=make('Frame',button,{Name='DropdownChevron'..i,AnchorPoint=Vector2.new(.5,.5),Position=UDim2.new(1,-17+(i-1)*4,.5,0),Size=UDim2.fromOffset(6,2),Rotation=rotation,BorderSizePixel=0})
@@ -4049,7 +4091,7 @@ repaintControls=function()
         end
     end
     local geometryChanged=false
-    for _,key in ipairs({'AO_UI_WindowW','AO_UI_WindowH','AO_UI_WindowX','AO_UI_WindowY'}) do
+    for _,key in ipairs({'AO_UI_WindowScale','AO_UI_WindowW','AO_UI_WindowH','AO_UI_WindowX','AO_UI_WindowY'}) do
         if window[key]~=flags[key] then geometryChanged=true;window[key]=flags[key] end
     end
     if geometryChanged then readGeometry();cancelInteraction();sizeForDevice() end
@@ -4167,7 +4209,13 @@ selectedBosses=addAction('Boss','Bosses','SELECT',function()
         flags.BossSelectionRevision=(tonumber(flags.BossSelectionRevision) or 0)+1
         repaintControls()
     end)
-    menuData.multi=true;menuData.selected=selected;renderMenuOptions()
+    menuData.multi=true;menuData.selected=selected
+    menuData.setAll=function(enabled)
+        for _,boss in ipairs(ctx.storyBosses)do ctx.app.config['story_'..boss.key]=enabled end
+        flags.BossSelectionRevision=(tonumber(flags.BossSelectionRevision)or 0)+1
+        repaintControls()
+    end
+    renderMenuOptions()
 end)
 selectedBosses.Name='StoryBossSelection'
 dropdownChevron(selectedBosses)
@@ -4371,7 +4419,9 @@ exBosses=addAction('EX','Bosses','SELECT',function()
         local out={};for _,stage in ipairs(exStages)do if ids[stage]then out[#out+1]=stage end end
         setFlag('exSelection',table.concat(out,','))
     end)
-    menuData.multi=true;menuData.selected=selected;renderMenuOptions()
+    menuData.multi=true;menuData.selected=selected
+    menuData.setAll=function(enabled)setFlag('exSelection',enabled and table.concat(exStages,',')or'')end
+    renderMenuOptions()
 end)
 exBosses.Name='ExBossSelection'
 dropdownChevron(exBosses)
@@ -4443,6 +4493,30 @@ addToggle('Settings','No Render 3D','noRender')
 local graphicsStatus=addStatus('Settings','Graphics status','Off')
 section('Settings','Appearance')
 addDropdown('Settings','Theme','AO_UI_Theme',{'Midnight','Ocean','Violet','Emerald','Rose','Light'})
+local sizePreset
+sizePreset=addAction('Settings','Interface size','AUTO',function()openSizeMenu(sizePreset)end)
+sizePreset.Name='WindowSizePreset';dropdownChevron(sizePreset)
+local scaleRow=row('Settings','Size adjustment')
+local scaleControls=make('Frame',scaleRow,{Name='WindowScaleControls',BackgroundTransparency=1,
+    Position=UDim2.new(1,-202,.5,-21),Size=UDim2.fromOffset(188,42)})
+responsiveRows[scaleRow].kind='windowScale';responsiveRows[scaleRow].controls=scaleControls
+local smaller=uiButton(scaleControls,'-',UDim2.fromOffset(44,42));smaller.Name='WindowSizeDecrease'
+local scaleValue=newText(scaleControls,'100%',14,true);scaleValue.Name='WindowScaleValue'
+scaleValue.Position=UDim2.fromOffset(50,0);scaleValue.Size=UDim2.fromOffset(88,42);scaleValue.TextXAlignment=Enum.TextXAlignment.Center
+local larger=uiButton(scaleControls,'+',UDim2.fromOffset(44,42));larger.Name='WindowSizeIncrease';larger.Position=UDim2.fromOffset(144,0)
+local function stepScale(step)
+    local current=tonumber(flags.AO_UI_WindowScale)or 0
+    if current==0 then current=UIS.TouchEnabled and 80 or 100 end
+    setFlag('AO_UI_WindowScale',math.clamp(current+step,55,125))
+end
+trackUI(smaller.Activated:Connect(function()stepScale(-5)end))
+trackUI(larger.Activated:Connect(function()stepScale(5)end))
+widgets[#widgets+1]=function()
+    local percent=tonumber(flags.AO_UI_WindowScale)or 0
+    sizePreset.Text=percent==0 and 'Auto'or(percent..'%')
+    scaleValue.Text=percent==0 and('Auto '..(UIS.TouchEnabled and '80%'or'100%'))or(percent..'%')
+end
+
 local transparencyRow=row('Settings','Transparency')
 responsiveRows[transparencyRow].kind='transparency'
 local transparencyText=newText(transparencyRow,'15%',12,true)
@@ -4583,6 +4657,13 @@ touchToggle.Position=UDim2.new(1,-54,0,54)
 touchToggle.MouseButton1Click:Connect(function()
     if lifecycle.alive then setWindowVisible(not window.visible) end
 end)
+local touchSize=uiButton(touchRoot,'Size',UDim2.fromOffset(46,40))
+touchSize.Name='TouchWindowSize';touchSize.Position=UDim2.new(1,-54,0,100);touchSize.TextSize=12
+trackUI(touchSize.Activated:Connect(function()
+    if not lifecycle.alive then return end
+    if not window.visible or not root.Enabled then setWindowVisible(true)end
+    openSizeMenu(touchSize)
+end))
 local hotkey=trackUI(UIS.InputBegan:Connect(function(input,used)
     if not used and input.KeyCode==Enum.KeyCode.RightShift and state.alive then
         setWindowVisible(not window.visible)
@@ -4674,8 +4755,9 @@ applyResponsiveLayout=function()
     sidebar.Visible=not window.minimized;body.Visible=not window.minimized
     divider.Visible=not compact and not window.minimized
     sessionBadge.Visible=not compact
-    bigTitle.Size=UDim2.new(1,-150,0,22)
+    bigTitle.Size=UDim2.new(1,-195,0,22)
     smallTitle.Size=UDim2.fromOffset(42,16)
+    performanceStats.Visible=width>=320
     resizeHandle.Visible=not window.minimized and not compact
     for r,entry in pairs(responsiveRows) do
         if not compact then
@@ -4698,6 +4780,8 @@ applyResponsiveLayout=function()
                 entry.timer.Position=UDim2.fromOffset(12,40);entry.timer.Size=UDim2.new(1,-130,0,30)
                 entry.timer.TextXAlignment=Enum.TextXAlignment.Left
                 entry.toggle.Position=UDim2.new(1,-106,0,36);entry.toggle.Size=UDim2.fromOffset(94,38)
+            elseif entry.kind=='windowScale'then
+                entry.controls.Position=UDim2.new(1,-202,0,34);entry.controls.Size=UDim2.fromOffset(188,42)
             elseif entry.kind=='transparency' then
                 transparencyText.Position=UDim2.new(1,-60,0,8);transparencyText.Size=UDim2.fromOffset(46,22)
                 slider.Position=UDim2.fromOffset(14,36);slider.Size=UDim2.new(1,-28,0,38)
@@ -4816,7 +4900,7 @@ local ui
 local uiState={alive=true,connections={},gameIcon='rbxthumb://type=GameIcon&id='..tostring(game.GameId or game.PlaceId)..'&w=150&h=150'}
 local uiFlags={}
 local profileView={}
-local flagKeys={AO_UI_Theme='theme',AO_UI_Transparency='transparency',AO_UI_WindowW='windowW',AO_UI_WindowH='windowH',AO_UI_WindowX='windowX',AO_UI_WindowY='windowY'}
+local flagKeys={AO_UI_WindowScale='windowScale',AO_UI_Theme='theme',AO_UI_Transparency='transparency',AO_UI_WindowW='windowW',AO_UI_WindowH='windowH',AO_UI_WindowX='windowX',AO_UI_WindowY='windowY'}
 local function syncUI()
     for key,configKey in pairs(flagKeys) do uiFlags[key]=app.config[configKey] end
     for _,key in ipairs({'exSelection','exStage','exAutoEquip','exStopAtCap','boostFps','noRender','frenzyMovement','frenzyTiming','autoFrenzy','rushBoons','dungeonMovement','dungeonWalk','autoRealm','realmPotion','huntCashOut','farm','bossFarm','delay','timeout','autoRealm','antiAfk','autoExecuteOnHop','pauseForRift','sequenceBossDungeon','storyDifficulty','dungeonDifficulty','dungeonPath','dungeonCashOut','dungeonTeam','dungeonReserves'}) do uiFlags[key]=app.config[key] end
@@ -4844,7 +4928,7 @@ local function setUIFlag(key,value)
     local range=ranges[configKey]
     if range then
         local number=tonumber(value)
-        if number and number==number and number>=range[1] and number<=range[2] then app.config[configKey]=range[3] and math.floor(number) or number end
+        if number and number==number and number>=range[1] and number<=range[2] and(configKey~='windowScale'or number==0 or number>=55)then app.config[configKey]=range[3] and math.floor(number) or number end
     elseif configKey=='boostFps'or configKey=='noRender'then
         if type(value)=='boolean'then app.config[configKey]=value;app.applyPerformance()end
     elseif configKey=='exSelection'then
