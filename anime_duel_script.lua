@@ -3708,9 +3708,11 @@ end
 local sessionBadge=newText(header,'● READY',11,true)
 sessionBadge.Position=UDim2.new(1,-250,0,20)
 sessionBadge.Size=UDim2.fromOffset(105,20)
-local sizeShortcut=uiButton(header,'Size',UDim2.fromOffset(42,28))
-sizeShortcut.Name='WindowSizeButton';sizeShortcut.Position=UDim2.new(1,-125,0,14)
-trackUI(sizeShortcut.Activated:Connect(function()openSizeMenu(sizeShortcut)end))
+do
+    local sizeShortcut=uiButton(header,'Size',UDim2.fromOffset(42,28))
+    sizeShortcut.Name='WindowSizeButton';sizeShortcut.Position=UDim2.new(1,-125,0,14)
+    trackUI(sizeShortcut.Activated:Connect(function()openSizeMenu(sizeShortcut)end))
+end
 local hide=uiButton(header,'—',UDim2.fromOffset(30,28))
 hide.Position=UDim2.new(1,-77,0,14)
 local dismiss=uiButton(header,'×',UDim2.fromOffset(30,28))
@@ -4493,28 +4495,30 @@ addToggle('Settings','No Render 3D','noRender')
 local graphicsStatus=addStatus('Settings','Graphics status','Off')
 section('Settings','Appearance')
 addDropdown('Settings','Theme','AO_UI_Theme',{'Midnight','Ocean','Violet','Emerald','Rose','Light'})
-local sizePreset
-sizePreset=addAction('Settings','Interface size','AUTO',function()openSizeMenu(sizePreset)end)
-sizePreset.Name='WindowSizePreset';dropdownChevron(sizePreset)
-local scaleRow=row('Settings','Size adjustment')
-local scaleControls=make('Frame',scaleRow,{Name='WindowScaleControls',BackgroundTransparency=1,
-    Position=UDim2.new(1,-202,.5,-21),Size=UDim2.fromOffset(188,42)})
-responsiveRows[scaleRow].kind='windowScale';responsiveRows[scaleRow].controls=scaleControls
-local smaller=uiButton(scaleControls,'-',UDim2.fromOffset(44,42));smaller.Name='WindowSizeDecrease'
-local scaleValue=newText(scaleControls,'100%',14,true);scaleValue.Name='WindowScaleValue'
-scaleValue.Position=UDim2.fromOffset(50,0);scaleValue.Size=UDim2.fromOffset(88,42);scaleValue.TextXAlignment=Enum.TextXAlignment.Center
-local larger=uiButton(scaleControls,'+',UDim2.fromOffset(44,42));larger.Name='WindowSizeIncrease';larger.Position=UDim2.fromOffset(144,0)
-local function stepScale(step)
-    local current=tonumber(flags.AO_UI_WindowScale)or 0
-    if current==0 then current=UIS.TouchEnabled and 80 or 100 end
-    setFlag('AO_UI_WindowScale',math.clamp(current+step,55,125))
-end
-trackUI(smaller.Activated:Connect(function()stepScale(-5)end))
-trackUI(larger.Activated:Connect(function()stepScale(5)end))
-widgets[#widgets+1]=function()
-    local percent=tonumber(flags.AO_UI_WindowScale)or 0
-    sizePreset.Text=percent==0 and 'Auto'or(percent..'%')
-    scaleValue.Text=percent==0 and('Auto '..(UIS.TouchEnabled and '80%'or'100%'))or(percent..'%')
+do
+    local sizePreset
+    sizePreset=addAction('Settings','Interface size','AUTO',function()openSizeMenu(sizePreset)end)
+    sizePreset.Name='WindowSizePreset';dropdownChevron(sizePreset)
+    local scaleRow=row('Settings','Size adjustment')
+    local scaleControls=make('Frame',scaleRow,{Name='WindowScaleControls',BackgroundTransparency=1,
+        Position=UDim2.new(1,-202,.5,-21),Size=UDim2.fromOffset(188,42)})
+    responsiveRows[scaleRow].kind='windowScale';responsiveRows[scaleRow].controls=scaleControls
+    local smaller=uiButton(scaleControls,'-',UDim2.fromOffset(44,42));smaller.Name='WindowSizeDecrease'
+    local scaleValue=newText(scaleControls,'100%',14,true);scaleValue.Name='WindowScaleValue'
+    scaleValue.Position=UDim2.fromOffset(50,0);scaleValue.Size=UDim2.fromOffset(88,42);scaleValue.TextXAlignment=Enum.TextXAlignment.Center
+    local larger=uiButton(scaleControls,'+',UDim2.fromOffset(44,42));larger.Name='WindowSizeIncrease';larger.Position=UDim2.fromOffset(144,0)
+    local function stepScale(step)
+        local current=tonumber(flags.AO_UI_WindowScale)or 0
+        if current==0 then current=UIS.TouchEnabled and 80 or 100 end
+        setFlag('AO_UI_WindowScale',math.clamp(current+step,55,125))
+    end
+    trackUI(smaller.Activated:Connect(function()stepScale(-5)end))
+    trackUI(larger.Activated:Connect(function()stepScale(5)end))
+    widgets[#widgets+1]=function()
+        local percent=tonumber(flags.AO_UI_WindowScale)or 0
+        sizePreset.Text=percent==0 and 'Auto'or(percent..'%')
+        scaleValue.Text=percent==0 and('Auto '..(UIS.TouchEnabled and '80%'or'100%'))or(percent..'%')
+    end
 end
 
 local transparencyRow=row('Settings','Transparency')
@@ -4657,13 +4661,15 @@ touchToggle.Position=UDim2.new(1,-54,0,54)
 touchToggle.MouseButton1Click:Connect(function()
     if lifecycle.alive then setWindowVisible(not window.visible) end
 end)
-local touchSize=uiButton(touchRoot,'Size',UDim2.fromOffset(46,40))
-touchSize.Name='TouchWindowSize';touchSize.Position=UDim2.new(1,-54,0,100);touchSize.TextSize=12
-trackUI(touchSize.Activated:Connect(function()
-    if not lifecycle.alive then return end
-    if not window.visible or not root.Enabled then setWindowVisible(true)end
-    openSizeMenu(touchSize)
-end))
+do
+    local touchSize=uiButton(touchRoot,'Size',UDim2.fromOffset(46,40))
+    touchSize.Name='TouchWindowSize';touchSize.Position=UDim2.new(1,-54,0,100);touchSize.TextSize=12
+    trackUI(touchSize.Activated:Connect(function()
+        if not lifecycle.alive then return end
+        if not window.visible or not root.Enabled then setWindowVisible(true)end
+        openSizeMenu(touchSize)
+    end))
+end
 local hotkey=trackUI(UIS.InputBegan:Connect(function(input,used)
     if not used and input.KeyCode==Enum.KeyCode.RightShift and state.alive then
         setWindowVisible(not window.visible)
