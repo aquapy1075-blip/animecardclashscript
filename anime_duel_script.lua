@@ -484,17 +484,32 @@ do
         if app.alive then task.delay(3,app.realm.monitor)end
     end
 end
--- Graphics changes are event-driven and applied in small batches, never per frame.
-app.graphics={status='Off',generation=0,queue={},queued={},original={},boostApplied=false,noRenderApplied=false}
+-- Boost hides world rendering locally; interaction and collision data stay intact.
+app.graphics={status='Off',generation=0,queue={},kinds={},queued={},original=setmetatable({}, {__mode='k'}),head=1,tail=0,boostApplied=false,noRenderApplied=false}
 do
     local g=app.graphics
     local function set(obj,key,value)
         pcall(function()
+            local before=obj[key]
+            if before==value then return end
+            obj[key]=value
             local entry=g.original[obj]
             if not entry then entry={keys={},values={}};g.original[obj]=entry end
-            if not entry.keys[key]then entry.keys[key]=true;entry.values[key]=obj[key]end
-            if obj[key]~=value then obj[key]=value end
+            if not entry.keys[key]then entry.keys[key]=true;entry.values[key]=before end
         end)
+    end
+    local visualKinds={Decal=2,Texture=2,ParticleEmitter=3,Trail=3,Beam=3,Fire=3,Smoke=3,Sparkles=3,
+        BloomEffect=3,BlurEffect=3,ColorCorrectionEffect=3,DepthOfFieldEffect=3,SunRaysEffect=3,
+        ColorGradingEffect=3,PointLight=3,SpotLight=3,SurfaceLight=3,Highlight=3,BillboardGui=3,SurfaceGui=3,Clouds=3,
+        Atmosphere=4,Terrain=5}
+    local function classify(obj)
+        if obj:IsA('BasePart')then return 1 end
+        if type(obj.ClassName)=='string'then return visualKinds[obj.ClassName]end
+        if obj:IsA('Decal')or obj:IsA('Texture')then return 2 end
+        if obj:IsA('ParticleEmitter')or obj:IsA('Trail')or obj:IsA('Beam')or obj:IsA('Fire')or obj:IsA('Smoke')or obj:IsA('Sparkles')
+            or obj:IsA('PostEffect')or obj:IsA('Light')or obj:IsA('Highlight')or obj:IsA('BillboardGui')or obj:IsA('SurfaceGui')then return 3 end
+        if obj:IsA('Atmosphere')then return 4 end
+        if obj:IsA('Terrain')then return 5 end
     end
     local function characterPart(obj)
         local node=obj
@@ -505,122 +520,208 @@ do
         end
         return false
     end
-    local function optimize(obj)
-        if characterPart(obj)then return end
-        if obj:IsA('BasePart')then
+    local function optimize(obj,kind)
+        if not obj.Parent or characterPart(obj)then return end
+        if kind==1 then
+            set(obj,'LocalTransparencyModifier',1)
             set(obj,'CastShadow',false);set(obj,'Material',Enum.Material.SmoothPlastic);set(obj,'Reflectance',0)
-        elseif obj:IsA('Decal')or obj:IsA('Texture')then set(obj,'Transparency',1)
-        elseif obj:IsA('ParticleEmitter')or obj:IsA('Trail')or obj:IsA('Beam')or obj:IsA('Fire')or obj:IsA('Smoke')or obj:IsA('Sparkles')
-            or obj:IsA('PostEffect')then set(obj,'Enabled',false)
-        elseif obj:IsA('Atmosphere')then set(obj,'Density',0);set(obj,'Haze',0)
-        elseif obj:IsA('Terrain')then
+        elseif kind==2 then set(obj,'Transparency',1)
+        elseif kind==3 then set(obj,'Enabled',false)
+        elseif kind==4 then set(obj,'Density',0);set(obj,'Haze',0)
+        elseif kind==5 then
             set(obj,'WaterWaveSize',0);set(obj,'WaterWaveSpeed',0);set(obj,'WaterReflectance',0);set(obj,'WaterTransparency',1)
+            set(obj,'Decoration',false)
         end
+    end
+    local function boostStatus()
+        g.status=g.scanning and 'Applying graphics boost'or(g.boostApplied and(g.noRenderApplied and 'Boost FPS + No Render 3D enabled'or'Boost FPS enabled')or(g.noRenderApplied and 'No Render 3D enabled'or'Off'))
     end
     local function enqueue(obj)
         if not app.alive or not app.config.boostFps or g.queued[obj]then return end
-        g.queued[obj]=true;g.queue[#g.queue+1]=obj
+        local kind=classify(obj)
+        if not kind then return end
+        g.tail=g.tail+1;g.queue[g.tail]=obj;g.kinds[g.tail]=kind;g.queued[obj]=g.tail
         if g.worker then return end
         g.worker=true;local token=g.generation
         task.spawn(function()
-            task.wait() -- Coalesce additions before task.spawn can run the first batch immediately.
-            local index=1
-            while app.alive and app.config.boostFps and token==g.generation and index<=#g.queue do
-                local stop=math.min(index+149,#g.queue)
-                for i=index,stop do
-                    local part=g.queue[i];g.queued[part]=nil
-                    pcall(optimize,part)
-                end
-                index=stop+1
-                if index<=#g.queue then task.wait(.01)end
+            task.wait() -- Wait for this frame's streamed additions before editing instances.
+            while app.alive and app.config.boostFps and token==g.generation and g.head<=g.tail do
+                local deadline=os.clock()+.003
+                local count,visited=0,0
+                repeat
+                    local index=g.head;g.head=index+1
+                    local part,kind=g.queue[index],g.kinds[index]
+                    g.queue[index]=nil;g.kinds[index]=nil
+                    if part then g.queued[part]=nil;pcall(optimize,part,kind);count=count+1 end
+                    visited=visited+1
+                until g.head>g.tail or count>=64 or visited>=256 or os.clock()>=deadline
+                if g.head<=g.tail then task.wait()end
             end
-            if token==g.generation then g.queue={};g.queued={};g.worker=false;g.status=app.config.boostFps and(g.noRenderApplied and 'Boost FPS + No Render 3D enabled'or'Boost FPS enabled')or(g.noRenderApplied and 'No Render 3D enabled'or'Off');redraw()end
+            if token==g.generation then
+                g.queue={};g.kinds={};g.queued={};g.head=1;g.tail=0;g.worker=false
+                boostStatus();redraw()
+            end
         end)
     end
     function app.applyPerformance()
         if not app.alive then return end
         if app.config.boostFps and not g.boostApplied then
-            g.boostApplied=true;g.generation=g.generation+1;g.status='Applying graphics boost'
-            local ok,lighting=pcall(function()return game:GetService('Lighting')end)
-            if ok then
-                set(lighting,'GlobalShadows',false);set(lighting,'EnvironmentDiffuseScale',0);set(lighting,'EnvironmentSpecularScale',0);set(lighting,'FogEnd',9e9)
-                local valid,list=pcall(function()return lighting:GetDescendants()end)
-                if valid then for _,obj in ipairs(list)do enqueue(obj)end end
-            end
-            pcall(function()
-                local settings=UserSettings():GetService('UserGameSettings')
-                set(settings,'SavedQualityLevel',Enum.SavedQualitySetting.QualityLevel1)
+            g.boostApplied=true;g.generation=g.generation+1;g.status='Applying graphics boost';g.scanning=true
+            local token=g.generation
+            task.spawn(function()
+                if not app.alive or not app.config.boostFps or token~=g.generation then return end
+                local ok,lighting=pcall(function()return game:GetService('Lighting')end)
+                if ok then
+                    set(lighting,'GlobalShadows',false);set(lighting,'EnvironmentDiffuseScale',0);set(lighting,'EnvironmentSpecularScale',0);set(lighting,'FogEnd',9e9)
+                end
+                pcall(function()
+                    local settings=UserSettings():GetService('UserGameSettings')
+                    set(settings,'SavedQualityLevel',Enum.SavedQualitySetting.QualityLevel1)
+                end)
+                for _,container in ipairs(ok and {lighting,Workspace}or {Workspace})do
+                    if not app.alive or not app.config.boostFps or token~=g.generation then return end
+                    local valid,list=pcall(function()return container:GetDescendants()end)
+                    if valid then
+                        for index,obj in ipairs(list)do
+                            if not app.alive or not app.config.boostFps or token~=g.generation then return end
+                            enqueue(obj);list[index]=nil
+                            if index%256==0 then task.wait()end
+                        end
+                    end
+                end
+                if token==g.generation then g.scanning=false;boostStatus();redraw()end
             end)
-            local valid,list=pcall(function()return Workspace:GetDescendants()end)
-            if valid then for _,obj in ipairs(list)do enqueue(obj)end end
         elseif not app.config.boostFps and g.boostApplied then
-            g.generation=g.generation+1;g.queue={};g.queued={};g.worker=false;g.boostApplied=false
+            g.generation=g.generation+1;g.queue={};g.kinds={};g.queued={};g.head=1;g.tail=0;g.worker=false;g.scanning=false;g.boostApplied=false
             for obj,entry in pairs(g.original)do for key in pairs(entry.keys)do pcall(function()obj[key]=entry.values[key]end)end end
-            g.original={};g.status='Off'
+            g.original=setmetatable({}, {__mode='k'});g.status='Off'
         end
         if app.config.noRender~=g.noRenderApplied then
             local ok=pcall(function()game:GetService('RunService'):Set3dRenderingEnabled(not app.config.noRender)end)
-            if ok then g.noRenderApplied=app.config.noRender;g.status=g.boostApplied and(g.noRenderApplied and 'Boost FPS + No Render 3D enabled'or'Boost FPS enabled')or(g.noRenderApplied and 'No Render 3D enabled'or'Off')
+            if ok then g.noRenderApplied=app.config.noRender;boostStatus()
             else app.config.noRender=g.noRenderApplied;g.status='No Render unavailable in this executor'end
         end
         if g.noRenderApplied and g.status=='Off'then g.status='No Render 3D enabled'end
         redraw()
     end
     if Workspace.DescendantAdded then track(Workspace.DescendantAdded,enqueue)end
-    if Workspace.DescendantRemoving then track(Workspace.DescendantRemoving,function(obj)g.original[obj]=nil end)end
+    local function forget(obj)
+        g.original[obj]=nil
+        local index=g.queued[obj]
+        if index then g.queue[index]=nil;g.kinds[index]=nil;g.queued[obj]=nil end
+    end
+    if Workspace.DescendantRemoving then track(Workspace.DescendantRemoving,forget)end
     local ok,lighting=pcall(function()return game:GetService('Lighting')end)
     if ok and lighting.DescendantAdded then track(lighting.DescendantAdded,enqueue)end
-    if ok and lighting.DescendantRemoving then track(lighting.DescendantRemoving,function(obj)g.original[obj]=nil end)end
+    if ok and lighting.DescendantRemoving then track(lighting.DescendantRemoving,forget)end
 end
-app.serverHop={busy=false,status='Ready — chooses the least populated server found'}
-function app.joinLowPlayerServer()
+
+app.serverHop={busy=false,status='Ready — low-player servers; check your ping after joining',recent={}}
+do
     local h=app.serverHop
-    if not app.alive or h.busy then return false end
-    h.busy=true;h.status='Searching public servers';redraw()
-    task.spawn(function()
-        local ok,reason=pcall(function()
-            local cursor;local seen={};local best
-            local http=request or http_request or(syn and syn.request)or(http and http.request)
-            for page=1,3 do
-                if not app.alive then return end
-                local url='https://games.roblox.com/v1/games/'..tostring(game.PlaceId)..'/servers/Public?sortOrder=Asc&excludeFullGames=true&limit=100'
-                if cursor then url=url..'&cursor='..HttpService:UrlEncode(cursor)end
-                local body
-                if type(http)=='function'then
-                    local response=http({Url=url,Method='GET'})
-                    if type(response)~='table'or tonumber(response.StatusCode)~=200 then error('Server list request failed (HTTP '..tostring(type(response)=='table'and response.StatusCode or '?')..')',0)end
-                    body=response.Body
-                else body=game:HttpGet(url)end
-                local data=HttpService:JSONDecode(body)
-                if type(data)~='table'or type(data.data)~='table'then error('Invalid server list response',0)end
-                for _,server in ipairs(data.data)do
-                    local id=server.id;local playing=tonumber(server.playing);local capacity=tonumber(server.maxPlayers)
-                    if type(id)=='string'and id~=''and id~=game.JobId and playing and capacity and playing>=0 and playing%1==0 and playing<capacity then
-                        if not best or playing<best.playing then best={id=id,playing=playing}end
-                    end
-                end
-                if best then break end -- Ascending API order: first valid page has the lowest counts.
-                cursor=data.nextPageCursor
-                if type(cursor)~='string'or cursor==''or seen[cursor]then break end
-                seen[cursor]=true
+    local history=readJson(storage..'/servers.json')
+    if type(history)=='table'and history.place==game.PlaceId and type(history.ids)=='table'then
+        for _,id in ipairs(history.ids)do
+            if type(id)=='string'and #id>0 and #id<=128 and not table.find(h.recent,id)then
+                h.recent[#h.recent+1]=id;if #h.recent>=20 then break end
             end
-            if not best then error('No other available public server found',0)end
-            if not app.alive then return end
-            h.status='Joining server with '..best.playing..' player(s)';h.pending=best.id;redraw()
-            TeleportService:TeleportToPlaceInstance(game.PlaceId,best.id,player)
-            task.delay(20,function()
-                if app.alive and h.pending==best.id then h.busy=false;h.pending=nil;h.status='Teleport requested — retry if still here';redraw()end
+        end
+    end
+    local function remember(id)
+        if type(id)~='string'or id==''then return end
+        local index=table.find(h.recent,id);if index then table.remove(h.recent,index)end
+        table.insert(h.recent,1,id)
+        while #h.recent>20 do table.remove(h.recent)end
+    end
+    remember(game.JobId)
+    local function bodyFor(url)
+        local client=request
+        if type(client)~='function'then client=http_request end
+        if type(client)~='function'and type(syn)=='table'then client=syn.request end
+        if type(client)~='function'and type(http)=='table'then client=http.request end
+        if type(client)~='function'then return game:HttpGet(url)end
+        local response=client({Url=url,Method='GET'})
+        if type(response)~='table'or tonumber(response.StatusCode)~=200 then
+            error('Server list request failed (HTTP '..tostring(type(response)=='table'and response.StatusCode or '?')..')',0)
+        end
+        return response.Body
+    end
+    local function search(preferPing)
+        if not app.alive or h.busy then return false end
+        h.busy=true;h.requestId=(h.requestId or 0)+1
+        local token=h.requestId
+        h.status=preferPing and 'Searching low-player servers; server ping is an estimate'or'Searching public servers';redraw()
+        task.spawn(function()
+            local ok,reason=pcall(function()
+                local cursor;local cursors={};local ids={};local pool={};local fresh=0
+                for page=1,3 do
+                    if not app.alive then return end
+                    local url='https://games.roblox.com/v1/games/'..tostring(game.PlaceId)..'/servers/Public?sortOrder=Asc&excludeFullGames=true&limit=100'
+                    if cursor then url=url..'&cursor='..HttpService:UrlEncode(cursor)end
+                    local data=HttpService:JSONDecode(bodyFor(url))
+                    if type(data)~='table'or type(data.data)~='table'then error('Invalid server list response',0)end
+                    for _,server in ipairs(data.data)do
+                        if type(server)=='table'then
+                            local id=server.id;local playing=tonumber(server.playing);local capacity=tonumber(server.maxPlayers)
+                            if type(id)=='string'and #id>0 and #id<=128 and id~=game.JobId and not ids[id]
+                                and playing and playing==playing and playing>=0 and playing%1==0
+                                and capacity and capacity<math.huge and capacity%1==0 and playing<capacity then
+                                ids[id]=true
+                                local ping=tonumber(server.ping)
+                                if not ping or ping~=ping or ping<=0 or ping>=60000 then ping=nil end
+                                local recent=table.find(h.recent,id)
+                                pool[#pool+1]={id=id,playing=playing,ping=ping,recent=recent}
+                                if not recent then fresh=fresh+1 end
+                            end
+                        end
+                    end
+                    if (not preferPing and #pool>0)or(preferPing and fresh>=20)then break end
+                    cursor=data.nextPageCursor
+                    if type(cursor)~='string'or cursor==''or cursors[cursor]then break end
+                    cursors[cursor]=true
+                end
+                if #pool==0 then error('No other available public server found',0)end
+                local best
+                if preferPing then
+                    local minimum=math.huge;local oldest=0
+                    if fresh==0 then for _,candidate in ipairs(pool)do oldest=math.max(oldest,candidate.recent or 0)end end
+                    for _,candidate in ipairs(pool)do
+                        if (fresh>0 and not candidate.recent)or(fresh==0 and candidate.recent==oldest)then minimum=math.min(minimum,candidate.playing)end
+                    end
+                    for _,candidate in ipairs(pool)do
+                        if candidate.playing<=minimum+3 and((fresh>0 and not candidate.recent)or(fresh==0 and candidate.recent==oldest))then
+                            if not best or(candidate.ping and(not best.ping or candidate.ping<best.ping))
+                                or(candidate.ping==best.ping and candidate.playing<best.playing)then best=candidate end
+                        end
+                    end
+                else
+                    for _,candidate in ipairs(pool)do if not best or candidate.playing<best.playing then best=candidate end end
+                end
+                if not best or not app.alive then return end
+                h.status='Joining server with '..best.playing..' player(s)'
+                if preferPing then h.status=h.status..(best.ping and(' / server ping ~'..math.floor(best.ping)..' ms; compare after joining')or' / ping unavailable; compare after joining')end
+                h.pending=best.id;redraw()
+                remember(game.JobId);remember(best.id)
+                writeJson(storage..'/servers.json',{place=game.PlaceId,ids=h.recent})
+                if not app.alive then return end
+                TeleportService:TeleportToPlaceInstance(game.PlaceId,best.id,player)
+                task.delay(20,function()
+                    if app.alive and h.requestId==token and h.pending==best.id then
+                        h.busy=false;h.pending=nil;h.status='Teleport requested — retry if still here';redraw()
+                    end
+                end)
             end)
+            if not ok then h.busy=false;h.pending=nil;h.status=tostring(reason);redraw()
+            elseif not app.alive then h.busy=false;h.pending=nil end
         end)
-        if not ok then h.busy=false;h.pending=nil;h.status=tostring(reason);redraw()
-        elseif not app.alive then h.busy=false end
-    end)
-    return true
+        return true
+    end
+    function app.joinLowPlayerServer()return search(false)end
+    function app.hopServer()return search(true)end
+    if TeleportService.TeleportInitFailed then track(TeleportService.TeleportInitFailed,function(who,_,message)
+        if who==player and h.pending then h.busy=false;h.pending=nil;h.status='Server hop failed: '..tostring(message);redraw()end
+    end)end
 end
-if TeleportService.TeleportInitFailed then track(TeleportService.TeleportInitFailed,function(who,_,message)
-    local h=app.serverHop
-    if who==player and h.pending then h.busy=false;h.pending=nil;h.status='Server hop failed: '..tostring(message);redraw()end
-end)end
 
 app.rush={enabled=false,worker=false,status='Ready',version=0,busy=false,ended={},history={},historySeen={}}
 local function acceptRushState(value,explicit)
@@ -788,12 +889,14 @@ end
 local function closePriorityBattle(id)
     if not id then return end
     local p=app.priority
+    local changed=p.battles[id]~=nil or(p.lease and p.lease.id==id)
     p.battles[id]=nil
     if not p.closed[id] then
         p.closed[id]=true;p.closedOrder[#p.closedOrder+1]=id
         if #p.closedOrder>128 then p.closed[table.remove(p.closedOrder,1)]=nil end
     end
     if p.lease and p.lease.id==id then p.lease=nil end
+    return changed==true
 end
 local battleState=findRemote('BattleState')
 local battleEvent=findRemote('BattleEvent')
@@ -801,29 +904,32 @@ app.priority.canSequence=battleState~=nil and battleEvent~=nil
 if battleState and battleState.OnClientEvent then track(battleState.OnClientEvent,function(data)
     if type(data)~='table' then return end
     local p=app.priority;local lane=tonumber(data.lane) or 1
+    local changed=false
     local id=type(data.battleId)=='string' and data.battleId or nil
     if data.active==false then
-        if id then closePriorityBattle(id)
+        if id then changed=closePriorityBattle(id)
         else
             local ids={};for key,b in pairs(p.battles) do if b.lane==lane then ids[#ids+1]=key end end
-            for _,key in ipairs(ids) do closePriorityBattle(key) end
+            for _,key in ipairs(ids) do changed=closePriorityBattle(key)or changed end
         end
     elseif data.active==true and id and not p.closed[id] then
         local ids={};for key,b in pairs(p.battles) do if b.lane==lane and key~=id then ids[#ids+1]=key end end
-        for _,key in ipairs(ids) do closePriorityBattle(key) end
+        for _,key in ipairs(ids) do changed=closePriorityBattle(key)or changed end
         local prior=p.battles[id]
         local isRift=data.mode=='rift' or data.source=='rift' or data.rift==true or type(data.rift)=='table' or (prior and prior.rift)
         p.observedCapacity=math.max(p.observedCapacity or 1,math.min(lane,3))
-        p.battles[id]={lane=lane,rift=isRift==true,mode=data.mode or data.source or (prior and prior.mode)}
+        local mode=data.mode or data.source or(prior and prior.mode)
+        if not prior or prior.lane~=lane or prior.rift~=(isRift==true)or prior.mode~=mode then
+            p.battles[id]={lane=lane,rift=isRift==true,mode=mode};changed=true
+        end
         if isRift then p.riftProgressAt=os.clock() end
     end
-    redraw()
+    if changed then redraw()end
 end) end
 if battleEvent and battleEvent.OnClientEvent then track(battleEvent.OnClientEvent,function(data)
     if type(data)=='table' and data.type=='BattleEnd' then
         local id=type(data.battleId)=='string' and data.battleId or nil
-        if id then closePriorityBattle(id) end
-        redraw()
+        if id and closePriorityBattle(id)then redraw()end
     end
 end) end
 local function riftPriority()
@@ -926,7 +1032,7 @@ local function priorityReason()
             if not spare and (p.lease or (not fighting and next(p.battles))) then
                 p.status='Dungeon paused — waiting for Story/other battle to finish';return p.status
             end
-            if select(1,app.battleSlots())==1 and not fighting and readyStoryBoss() then p.status='Dungeon yielding to a ready Story Boss';return p.status end
+            if capacity==1 and not fighting and readyStoryBoss() then p.status='Dungeon yielding to a ready Story Boss';return p.status end
         end
     end
     p.status='Ready — Rift first, then ready Boss, then Dungeon'
@@ -2569,7 +2675,11 @@ end
 do
     local h=app.frenzy
     local prompts=setmetatable({},{__mode='k'})
-    local function register(obj)if obj:IsA('ProximityPrompt')then prompts[obj]=true end end
+    local lobbyAnchors=setmetatable({},{__mode='k'})
+    local function register(obj)
+        if obj:IsA('ProximityPrompt')then prompts[obj]=true end
+        if obj.Name=='Treasure Hunter'or obj.Name=='LuckFountain'then lobbyAnchors[obj]=true end
+    end
     if Workspace.DescendantAdded then track(Workspace.DescendantAdded,register)end
     local function clock()
         local ok,now=pcall(function()return Workspace:GetServerTimeNow()end)
@@ -3064,8 +3174,13 @@ do
         end
         return false
     end
-    local function scanPrompts()
+    local indexed=false
+    local lastFullScan=-math.huge
+    local function scanPrompts(recoverMissing)
+        if indexed and(not recoverMissing or os.clock()-lastFullScan<5)then return false end
+        indexed=true;lastFullScan=os.clock()
         for _,obj in ipairs(Workspace:GetDescendants())do register(obj)end
+        return true
     end
     local function nearbyChest(maxDistance)
         local _,root=body();if not root then return nil end
@@ -3075,8 +3190,13 @@ do
         end
     end
     local function lobbyAnchor()
-        for _,obj in ipairs(Workspace:GetDescendants())do
-            if obj.Name=='Treasure Hunter' or obj.Name=='LuckFountain' then
+        for obj in pairs(lobbyAnchors)do
+            local ancestor=obj
+            while ancestor and ancestor~=Workspace do ancestor=ancestor.Parent end
+            if ancestor~=Workspace or(obj.Name~='Treasure Hunter'and obj.Name~='LuckFountain')then
+                lobbyAnchors[obj]=nil
+            else
+                -- Read the live position; streamed anchors can move without being re-added.
                 local pos=positionOf(obj);if pos then return pos end
             end
         end
@@ -3110,7 +3230,7 @@ do
         h.lobbyArrival={character=character,position=root.Position,entryRevision=app.dungeon.entryRevision or 0}
         local start=root.Position;local untilAt=os.clock()+10
         repeat
-            sleep(.5);scanPrompts()
+            sleep(.5);scanPrompts(true)
             if player.Character~=character then h.lobbyArrival=nil;return false end
             if nearLobby()or(root.Position-start).Magnitude>30 then
                 h.lobbyArrival.position=root.Position
@@ -3127,7 +3247,8 @@ do
         checkF()
         local untilAt=os.clock()+25
         repeat
-            scanPrompts()
+            if nearbyChest()then return true end
+            scanPrompts(true)
             if nearbyChest()then return true end
             sleep(.5)
         until os.clock()>untilAt
@@ -3257,7 +3378,6 @@ do
         local disabledWait
         while h.count<target and os.clock()<untilAt do
             checkF()
-            scanPrompts()
             local _,root=body();if not root then h.status='Waiting for character';return end
             local best,position,nearest,bestTarget
             local filtered={opened=0,disabled=0,noPart=0,failed=0,eligible=0}
@@ -3283,6 +3403,8 @@ do
             end
             h.scanState=filtered
             if not best then
+                -- DescendantAdded handles normal discovery; recover missed streaming events only.
+                if scanPrompts(true)then continue end
                 if filtered.disabled>0 then
                     disabledWait=disabledWait or os.clock()
                     if os.clock()-disabledWait<7 then
@@ -3574,8 +3696,8 @@ local root=make('ScreenGui',playerGui,{
     ZIndexBehavior=Enum.ZIndexBehavior.Sibling,DisplayOrder=9900,
 })
 state.gui=root
-local main=make('CanvasGroup',root,{
-    Name='Window',GroupTransparency=0,Active=false,
+local main=make('Frame',root,{
+    Name='Window',Active=false,
     Size=UDim2.fromOffset(805,565),Position=UDim2.new(.5,-402,.5,-282),
     BorderSizePixel=0,BackgroundTransparency=0,
 })
@@ -3774,6 +3896,7 @@ for i,name in ipairs(tabNames) do
         page.Position=UDim2.fromOffset(0,9)
         animate(page,{Position=UDim2.fromOffset(0,0)},.18)
         repaintControls()
+        if window.refreshOverview then window.refreshOverview()end
     end)
 end
 local widgets={}
@@ -4263,6 +4386,7 @@ do
             for key,group in pairs(dungeonUI.groups) do group.Visible=key==name end
             for key,control in pairs(dungeonUI.buttons) do skin(control,'BackgroundColor3',key==name and 'selected' or 'row') end
             tabPages.Dungeon.CanvasPosition=Vector2.new(0,0)
+            if window.refreshOverview then window.refreshOverview()end
         end))
     end
     widgets[#widgets+1]=function()
@@ -4493,8 +4617,8 @@ addAction('Config','Delete profile','DELETE',function() ctx.deleteProfile(flags.
 local configStatus=addStatus('Config','Storage','Ready')
 local configAuto=addStatus('Config','Auto Load','None')
 section('Settings','Server')
-addAction('Settings','Rejoin server','REJOIN',ctx.rejoinServer)
-addAction('Settings','Join low player server','JOIN',function()app.joinLowPlayerServer()end)
+addAction('Settings','Rejoin same server','REJOIN',ctx.rejoinServer)
+addAction('Settings','Hop server','HOP',function()app.hopServer()end)
 local serverHopStatus=addStatus('Settings','Server selection',app.serverHop.status)
 addToggle('Settings','Anti-AFK','antiAfk')
 addToggle('Settings','Auto execute after hop','autoExecuteOnHop')
@@ -4661,16 +4785,16 @@ local function setWindowVisible(show)
     if show then
         root.Enabled=true;shadow.Visible=true;sizeForDevice()
         local target=main.Position
-        main.GroupTransparency=1
         main.Position=UDim2.fromOffset(target.X.Offset,target.Y.Offset+12)
-        animate(main,{GroupTransparency=0,Position=target},.18)
+        animate(main,{Position=target},.18)
+        repaintControls()
+        if window.refreshOverview then window.refreshOverview()end
         pumpToast()
     else
         releaseOwnFocus()
-        animate(main,{GroupTransparency=1},.15)
         delay(.16,function()
             if not lifecycle.alive or token~=window.visibilityRevision then return end
-            root.Enabled=false;shadow.Visible=false;main.GroupTransparency=0
+            root.Enabled=false;shadow.Visible=false
         end)
     end
 end
@@ -4686,15 +4810,6 @@ touchToggle.Position=UDim2.new(1,-54,0,54)
 touchToggle.MouseButton1Click:Connect(function()
     if lifecycle.alive then setWindowVisible(not window.visible) end
 end)
-do
-    local touchSize=uiButton(touchRoot,'Size',UDim2.fromOffset(46,40))
-    touchSize.Name='TouchWindowSize';touchSize.Position=UDim2.new(1,-54,0,100);touchSize.TextSize=12
-    trackUI(touchSize.Activated:Connect(function()
-        if not lifecycle.alive then return end
-        if not window.visible or not root.Enabled then setWindowVisible(true)end
-        openSizeMenu(touchSize)
-    end))
-end
 local hotkey=trackUI(UIS.InputBegan:Connect(function(input,used)
     if not used and input.KeyCode==Enum.KeyCode.RightShift and state.alive then
         setWindowVisible(not window.visible)
@@ -4715,7 +4830,6 @@ trackUI(root:GetPropertyChangedSignal('Enabled'):Connect(function()
         window.visible=root.Enabled
         local tween=lifecycle.tweens[main]
         if tween then tween:Cancel();lifecycle.tweens[main]=nil end
-        main.GroupTransparency=0
     end
     if not root.Enabled then cancelInteraction();suspendOverlays(); end
     shadow.Visible=root.Enabled
@@ -4834,6 +4948,8 @@ local function refreshOverview()
     local app=ctx.app
     local running=(app.ex.enabled and 1 or 0)+(app.rush.enabled and 1 or 0)+(app.story.enabled and 1 or 0)+(app.dungeon.enabled and 1 or 0)+(app.hardcore.enabled and 1 or 0)+(app.hunt.enabled and 1 or 0)
     showStatus(sessionBadge,running>0 and (running..' ACTIVE') or 'STANDBY')
+    -- Background events update model state immediately. Formatting hidden histories is unnecessary.
+    if selectedTab=='Boss'then
     showStatus(bossLive,app.story.status)
     local selectedCount,readyCount,coolingCount=0,0,0
     for _,boss in ipairs(ctx.storyBosses) do
@@ -4846,7 +4962,7 @@ local function refreshOverview()
         end
         showStatus(cooldownLabels[boss.id],remaining>0 and ctx.cooldownText(remaining) or 'No known cooldown')
     end
-    showStatus(priorityLive,ctx.app.priority.status)
+    elseif selectedTab=='Frenzy'then
     showStatus(burrowLive,app.burrow.status)
     showStatus(frenzyLive,app.frenzy.status)
     local f=app.frenzy
@@ -4861,11 +4977,10 @@ local function refreshOverview()
             showStatus(label,stamp..' / '..(item.confirmed~=nil and (item.confirmed..' / 24 confirmed')or'Unknown server count')..' / '..item.observed..' prompt receipts')
         else showStatus(label,i==1 and 'No recorded events yet' or '--')end
     end
-    local capacity,used,free=app.battleSlots()
-    showStatus(slotsLive,used..' / '..capacity..' busy · '..free..' free')
-    showStatus(realmLive,app.realm.status)
+    elseif selectedTab=='EX'then
     showStatus(exLive,app.ex.status)
     showStatus(exRewards,(app.ex.paid and (tostring(app.ex.paid)..' / '..tostring(app.ex.cap or 600)..' daily cores')or'Waiting for game state')..' / '..app.ex.wins..' wins / '..app.ex.losses..' losses')
+    elseif selectedTab=='Boss Rush'then
     showStatus(rushLive,app.rush.status)
     local rr=app.rush.view and app.rush.view.run
     showStatus(rushProgress,rr and ((rr.label or ('Step '..rr.step))..' / '..rr.phase..' / '..tostring(rr.earned or 0)..' Marks') or 'No active run')
@@ -4876,9 +4991,11 @@ local function refreshOverview()
             showStatus(label,(item.cleared and 'CLEAR' or 'DEFEAT')..' / '..elapsed..' / Wave '..tostring(item.wave or '?')..' / '..tostring(item.earned or 0)..' Marks')
         else showStatus(label,i==1 and 'No completed runs yet' or '--')end
     end
+    elseif selectedTab=='Hunt'then
     showStatus(huntLive,app.hunt.status)
     local hr=app.hunt.view and app.hunt.view.run
     showStatus(huntProgress,hr and ('Wave '..hr.wave..' / '..hr.phase..' / '..hr.cleared..' cleared')or'No active hunt')
+    elseif selectedTab=='Hardcore'then
     showStatus(hardcoreLive,app.hardcore.status)
     local serverNow=0
     pcall(function()serverNow=Workspace:GetServerTimeNow()end)
@@ -4891,11 +5008,14 @@ local function refreshOverview()
         end
         showStatus(hardcoreTimers[id],text)
     end
+    elseif selectedTab=='Dungeon'then
+        if dungeonUI.active=='Overview'then
     showStatus(dungeonLive,app.dungeon.status)
     showStatus(dungeonTravel,app.dungeon.travelStatus or 'Auto — checking area')
     local dr=app.dungeon.view and app.dungeon.view.run
     showStatus(dungeonProgress,dr and ('Room '..tostring(dr.room)..' / '..tostring(dr.phase)) or 'No active Dungeon')
     if dr then local alive,average=ctx.dungeonVitals(dr);showStatus(dungeonHealth,alive..' alive / '..math.floor(average*100+.5)..'% HP') else showStatus(dungeonHealth,'--') end
+        elseif dungeonUI.active=='History'then
     for i,label in ipairs(dungeonHistory) do
         local item=app.dungeon.history[i]
         label.Parent.Visible=item~=nil or i==1
@@ -4904,12 +5024,21 @@ local function refreshOverview()
             showStatus(label,tostring(item.difficulty or '?')..' · '..tostring(item.reason)..' · '..string.format('%02d:%02d',math.floor(seconds/60),seconds%60)..' · '..tostring(item.cleared or '?')..' rooms\n'..item.rewards)
         else showStatus(label,'No completed runs yet') end
     end
-    showStatus(graphicsStatus,app.graphics.status)
-    showStatus(serverHopStatus,app.serverHop.status)
-    showStatus(configStatus,app.profiles.status)
-    showStatus(configAuto,app.profiles.auto or 'OFF')
-
+        elseif dungeonUI.active=='Settings'then
+            showStatus(priorityLive,app.priority.status)
+            local capacity,used,free=app.battleSlots()
+            showStatus(slotsLive,used..' / '..capacity..' busy · '..free..' free')
+        end
+    elseif selectedTab=='Settings'then
+        showStatus(realmLive,app.realm.status)
+        showStatus(graphicsStatus,app.graphics.status)
+        showStatus(serverHopStatus,app.serverHop.status)
+    elseif selectedTab=='Config'then
+        showStatus(configStatus,app.profiles.status)
+        showStatus(configAuto,app.profiles.auto or 'OFF')
+    end
 end
+window.refreshOverview=refreshOverview
 
 repaintControls()
 refreshOverview()
