@@ -7,6 +7,10 @@ root=Path(__file__).resolve().parents[1]
 src=(root/'anime_duel_script.lua').read_text()
 binary=os.environ.get('LUAU_BIN') or shutil.which('luau')
 if not binary: raise SystemExit('Set LUAU_BIN to a standalone Luau executable')
+# Mobile loadstring compilers can run without optimization. Keep that path covered:
+# -O1 can eliminate unused locals and hide an otherwise fatal 200-register overflow.
+optimization=os.environ.get('LUAU_OPTIMIZATION','0')
+if optimization not in ('0','1','2'): raise SystemExit('LUAU_OPTIMIZATION must be 0, 1 or 2')
 mock=r'''
 local now=0
 local os={clock=function() return now end,date=function() return '00:00:00' end}
@@ -193,7 +197,7 @@ def run_case(name, fixture, assertions):
     with tempfile.TemporaryDirectory(prefix='anime-duel-') as directory:
         path=Path(directory)/'test.luau'
         path.write_text(fixture+'\nlocal function loadScript()\n'+src+'\nend\nloadScript()\n'+assertions)
-        result=subprocess.run([binary,str(path)],capture_output=True,text=True)
+        result=subprocess.run([binary,'-O'+optimization,str(path)],capture_output=True,text=True)
         if result.returncode:
             print("FAILED:",name)
             Path("/tmp/failed-duel-test.luau").write_text(path.read_text())
