@@ -839,7 +839,7 @@ run_case('reference searchable multi-select changes boss selection without start
 local app=env.AnimeDuelScript
 local picker,search,menu
 for _,obj in ipairs(objects)do
- if obj.ClassName=='TextButton' and obj.Text=='1 selected' then picker=obj end
+ if obj.ClassName=='TextButton' and obj.Name=='StoryBossSelection' then picker=obj end
  if obj.Name=='DropdownSearch' then search=obj end
  if obj.Name=='DropdownMenu' then menu=obj end
 end
@@ -1480,20 +1480,6 @@ assert(find('DungeonGroupTeam').Visible and not app.uiError,tostring(app.uiError
 app.destroy()
 ''')
 
-run_case('Prism fonts and moving gradient text suspend when hidden and disconnect on unload',mock+r'''
-local heartbeat=signal();services.RunService={Heartbeat=heartbeat}
-''',r'''
-local app=env.AnimeDuelScript
-local title,gradient
-for _,o in ipairs(objects)do if o.Text=='ANIME DUEL' then title=o;gradient=o:FindFirstChild('OriginTextGradient')end end
-assert(title and title.Font==Enum.Font.GothamBold)
-heartbeat:Fire(.1);assert(gradient.Offset,'animation moves gradient')
-local prior=gradient.Offset
-app.Root.Enabled=false;heartbeat:Fire(.1);assert(gradient.Offset==prior,'hidden UI does no animation work')
-app.Root.Enabled=true;heartbeat:Fire(.1);assert(gradient.Offset~=prior)
-app.destroy()
-local after=gradient.Offset;heartbeat:Fire(.1);assert(gradient.Offset==after,'animation disconnected')
-''')
 
 run_case('ACO Dungeon exposes one toggle with no duplicate Start and Stop controls',mock,r'''
 local app=env.AnimeDuelScript;local label
@@ -1501,7 +1487,7 @@ for _,o in ipairs(objects)do
  assert(o.Text~='START DUNGEON' and o.Text~='STOP DUNGEON')
  if o.Text=='Auto Dungeon' then label=o end
 end
-assert(label and label.Font==Enum.Font.GothamBold and label.TextSize==14)
+assert(label and label.Font==Enum.Font.BuilderSansBold and label.TextSize==15)
 app.destroy()
 ''')
 run_case('Boss and Dungeon preferences both survive profile recreation and Auto Start restores both',mock+file_mock+dungeon_mock+priority_mock,r'''
@@ -1856,7 +1842,7 @@ local forbidden={['Selected targets']=true,['Attempt interval']=true,['Cycle tra
 for _,o in ipairs(objects)do
  if o.Name:match('^Nav') and o.ClassName=='TextButton'then
   nav=nav+1;assert(expected[o.Text],o.Text)
-  local marker=o:FindFirstChild('SelectedMarker');assert(marker and marker.Position.X.Offset==-14,'marker sits before padded label')
+  local marker=o:FindFirstChild('SelectedMarker');assert(marker and marker.Position.X.Offset==14 and marker.Size.X.Offset==6,'selected dot has its own padding, clear of the text')
  end
  assert(not forbidden[o.Text],o.Text)
  if type(o.Text)=='string'then assert(not o.Text:find('▾',1,true) and not o.Text:find('NATIVE EDITION',1,true))end
@@ -3639,4 +3625,75 @@ schedule(.3,function()
  app.stop('rush')
 end)
 drain();app.destroy()
+''')
+run_case('EX multi-selection prioritizes each unclaimed daily bonus before rotating repeat wins',mock+ex_mock,r'''
+local app=prepareEx();local h=app.ex
+app.config.exSelection='flame_captain,sun_user'
+app.dungeon.collection.cards.flame_captain={damage=20,health=30};app.dungeon.collection.definitions.flame_captain={}
+local stage=h.selectStage();assert(stage=='flame_captain')
+h.firsts.flame_captain=true
+stage=h.selectStage();assert(stage=='sun_user','unclaimed daily stage comes first')
+h.firsts.sun_user=true
+stage=h.selectStage();assert(stage=='flame_captain','after first wins, rotate selected stages')
+stage=h.selectStage();assert(stage=='sun_user')
+app.destroy()
+''')
+run_case('EX still clears an unpaid first-win stage after the shared 600-core cap',mock+ex_mock,r'''
+local app=prepareEx();local h=app.ex;app.config.exSelection='flame_captain,sun_user'
+app.dungeon.collection.cards.flame_captain={damage=20};app.dungeon.collection.definitions.flame_captain={}
+h.paid=600;h.firsts.flame_captain=true
+local stage=h.selectStage();assert(stage=='sun_user')
+h.firsts.sun_user=true
+local _,_,reason=h.selectStage();assert(reason=='cap')
+app.destroy()
+''')
+run_case('EX skips selected bosses with missing cards and supports selecting no bosses',mock+ex_mock,r'''
+local app=prepareEx();app.config.exSelection='flame_captain,sun_user'
+assert(app.ex.selectStage()=='sun_user','missing Flame Captain does not block Sun User')
+app.config.exSelection=''
+local _,_,reason=app.ex.selectStage();assert(reason=='empty')
+app.start('ex');schedule(1,function()app.stop('ex')end);drain()
+assert(exCalls==0 and #equips==0);app.destroy()
+''')
+run_case('EX multi-selection persists, removes duplicates and retains old single-boss profile compatibility',mock+file_mock,r'''
+local app=env.AnimeDuelScript;app.config.exStage='sun_user';assert(app.saveProfile('LegacyEX'))
+app.config.exSelection='flame_captain,sun_user';assert(app.saveProfile('MultiEX'))
+app.config.exSelection='';assert(app.loadProfile('MultiEX'))
+assert(table.concat(app.selectedExStages(),',')=='flame_captain,sun_user')
+assert(app.loadProfile('LegacyEX')and app.config.exSelection==nil and app.selectedExStages()[1]=='sun_user')
+local data=HttpService:JSONDecode(files['AnimeDuelScript/42/profiles/MultiEX.json']);data.config.exSelection='invalid,sun_user,sun_user'
+files['AnimeDuelScript/42/profiles/MultiEX.json']=HttpService:JSONEncode(data)
+assert(app.loadProfile('MultiEX'));assert(#app.selectedExStages()==1 and app.selectedExStages()[1]=='sun_user')
+app.destroy()
+''')
+run_case('EX multi-select uses readable names, stays open and never starts combat from selection',mock,r'''
+local app=env.AnimeDuelScript;local picker,menu
+for _,obj in ipairs(objects)do if obj.Name=='ExBossSelection'then picker=obj elseif obj.Name=='DropdownMenu'then menu=obj end end
+picker.MouseButton1Click:Fire();assert(menu.Visible)
+local choice
+for _,obj in ipairs(objects)do if obj:GetAttribute('ChoiceLabel')=='Sun User'and obj.Parent then choice=obj end end
+assert(choice);choice.Activated:Fire()
+assert(menu.Visible and #app.selectedExStages()==2 and not app.ex.enabled and not app.ex.worker)
+app.destroy()
+''')
+run_case('Soft glass shell uses readable Builder Sans, static themed backgrounds and all theme variants',mock,r'''
+local app=env.AnimeDuelScript;local window,art,wash,title,sidebar
+for _,obj in ipairs(objects)do
+ if obj.Name=='Window'then window=obj elseif obj.Name=='ThemeArtwork'then art=obj elseif obj.Name=='ThemeWash'then wash=obj elseif obj.Name=='Sidebar'then sidebar=obj end
+ if obj.Text=='ANIME DUEL'then title=obj end
+ assert(obj.Name~='OriginTextGradient','no continuously animated text gradient')
+end
+assert(window and art and wash and sidebar and title.Font==Enum.Font.BuilderSansBold)
+assert(window.BackgroundTransparency<.1,'underlying game text does not bleed through the UI')
+local seen={}
+for _,theme in ipairs({'Midnight','Ocean','Violet','Emerald','Rose','Light'})do
+ app.config.theme=theme;app.ui.Repaint() -- config is reflected via normal redraw below
+ app.setBossActive('world',false)
+ assert(not app.uiError,tostring(app.uiError))
+ seen[theme]=window.BackgroundColor3
+end
+assert(seen.Rose.R~=seen.Ocean.R or seen.Rose.G~=seen.Ocean.G,'themes retain their own surface palette')
+Workspace.CurrentCamera.ViewportSize=Vector2.new(390,844);Workspace.CurrentCamera:GetPropertyChangedSignal('ViewportSize'):Fire()
+assert(sidebar.ScrollingDirection==Enum.ScrollingDirection.X)
+app.destroy()
 ''')
