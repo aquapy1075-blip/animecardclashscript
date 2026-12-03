@@ -60,7 +60,7 @@ function Instance.new(class)
  local props={BackgroundTransparency=0,ClassName=class,Name=class,Visible=true,Enabled=true,Text='',Position=dim(0,0,0,0),
   Size=dim(0,0,0,0),AbsolutePosition={X=0,Y=0},AbsoluteSize={X=720,Y=58}}
  local signals={};local attributes={};local obj;local methods={}
- function methods:IsA(k)return k==class or k=='GuiObject' and class~='ScreenGui' and class~='UICorner' and class~='UIStroke' and class~='UIListLayout' and class~='UIPadding' end
+ function methods:IsA(k)return k==class or k=='GuiButton' and(class=='TextButton'or class=='ImageButton')or k=='GuiObject' and class~='ScreenGui' and class~='UICorner' and class~='UIStroke' and class~='UIListLayout' and class~='UIPadding' end
  function methods:GetChildren()
   local out={};for _,v in ipairs(objects)do if v.Parent==obj then table.insert(out,v)end end;return out
  end
@@ -3695,5 +3695,113 @@ end
 assert(seen.Rose.R~=seen.Ocean.R or seen.Rose.G~=seen.Ocean.G,'themes retain their own surface palette')
 Workspace.CurrentCamera.ViewportSize=Vector2.new(390,844);Workspace.CurrentCamera:GetPropertyChangedSignal('ViewportSize'):Fire()
 assert(sidebar.ScrollingDirection==Enum.ScrollingDirection.X)
+app.destroy()
+''')
+size_ui_helpers=r'''
+local function named(name)
+ for i=#objects,1,-1 do local obj=objects[i];if obj.Name==name and obj.Parent then return obj end end
+ error('missing UI '..name)
+end
+local function chooseSize(label)
+ if named('DropdownMenu').Visible then named('CloseDropdown').Activated:Fire()end
+ named('WindowSizeButton').Activated:Fire()
+ for _,obj in ipairs(objects)do
+  if obj.Parent and obj:GetAttribute('ChoiceLabel')==label then obj.Activated:Fire();return end
+ end
+ error('missing size choice '..label)
+end
+'''
+run_case('Size presets and five-percent buttons change physical size without starting automation',mock+size_ui_helpers,r'''
+local app=env.AnimeDuelScript;local window=named('Window');local zoom=window:FindFirstChild('UIScale')
+assert(app.config.windowScale==0 and zoom.Scale==1)
+local width,height=window.Size.X.Offset,window.Size.Y.Offset
+chooseSize('Small (65%)')
+assert(app.config.windowScale==65 and math.abs(zoom.Scale-.65)<.001)
+assert(window.Size.X.Offset==width and window.Size.Y.Offset==height,'preserve logical layout and saved desktop dimensions')
+named('WindowSizeIncrease').Activated:Fire();assert(app.config.windowScale==70)
+named('WindowSizeDecrease').Activated:Fire();assert(app.config.windowScale==65)
+for i=1,20 do named('WindowSizeDecrease').Activated:Fire()end;assert(app.config.windowScale==55)
+for i=1,30 do named('WindowSizeIncrease').Activated:Fire()end;assert(app.config.windowScale==125)
+chooseSize('Auto');assert(app.config.windowScale==0 and zoom.Scale==1)
+assert(#calls==0 and not app.worker and not app.rush.worker and not app.dungeon.worker)
+app.destroy()
+''')
+run_case('Mobile Auto is smaller and the size popup and touch shortcut remain unscaled',mock+size_ui_helpers+r'''
+UIS.TouchEnabled=true;Workspace.CurrentCamera.ViewportSize=Vector2.new(390,844)
+''',r'''
+local app=env.AnimeDuelScript;local window=named('Window');local zoom=window:FindFirstChild('UIScale')
+assert(math.abs(zoom.Scale-.8)<.001)
+assert(window.Size.X.Offset*zoom.Scale<374)
+chooseSize('Small (65%)');assert(math.abs(zoom.Scale-.65)<.001)
+local touch=named('TouchWindowSize');assert(touch.Size.X.Offset==46 and touch.Size.Y.Offset==40 and not touch:IsDescendantOf(window))
+named('TouchWindowToggle').MouseButton1Click:Fire();assert(app.Root.Enabled,'hide animation has not disabled root yet')
+local delayedHide=maintenance[#maintenance]
+touch.Activated:Fire();assert(app.Root.Enabled and named('DropdownMenu').Visible)
+delayedHide();assert(app.Root.Enabled,'Size cancels a pending hide animation')
+named('CloseDropdown').Activated:Fire()
+app.Root.Enabled=false;touch.Activated:Fire();assert(app.Root.Enabled and named('DropdownMenu').Visible)
+local popup=named('DropdownMenu');assert(popup.Parent==app.Root and not popup:IsDescendantOf(window))
+for _,obj in ipairs(objects)do if obj.Parent and obj:GetAttribute('ChoiceLabel')=='Large (100%)'then
+ assert(obj.Size.Y.Offset==44,'finger-size option independent of main zoom');obj.Activated:Fire();break
+end end
+assert(app.config.windowScale==100 and math.abs(zoom.Scale-1)<.001)
+app.destroy()
+''')
+run_case('UI zoom stays in screen bounds across viewport rotation and enlargement',mock+size_ui_helpers,r'''
+local app=env.AnimeDuelScript
+chooseSize('Extra large (115%)')
+local window=named('Window');local zoom=window:FindFirstChild('UIScale')
+for _,dims in ipairs({{390,844},{844,390},{320,568},{1280,720}})do
+ Workspace.CurrentCamera.ViewportSize=Vector2.new(dims[1],dims[2]);Workspace.CurrentCamera:GetPropertyChangedSignal('ViewportSize'):Fire()
+ local w,h=window.Size.X.Offset*zoom.Scale,window.Size.Y.Offset*zoom.Scale
+ assert(w<=dims[1]-16+.01 and h<=dims[2]-16+.01,'size must fit viewport')
+ assert(window.Position.X.Offset>=0 and window.Position.Y.Offset>=0)
+ assert(window.Position.X.Offset+w<=dims[1]and window.Position.Y.Offset+h<=dims[2])
+ for _,obj in ipairs(objects)do if obj.Parent and obj.Text=='ANIME DUEL'then
+  local titleRight=obj.Position.X.Offset+window.Size.X.Offset*obj.Size.X.Scale+obj.Size.X.Offset
+  assert(titleRight<=window.Size.X.Offset-125-8,'header reserves space for the Size shortcut')
+ end end
+end
+assert(app.config.windowW==805 and app.config.windowH==565,'rotation never overwrites desktop dimensions')
+app.destroy()
+''')
+run_case('Size selection persists in the existing account config and rejects invalid scales',mock+file_mock+size_ui_helpers,r'''
+local app=env.AnimeDuelScript
+chooseSize('Small (65%)');assert(app.saveProfile('SmallUI'))
+chooseSize('Large (100%)');assert(app.loadProfile('SmallUI')and app.config.windowScale==65)
+local data=HttpService:JSONDecode(files['AnimeDuelScript/42/profiles/SmallUI.json'])
+for _,bad in ipairs({-1,1,54,126,'small'})do
+ data.config.windowScale=bad;files['AnimeDuelScript/42/profiles/SmallUI.json']=HttpService:JSONEncode(data)
+ assert(app.loadProfile('SmallUI')and app.config.windowScale==65,'invalid config cannot make UI inaccessible')
+end
+assert(app.saveProfile('SmallUI'))
+app.destroy();loadScript();app=env.AnimeDuelScript
+assert(app.config.windowScale==65)
+local window=named('Window');assert(math.abs(window:FindFirstChild('UIScale').Scale-.65)<.001)
+app.destroy()
+''')
+run_case('EX Select all and Deselect all affect all options even when search hides most of the list',mock+size_ui_helpers,r'''
+local app=env.AnimeDuelScript;named('ExBossSelection').MouseButton1Click:Fire()
+local toolbar=named('MultiSelectToolbar');local menu=named('DropdownMenu');assert(toolbar.Visible and menu.Visible)
+local search=named('DropdownSearch');search.Text='Sun User';search:GetPropertyChangedSignal('Text'):Fire()
+named('SelectAllOptions').Activated:Fire();assert(#app.selectedExStages()==11 and menu.Visible and search.Text=='Sun User')
+named('SelectAllOptions').Activated:Fire();assert(#app.selectedExStages()==11,'idempotent Select all')
+named('DeselectAllOptions').Activated:Fire();assert(#app.selectedExStages()==0 and menu.Visible)
+named('DeselectAllOptions').Activated:Fire();assert(#app.selectedExStages()==0)
+assert(not app.ex.worker and not app.ex.enabled and #calls==0)
+named('CloseDropdown').Activated:Fire();named('WindowSizeButton').Activated:Fire()
+assert(not toolbar.Visible and named('DropdownOptions').Position.Y.Offset==50,'bulk toolbar only belongs to multi-selects')
+app.destroy()
+''')
+run_case('Story Boss bulk selection updates config without starting any mode',mock+size_ui_helpers,r'''
+local app=env.AnimeDuelScript;named('StoryBossSelection').MouseButton1Click:Fire()
+named('DropdownSearch').Text='Body Devil';named('DropdownSearch'):GetPropertyChangedSignal('Text'):Fire()
+named('SelectAllOptions').Activated:Fire()
+local n=0
+for key,value in pairs(app.config)do if key:match('^story_')then n=n+1;assert(value==true,key)end end
+assert(n>=8)
+named('DeselectAllOptions').Activated:Fire()
+for key,value in pairs(app.config)do if key:match('^story_')then assert(value==false,key)end end
+assert(not app.story.worker and not app.story.enabled and #calls==0)
 app.destroy()
 ''')
