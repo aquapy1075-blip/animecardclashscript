@@ -39,6 +39,7 @@ assert(remotes, 'Remotes not found')
 local action = remotes:WaitForChild('DraftAction', 15)
 local event = remotes:WaitForChild('DraftEvent', 15)
 assert(action and event, 'DraftAction/DraftEvent not found')
+local exStages={'flame_captain','almighty','pride','dracula','crimson_knight','aizo','sun_user','ghost','bread_lover','lulu','ramen_father'}
 local app = {build='studio-v20-guild-hunt',alive=true, enabled=false, worker=false, bosses={}, connections={}, snapshot=nil,
     version=0, resultVersion=0, wins=0, losses=0, clears=0,
     status='Ready — press START', recovery={}, stage=nil, runId=nil,
@@ -46,6 +47,19 @@ local app = {build='studio-v20-guild-hunt',alive=true, enabled=false, worker=fal
 app.climb={enabled=false,worker=false,status='Ready — press START CLIMB'}
 app.dungeon={enabled=false,worker=false,status='Ready — press START DUNGEON',version=0,history={},historySeen={}}
 app.ex={enabled=false,worker=false,busy=false,status='Ready',wins=0,losses=0,stages={},firsts={}}
+local function cleanExSelection(raw)
+    local picked={}
+    for id in tostring(raw):gmatch('[%w_]+')do picked[id]=true end
+    local out={};for _,id in ipairs(exStages)do if picked[id]then out[#out+1]=id end end
+    return table.concat(out,',')
+end
+function app.selectedExStages()
+    local raw=app.config.exSelection
+    if raw==nil then return table.find(exStages,app.config.exStage)and {app.config.exStage}or {}end
+    local out={};for id in cleanExSelection(raw):gmatch('[%w_]+')do out[#out+1]=id end
+    return out
+end
+
 app.story={enabled=false,worker=false,status='Ready — press START BOSS',requests=0,cooldowns={},nextAttemptAt=0}
 local storyBosses={
     {key='purple_forest',id='purple_forest_boss',name='Water Master',secret=false},
@@ -238,6 +252,7 @@ function app.loadProfile(name)
         storageStatus('Profile unavailable or invalid');return false
     end
     local incoming=data.config
+    app.config.exSelection=type(incoming.exSelection)=='string'and cleanExSelection(incoming.exSelection)or nil
     if type(incoming.exStage)=='string'and incoming.exStage:match('^[%w_]+$')then app.config.exStage=incoming.exStage end
     if table.find({'Normal','Hard','Nightmare'},incoming.dungeonDifficulty) then app.config.dungeonDifficulty=incoming.dungeonDifficulty end
     if table.find({'Auto','Teleport','Walk'},incoming.dungeonMovement)then app.config.dungeonMovement=incoming.dungeonMovement
@@ -2262,7 +2277,6 @@ local function runHuntLoop()
 end
 
 -- EX uses the captured ExAction('Fight', card) and SetAttackSlot(slot, ownedVariant).
-local exStages={'flame_captain','almighty','pride','dracula','crimson_knight','aizo','sun_user','ghost','bread_lover','lulu','ramen_father'}
 do
     local h=app.ex
     local exEvent=findRemote('ExEvent')
@@ -2340,6 +2354,26 @@ do
         end
         return chosen
     end
+    function h.selectStage()
+        local list=app.selectedExStages()
+        if #list==0 then return nil,nil,'empty' end
+        local capped=app.config.exStopAtCap and h.paid and h.paid>=(h.cap or 600)
+        local rewardEligible=false
+        for pass=1,2 do
+            for offset=1,#list do
+                local index=((h.cursor or 0)+offset-1)%#list+1
+                local stage=list[index];local info=h.stages[stage]
+                local firstDone=h.firsts[stage]==true or(info and info.firstDone==true)
+                if (not capped or not firstDone)and(pass==2 or not firstDone)then
+                    rewardEligible=true
+                    local owned=requiredCard(stage)
+                    local available=app.config.exAutoEquip and owned or(not app.config.exAutoEquip and(not info or info.inDeck~=false))
+                    if available then h.cursor=index;return stage,owned end
+                end
+            end
+        end
+        return nil,nil,rewardEligible and 'missing'or'cap'
+    end
     local function loop()
         local remote=findRemote('ExAction')
         if not remote then error('ExAction unavailable',0)end
@@ -2356,21 +2390,18 @@ do
                 end
             else
                 awaitPriority()
-                local stage=app.config.exStage
-                if not table.find(exStages,stage)then error('Unknown EX stage',0)end
                 local now=clock()
                 if now and h.resetAt and now>=h.resetAt then h.paid=0;h.firsts={};h.resetAt=(math.floor(now/86400)+1)*86400;h.stages={}end
-                local info=h.stages[stage]
-                local firstDone=h.firsts[stage]==true or(info and info.firstDone==true)
-                if app.config.exStopAtCap and h.paid and h.paid>=(h.cap or 600)and firstDone then
-                    setStatus('EX daily cap reached — waiting for daily reset');pause(1)
-                else
-                    local owned=requiredCard(stage)
-                    if app.config.exAutoEquip and not owned then
-                        setStatus('Need an owned '..stage..' card for EX')
-                        if os.clock()-refreshAt>=15 then refreshAt=os.clock();app.refreshDungeonCollection()end
-                        pause(1)
+                local stage,owned,reason=h.selectStage()
+                if not stage then
+                    if reason=='empty'then setStatus('Select at least one EX boss')
+                    elseif reason=='cap'then setStatus('Selected EX first-win bonuses completed / daily cap reached — waiting for reset')
                     else
+                        setStatus('No selected EX boss has an available required card')
+                        if os.clock()-refreshAt>=15 then refreshAt=os.clock();app.refreshDungeonCollection()end
+                    end
+                    pause(1)
+                else
                         if app.config.exAutoEquip and h.equipped~=owned then
                             local equip=findRemote('SetAttackSlot')
                             if not equip then error('SetAttackSlot unavailable',0)end
@@ -2392,7 +2423,6 @@ do
                             if not pending.done then h.busy=true end
                             -- ExEvent/BattleState owns completion; an ok return never means victory.
                         end
-                    end
                 end
             end
         end
@@ -3443,21 +3473,13 @@ local notify=function() end
 local tooltip=function() end
 local responsiveRows={}
 local themes={
-    Light={bg='F2F5FC',side='E7EDF8',panel='FFFFFF',row='EAF0FA',text='14213A',muted='526781',accent='4264D9',line='D1DBED',selected='DDE8FF',selectedText='173C85',mint='087B72',gold='986014',rose='B33764',violet='7045BC'},
-    Midnight={bg='0B0D13',side='10121B',panel='171B28',row='202638',text='F0F4FF',muted='99A9C8',accent='6D8BFF',line='303B58',selected='28476B',selectedText='D9F4FF',mint='62DCC1',gold='F3C276',rose='F28FB4',violet='BAA0FF'},
-    Ocean={bg='080F16',side='0C1822',panel='102635',row='17394B',text='ECFAFF',muted='8EBACD',accent='36DBCE',line='255166',selected='164C56',selectedText='CFFFF6',mint='5CE1C2',gold='F4CC84',rose='FF9EBD',violet='B5A5FF'},
-    Violet={bg='171322',side='20192E',panel='2B213C',row='392C50',text='F6EFFF',muted='B8A8D4',accent='BC8AFF',line='534267',selected='503D78',selectedText='F4E8FF',mint='70E2CC',gold='F2CA83',rose='FFA0C1',violet='C7A8FF'},
-    Emerald={bg='101C18',side='152B24',panel='1C372D',row='29463A',text='EFFFF4',muted='A0C8B0',accent='60D8A8',line='3E6454',selected='235545',selectedText='D2FFEC',mint='79E8BD',gold='F4CE86',rose='FCA3C0',violet='B7ACFF'},
-    Rose={bg='23171C',side='311D27',panel='3E2633',row='503442',text='FFEFF4',muted='D9A9BC',accent='FF8FB2',line='704859',selected='64364E',selectedText='FFE2EE',mint='7AE5CE',gold='F5CF92',rose='FFABCD',violet='C8ADFF'},
+    Light={bg='F1ECE9',side='F5EFEB',panel='FFFDFC',row='EEE6E1',text='332B30',muted='7D6A74',accent='B16D8A',line='D9C8CE',selected='EBD5DF',selectedText='6B364F',mint='34896D',gold='A16D2C',rose='BE567E',violet='9160AF'},
+    Midnight={bg='E6E4F3',side='EAE7F5',panel='FCFAFF',row='EAE5F3',text='2D293E',muted='746C88',accent='8068BA',line='C9C0DB',selected='DAD1EC',selectedText='49366F',mint='34896D',gold='A16D2C',rose='BE567E',violet='9160AF'},
+    Ocean={bg='D9EDF1',side='E1F0F3',panel='F8FEFF',row='E0EFF2',text='19383F',muted='5A7980',accent='298C9C',line='BDD9DE',selected='BEDFE5',selectedText='245664',mint='34896D',gold='A16D2C',rose='BE567E',violet='9160AF'},
+    Violet={bg='EBDFF3',side='F0E5F7',panel='FEFAFF',row='EEE0F4',text='3C294B',muted='866995',accent='AA70C4',line='D6C0E1',selected='E2CBEF',selectedText='693E7C',mint='34896D',gold='A16D2C',rose='BE567E',violet='9160AF'},
+    Emerald={bg='DDEFE5',side='E6F3EB',panel='F9FEFA',row='E1EFE6',text='233D31',muted='678272',accent='398B65',line='BDD7C6',selected='C5E4D2',selectedText='2C6246',mint='34896D',gold='A16D2C',rose='BE567E',violet='9160AF'},
+    Rose={bg='F3D4E3',side='F7DEE9',panel='FFF8FA',row='F4DEE8',text='412A36',muted='8B6377',accent='E76C9D',line='DFC0CF',selected='EFC0D5',selectedText='7D3356',mint='34896D',gold='A16D2C',rose='BE567E',violet='9160AF'},
 }
--- Keep theme accents while using the same clear, neutral surface hierarchy.
-for name,palette in pairs(themes)do
-    if name~='Light'then
-        palette.bg='101014';palette.side='15151B';palette.panel='1B1B23';palette.row='24242F'
-        palette.line='41414F';palette.text='F4F4F8';palette.muted='B0B0C0'
-        palette.selected='30303E';palette.selectedText='FFFFFF'
-    end
-end
 local function rgb(hex)
     return Color3.fromRGB(tonumber(hex:sub(1,2),16),tonumber(hex:sub(3,4),16),tonumber(hex:sub(5,6),16))
 end
@@ -3469,7 +3491,7 @@ local updateTransparencyLabel=function() end
 local function transparencyValue()
     local value=tonumber(flags.AO_UI_Transparency) or 15
     if value~=value then value=15 end
-    return math.clamp(value,0,65)/100
+    return math.clamp(value,0,65)/100*.3
 end
 local function applyTransparency()
     local value=transparencyValue()
@@ -3512,33 +3534,15 @@ local function stroke(obj)
 end
 local textGradients=setmetatable({}, {__mode='k'})
 local function gradientText(label,bright)
-    if skinned[label] then skinned[label].TextColor3=nil end
-    label.TextColor3=Color3.fromRGB(255,255,255)
-    local gradient=label:FindFirstChild('OriginTextGradient')
-    if not gradient then gradient=make('UIGradient',label,{Name='OriginTextGradient',Rotation=0}) end
-    local palette=themes[flags.AO_UI_Theme] or themes.Midnight
-    local accent=rgb(palette.accent);local ink=rgb(palette.text);local mint=rgb(palette.mint)
-    local tones={'violet','rose','gold','accent'}
-    local sum=0;for i=1,#label.Text do sum=sum+label.Text:byte(i) end
-    accent=rgb(palette[tones[sum%4+1]])
-    local light=flags.AO_UI_Theme=='Light'
-    if bright and light then
-        local white=Color3.fromRGB(255,255,255)
-        accent=accent:Lerp(white,.5);ink=white;mint=mint:Lerp(white,.55)
-    end
-    gradient.Color=ColorSequence.new({
-        ColorSequenceKeypoint.new(0,accent:Lerp(ink,light and not bright and .15 or .3)),
-        ColorSequenceKeypoint.new(.5,accent:Lerp(ink,.55)),
-        ColorSequenceKeypoint.new(1,mint),
-    })
-    textGradients[label]={bright=bright}
+    -- Static themed ink keeps the reference's typography readable and avoids animated text.
+    skin(label,'TextColor3',bright and 'selectedText'or'text')
 end
 
 local function newText(parent,label,size,bold)
     local l=make('TextLabel',parent,{
         BackgroundTransparency=1,Text=tostring(label),
-        Font=bold and Enum.Font.GothamBold or Enum.Font.Gotham,
-        TextSize=bold and ((size or 14)>=22 and 24 or ((size or 14)>=16 and 18 or 14)) or 13,TextXAlignment=Enum.TextXAlignment.Left,
+        Font=bold and Enum.Font.BuilderSansBold or Enum.Font.BuilderSans,
+        TextSize=size or 14,TextXAlignment=Enum.TextXAlignment.Left,
         TextTruncate=Enum.TextTruncate.AtEnd,BorderSizePixel=0,
     })
     skin(l,'TextColor3',bold and 'text' or 'muted')
@@ -3549,7 +3553,7 @@ local function uiButton(parent,caption,size)
     local b=make('TextButton',parent,{
         Text=caption,Size=size or UDim2.fromOffset(135,32),
         BackgroundTransparency=0,BorderSizePixel=0,
-        Font=Enum.Font.GothamMedium,TextSize=14,AutoButtonColor=true,
+        Font=Enum.Font.BuilderSansMedium,TextSize=14,AutoButtonColor=true,
         TextTruncate=Enum.TextTruncate.AtEnd,
     })
     corner(b,10)
@@ -3578,14 +3582,21 @@ local shadow=make('Frame',root,{Name='WindowShadow',BorderSizePixel=0,Active=fal
     BackgroundColor3=Color3.fromRGB(0,0,0),BackgroundTransparency=.78,ZIndex=1})
 corner(shadow,20)
 main.ZIndex=2
-corner(main,16)
+corner(main,18)
 skin(main,'BackgroundColor3','bg')
 stroke(main)
+local artwork=make('ImageLabel',main,{Name='ThemeArtwork',BackgroundTransparency=1,Size=UDim2.fromScale(1,1),
+    Image=state.gameIcon or '',ImageTransparency=.88,ScaleType=Enum.ScaleType.Crop,Active=false})
+corner(artwork,18)
+local wash=make('Frame',main,{Name='ThemeWash',Size=UDim2.fromScale(1,1),BorderSizePixel=0,BackgroundTransparency=.4,Active=false})
+corner(wash,18);skin(wash,'BackgroundColor3','bg')
+local washGradient=make('UIGradient',wash,{Rotation=30})
+
 local accentLine=make('Frame',main,{
     Position=UDim2.fromOffset(18,0),Size=UDim2.new(1,-36,0,2),BorderSizePixel=0,
 })
 skin(accentLine,'BackgroundColor3','accent')
-accentLine.Size=UDim2.new(1,-36,0,3)
+accentLine.Visible=false
 make('UIGradient',accentLine,{Color=ColorSequence.new({ColorSequenceKeypoint.new(0,Color3.fromRGB(112,93,255)),ColorSequenceKeypoint.new(.5,Color3.fromRGB(62,159,255)),ColorSequenceKeypoint.new(1,Color3.fromRGB(46,229,199))})})
 local scale=make('UIScale',main,{Scale=1})
 local function viewport()
@@ -3697,7 +3708,7 @@ local dismiss=uiButton(header,'×',UDim2.fromOffset(30,28))
 dismiss.Position=UDim2.new(1,-42,0,14)
 
 local sidebar=make('ScrollingFrame',main,{Name='Sidebar',
-    CanvasSize=UDim2.fromOffset(0,0),AutomaticCanvasSize=Enum.AutomaticSize.Y,ScrollBarThickness=0,BackgroundTransparency=0,
+    CanvasSize=UDim2.fromOffset(0,0),AutomaticCanvasSize=Enum.AutomaticSize.Y,ScrollBarThickness=0,BackgroundTransparency=.38,
     Position=UDim2.fromOffset(0,57),Size=UDim2.new(0,174,1,-57),BorderSizePixel=0,
 })
 skin(sidebar,'BackgroundColor3','side')
@@ -3721,12 +3732,13 @@ local tabPages={}
 local tabNames={'Boss','Dungeon','EX','Boss Rush','Frenzy','Hardcore','Hunt','Config','Settings'}
 for i,name in ipairs(tabNames) do
     local tab=uiButton(sidebar,name,UDim2.new(1,-20,0,39))
-    tab.Name='Nav'..name;tab.TextSize=15;tab.Font=Enum.Font.GothamMedium
-    local marker=make('Frame',tab,{Name='SelectedMarker',Position=UDim2.new(0,-14,.2,0),Size=UDim2.new(0,3,.6,0),BorderSizePixel=0,Visible=false})
-    corner(marker,2);skin(marker,'BackgroundColor3','accent')
+    tab.Name='Nav'..name;tab.TextSize=15;tab.Font=Enum.Font.BuilderSansMedium
+    local marker=make('Frame',tab,{Name='SelectedMarker',Position=UDim2.new(0,14,.5,-3),Size=UDim2.fromOffset(6,6),BorderSizePixel=0,Visible=false})
+    surfaces[tab]=nil
+    corner(marker,3);skin(marker,'BackgroundColor3','accent')
     tab.LayoutOrder=i
     tab.TextXAlignment=Enum.TextXAlignment.Left
-    make('UIPadding',tab,{PaddingLeft=UDim.new(0,20)})
+    make('UIPadding',tab,{PaddingLeft=UDim.new(0,32)})
     navButtons[name]=tab
     local page=make('ScrollingFrame',body,{
         Name=name,Position=UDim2.fromOffset(0,0),Size=UDim2.fromScale(1,1),
@@ -3740,7 +3752,7 @@ for i,name in ipairs(tabNames) do
         PaddingLeft=UDim.new(0,18),PaddingRight=UDim.new(0,19),
     })
     make('UIListLayout',page,{
-        Padding=UDim.new(0,9),SortOrder=Enum.SortOrder.LayoutOrder,
+        Padding=UDim.new(0,12),SortOrder=Enum.SortOrder.LayoutOrder,
     })
     tabPages[name]=page
     tab.MouseButton1Click:Connect(function()
@@ -3761,11 +3773,11 @@ local function contentParent(tab)
 end
 local function section(tab,label)
     orderCounter=orderCounter+1
-    local t=newText(contentParent(tab),string.upper(label),15,true)
-    t.Size=UDim2.new(1,0,0,36)
+    local t=newText(contentParent(tab),label,20,true)
+    t.Size=UDim2.new(1,0,0,44)
     gradientText(t)
     t.LayoutOrder=orderCounter
-    t.TextSize=14
+    t.TextSize=20
     t.TextTruncate=Enum.TextTruncate.None
     return t
 end
@@ -3773,14 +3785,14 @@ local function row(tab,label)
     orderCounter=orderCounter+1
     local parent=contentParent(tab)
     local r=make('Frame',parent,{
-        Size=UDim2.new(1,-2,0,49),BorderSizePixel=0,
+        Size=UDim2.new(1,-2,0,58),BorderSizePixel=0,
         LayoutOrder=orderCounter,
     })
-    corner(r,10)
+    corner(r,14)
     skin(r,'BackgroundColor3','panel')
     -- Flat neutral rows keep small text crisp.
     stroke(r)
-    local nameLabel=newText(r,label,13,true)
+    local nameLabel=newText(r,label,15,true)
     nameLabel.Position=UDim2.fromOffset(14,0)
     nameLabel.Size=UDim2.new(1,-221,1,0)
     responsiveRows[r]={label=nameLabel,kind='row'}
@@ -3792,8 +3804,8 @@ local function addStatus(tab,label,initial)
     local heading=responsiveRows[r].label
     heading.Position=UDim2.fromOffset(16,10);heading.Size=UDim2.new(1,-32,0,19)
     local accent=make('Frame',r,{Position=UDim2.fromOffset(0,14),Size=UDim2.new(0,3,1,-28),BorderSizePixel=0})
-    corner(accent,2);skin(accent,'BackgroundColor3','accent')
-    local s=newText(r,initial or '--',13,false)
+    accent.Visible=false;corner(accent,2);skin(accent,'BackgroundColor3','accent')
+    local s=newText(r,initial or '--',14,false)
     s.Position=UDim2.fromOffset(16,35);s.Size=UDim2.new(1,-32,0,43)
     s.TextXAlignment=Enum.TextXAlignment.Left;s.TextYAlignment=Enum.TextYAlignment.Top
     s.TextWrapped=true;s.TextTruncate=Enum.TextTruncate.None
@@ -3812,7 +3824,7 @@ local function addToggle(tab,label,key)
         local on=flags[key]==true
         b.Text=on and 'ON' or 'OFF'
         animate(b,{BackgroundColor3=on and color('accent') or color('row'),
-            TextColor3=on and color('bg') or color('text')},.16)
+            TextColor3=on and color('selectedText') or color('text')},.16)
     end
     return b
 end
@@ -3843,7 +3855,7 @@ stroke(menu)
 local menuConnections={}
 local menuSearch=make('TextBox',menu,{Name='DropdownSearch',Position=UDim2.fromOffset(8,8),
     Size=UDim2.new(1,-96,0,36),Text='',PlaceholderText='Search targets or maps…',ClearTextOnFocus=false,
-    Font=Enum.Font.Gotham,TextSize=13,BorderSizePixel=0,ZIndex=152})
+    Font=Enum.Font.BuilderSans,TextSize=13,BorderSizePixel=0,ZIndex=152})
 corner(menuSearch,8);skin(menuSearch,'BackgroundColor3','row');skin(menuSearch,'TextColor3','text')
 skin(menuSearch,'PlaceholderColor3','muted')
 local menuList=make('ScrollingFrame',menu,{Name='DropdownOptions',Position=UDim2.fromOffset(6,50),
@@ -3973,7 +3985,7 @@ local function addInput(tab,label,key,placeholder)
     local box=make('TextBox',r,{
         Size=UDim2.fromOffset(180,31),Position=UDim2.new(1,-195,.5,-15),
         BackgroundTransparency=0,BorderSizePixel=0,TextSize=13,
-        Font=Enum.Font.GothamMedium,PlaceholderText=placeholder or '',
+        Font=Enum.Font.BuilderSansMedium,PlaceholderText=placeholder or '',
         ClearTextOnFocus=false,TextXAlignment=Enum.TextXAlignment.Center,
     })
     corner(box,10)
@@ -4007,6 +4019,7 @@ local function paintTheme()
     local theme=themes[flags.AO_UI_Theme] and flags.AO_UI_Theme or 'Midnight'
     if theme==paintedTheme then return false end
     paintedTheme=theme
+    washGradient.Color=ColorSequence.new({ColorSequenceKeypoint.new(0,rgb(themes[theme].panel)),ColorSequenceKeypoint.new(.55,rgb(themes[theme].bg)),ColorSequenceKeypoint.new(1,rgb(themes[theme].selected))})
     for role,hex in pairs(themes[theme]) do themeColors[role]=rgb(hex) end
     for label,entry in pairs(textGradients) do if label.Parent then gradientText(label,entry.bright) end end
     for obj,properties in pairs(skinned) do
@@ -4029,7 +4042,8 @@ repaintControls=function()
     if themeChanged or paintedTab~=selectedTab then
         paintedTab=selectedTab
         for title,b in pairs(navButtons) do
-            b.BackgroundColor3=(title==selectedTab) and color('selected') or color('panel')
+            b.BackgroundColor3=(title==selectedTab) and color('selected') or color('side')
+            b.BackgroundTransparency=(title==selectedTab)and .04 or 1
             b.TextColor3=(title==selectedTab) and color('selectedText') or color('text')
             local marker=b:FindFirstChild('SelectedMarker');if marker then marker.Visible=title==selectedTab end
         end
@@ -4046,7 +4060,7 @@ end
 local delay=ctx.Delay or function(seconds,callback) task.delay(seconds,callback) end
 local tooltipBox=make('TextLabel',root,{Name='Tooltip',Visible=false,Size=UDim2.fromOffset(240,54),
     BackgroundTransparency=.06,BorderSizePixel=0,ZIndex=220,TextWrapped=true,
-    TextSize=12,Font=Enum.Font.Gotham,Text='',TextXAlignment=Enum.TextXAlignment.Left})
+    TextSize=12,Font=Enum.Font.BuilderSans,Text='',TextXAlignment=Enum.TextXAlignment.Left})
 corner(tooltipBox,10);skin(tooltipBox,'BackgroundColor3','side');skin(tooltipBox,'TextColor3','text')
 make('UIPadding',tooltipBox,{PaddingLeft=UDim.new(0,12),PaddingRight=UDim.new(0,12)})
 tooltip=function(obj,text)
@@ -4155,6 +4169,7 @@ selectedBosses=addAction('Boss','Bosses','SELECT',function()
     end)
     menuData.multi=true;menuData.selected=selected;renderMenuOptions()
 end)
+selectedBosses.Name='StoryBossSelection'
 dropdownChevron(selectedBosses)
 widgets[#widgets+1]=function()
     local count=0
@@ -4256,7 +4271,7 @@ do
     addAction('Dungeon','Owned cards','REFRESH COLLECTION',function()app.refreshDungeonCollection()end)
     local searchRow=row('Dungeon','Find a card')
     local search=make('TextBox',searchRow,{Name='DungeonCardSearch',Text='',PlaceholderText='Search card name…',ClearTextOnFocus=false,
-        Position=UDim2.new(1,-210,.5,-17),Size=UDim2.fromOffset(196,34),BorderSizePixel=0,Font=Enum.Font.Gotham,TextSize=12})
+        Position=UDim2.new(1,-210,.5,-17),Size=UDim2.fromOffset(196,34),BorderSizePixel=0,Font=Enum.Font.BuilderSans,TextSize=12})
     corner(search,8);skin(search,'BackgroundColor3','row');skin(search,'TextColor3','text');skin(search,'PlaceholderColor3','muted')
     trackUI(search:GetPropertyChangedSignal('Text'):Connect(function()picker.query=search.Text;picker.page=1;picker.revision=nil;refreshPicker()end))
     local borderButton,sortButton
@@ -4340,7 +4355,27 @@ local dungeonHistory={}
 for i=1,10 do dungeonHistory[i]=addStatus('Dungeon','Run #'..i,i==1 and 'No completed runs yet' or '--') end
 section('EX','EX Mode')
 addToggle('EX','Auto EX','ExRunning')
-addDropdown('EX','Boss','exStage',exStages)
+local exBosses
+exBosses=addAction('EX','Bosses','SELECT',function()
+    if menu.Visible then hideMenu();return end
+    local labels={}
+    for _,id in ipairs(exStages)do labels[#labels+1]=id:gsub('_',' '):gsub('%a[%w]*',function(word)return word:sub(1,1):upper()..word:sub(2)end)end
+    local function selected()
+        local ids={};for _,id in ipairs(app.selectedExStages())do ids[id]=true end
+        local out={};for index,id in ipairs(exStages)do if ids[id]then out[labels[index]]=true end end
+        return out
+    end
+    openMenu(exBosses,labels,function(index)
+        local ids={};for _,id in ipairs(app.selectedExStages())do ids[id]=true end
+        local id=exStages[index];ids[id]=not ids[id]
+        local out={};for _,stage in ipairs(exStages)do if ids[stage]then out[#out+1]=stage end end
+        setFlag('exSelection',table.concat(out,','))
+    end)
+    menuData.multi=true;menuData.selected=selected;renderMenuOptions()
+end)
+exBosses.Name='ExBossSelection'
+dropdownChevron(exBosses)
+widgets[#widgets+1]=function()exBosses.Text=#app.selectedExStages()..' selected'end
 addToggle('EX','Equip required card in slot 4','exAutoEquip')
 addToggle('EX','Wait at daily reward cap','exStopAtCap')
 local exLive=addStatus('EX','Status','Ready')
@@ -4769,34 +4804,7 @@ local function refreshOverview()
     showStatus(configAuto,app.profiles.auto or 'OFF')
 
 end
-do
-    local ok,service=pcall(function()return game:GetService('RunService')end)
-    if ok and service and service.Heartbeat then
-        local elapsed=0
-        trackUI(service.Heartbeat:Connect(function(dt)
-            elapsed=elapsed+(tonumber(dt) or 0)
-            if elapsed<.08 then return end
-            elapsed=0
-            if not lifecycle.alive or not root.Enabled or window.minimized then return end
-            local phase=os.clock()*.35
-            for label in pairs(textGradients) do
-                local shown=label.Parent~=nil
-                local node=label
-                while shown and node and node~=root do
-                    if node:IsA('GuiObject')and not node.Visible then shown=false end
-                    node=node.Parent
-                end
-                if shown then
-                    local gradient=label:FindFirstChild('OriginTextGradient')
-                    if gradient then
-                        gradient.Offset=Vector2.new(math.sin(phase)*.28,0)
-                        gradient.Rotation=math.sin(phase*.6)*16
-                    end
-                end
-            end
-        end))
-    end
-end
+
 repaintControls()
 refreshOverview()
 return {Repaint=repaintControls,Refresh=refreshOverview,Root=root,Notify=notify,Destroy=destroyUI,ClearNotifications=clearNotifications}
@@ -4811,7 +4819,7 @@ local profileView={}
 local flagKeys={AO_UI_Theme='theme',AO_UI_Transparency='transparency',AO_UI_WindowW='windowW',AO_UI_WindowH='windowH',AO_UI_WindowX='windowX',AO_UI_WindowY='windowY'}
 local function syncUI()
     for key,configKey in pairs(flagKeys) do uiFlags[key]=app.config[configKey] end
-    for _,key in ipairs({'exStage','exAutoEquip','exStopAtCap','boostFps','noRender','frenzyMovement','frenzyTiming','autoFrenzy','rushBoons','dungeonMovement','dungeonWalk','autoRealm','realmPotion','huntCashOut','farm','bossFarm','delay','timeout','autoRealm','antiAfk','autoExecuteOnHop','pauseForRift','sequenceBossDungeon','storyDifficulty','dungeonDifficulty','dungeonPath','dungeonCashOut','dungeonTeam','dungeonReserves'}) do uiFlags[key]=app.config[key] end
+    for _,key in ipairs({'exSelection','exStage','exAutoEquip','exStopAtCap','boostFps','noRender','frenzyMovement','frenzyTiming','autoFrenzy','rushBoons','dungeonMovement','dungeonWalk','autoRealm','realmPotion','huntCashOut','farm','bossFarm','delay','timeout','autoRealm','antiAfk','autoExecuteOnHop','pauseForRift','sequenceBossDungeon','storyDifficulty','dungeonDifficulty','dungeonPath','dungeonCashOut','dungeonTeam','dungeonReserves'}) do uiFlags[key]=app.config[key] end
     uiFlags.DungeonCollectionRevision=app.dungeon.collection.revision..'/'..app.dungeon.collection.status
     for _,id in ipairs(hardcoreIds)do uiFlags['hardcore_'..id]=app.config['hardcore_'..id]end
     uiFlags.ManualUnderground=app.burrow.enabled
@@ -4839,6 +4847,8 @@ local function setUIFlag(key,value)
         if number and number==number and number>=range[1] and number<=range[2] then app.config[configKey]=range[3] and math.floor(number) or number end
     elseif configKey=='boostFps'or configKey=='noRender'then
         if type(value)=='boolean'then app.config[configKey]=value;app.applyPerformance()end
+    elseif configKey=='exSelection'then
+        if type(value)=='string'then app.config.exSelection=cleanExSelection(value);app.ex.cursor=0 end
     elseif configKey=='exStage'then
         if table.find(exStages,value)then app.config.exStage=value;app.ex.equipped=nil end
     elseif configKey=='dungeonMovement' then
