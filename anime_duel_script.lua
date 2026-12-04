@@ -1210,17 +1210,23 @@ function app.setBossActive(kind, active)
     app.bosses[kind]=active==true
     redraw()
 end
-local function awaitPriority()
+local function awaitPriority(capturePosition)
     local waiting=false
+    local position=nil
     while true do
         check()
         local reason=priorityReason()
         if not reason then break end
+        if not waiting and capturePosition then
+            local character=player.Character
+            local root=character and character:FindFirstChild('HumanoidRootPart')
+            position=root and root.Position
+        end
         if controller()==app.dungeon and app.cancelDungeonWalk then app.cancelDungeonWalk()end
         waiting=true;setStatus(reason);task.wait(.1)
     end
     if waiting then setStatus('Priority activity ended — resuming') end
-    return waiting
+    return waiting,position
 end
 
 local function call(name,a,b,remote)
@@ -1868,6 +1874,11 @@ do
         local _,regions=areas()
         return #regions==0 or inRegions(regions,pos)
     end
+    function app.dungeonInsideArea(pos)
+        local _,regions=areas()
+        if #regions==0 then return nil end
+        return inRegions(regions,pos)
+    end
     function app.dungeonShouldWalk(force)
         local mode=app.config.dungeonMovement
         if mode=='Walk'then d.travelStatus='Walk — manual selection';return true end
@@ -2108,8 +2119,27 @@ local function runDungeonLoop()
     if not remote then error('DungeonAction not found.',0) end
     local waitingSince=nil
     local enteredRun=nil
+    local enteredCharacter=nil
     local aheadKey=nil
     local decisionRange=nil
+    local function waitDungeonPriority()
+        -- Capture position only when priority actually blocks; the usual loop adds no root polling.
+        local waited,position=awaitPriority(true)
+        if waited then
+            waitingSince=nil
+            local current=player.Character
+            local nowRoot=current and current:FindFirstChild('HumanoidRootPart')
+            if enteredRun then
+                local lost=current~=enteredCharacter or not nowRoot
+                if not lost then
+                    local inside=app.dungeonInsideArea(nowRoot.Position)
+                    lost=inside==false or(inside==nil and position and(nowRoot.Position-position).Magnitude>80)
+                end
+                if lost then enteredRun=nil end
+            end
+        end
+        return waited
+    end
     local function enterDungeon()
         app.cancelDungeonWalk()
         local started=os.clock()
@@ -2117,7 +2147,11 @@ local function runDungeonLoop()
             setStatus('Entering Dungeon')
             local result=call('Enter',nil,nil,remote)
             if result.uncertain then error('Enter response lost; paused without replaying: '..tostring(result.reason),0) end
-            if result.ok then app.dungeon.entryRevision=(app.dungeon.entryRevision or 0)+1;task.wait(.05);check();return end
+            if result.ok then
+                app.dungeon.entryRevision=(app.dungeon.entryRevision or 0)+1
+                enteredCharacter=player.Character
+                task.wait(.05);check();return
+            end
             if not tostring(result.reason):lower():find('already teleporting',1,true) then
                 error('Enter rejected: '..tostring(result.reason),0)
             end
@@ -2158,7 +2192,8 @@ local function runDungeonLoop()
     end
     while controller().enabled do
         check()
-        if awaitPriority() then waitingSince=nil;enteredRun=nil end
+        waitDungeonPriority()
+        if enteredRun and player.Character~=enteredCharacter then enteredRun=nil end
         if app.dungeon.needsReenter then enteredRun=nil;app.dungeon.needsReenter=nil end
         local view=app.dungeon.view
         local run=view and view.run
@@ -2207,10 +2242,7 @@ local function runDungeonLoop()
             local id,room=run.id,run.room
             if type(room)~='number' then error('Dungeon State is missing its room number.',0) end
             local function current()return app.dungeon.view and app.dungeon.view.run end
-            if awaitPriority() then
-                enteredRun=nil
-                continue
-            end
+            if waitDungeonPriority()then continue end
             if (run.phase=='fight' or decisionRange)and not approachDungeonGuard(run)then continue end
             decisionRange=nil
             if run.phase=='fight' then
