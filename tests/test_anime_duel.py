@@ -4165,3 +4165,65 @@ assert(firstHold and firstHold<5,'normal streaming must bypass fallback polling'
 assert(app.dungeon.enabled and app.dungeon.needsReenter)
 app.destroy()
 ''')
+
+# A server Enter can move an already-running player back to the dungeon entrance.
+# A normal priority wait must not be mistaken for leaving the dungeon.
+dungeon_pause_entry_mock=r'''
+local entries=0;local forcedReturns=0;local pauseAction=nil
+local originalInvoke=dr.InvokeServer
+function dr:InvokeServer(name,payload)
+ if name=='Enter'then
+  entries=entries+1
+  if root.Position.X>50 then forcedReturns=forcedReturns+1 end
+  root.Position=vec(50,0,0)
+ end
+ return originalInvoke(self,name,payload)
+end
+local triggered=false;local originalMove=humanoid.MoveTo
+function humanoid:MoveTo(pos)
+ originalMove(self,pos)
+ if not triggered and pos.X==100 then
+  triggered=true
+  env.AnimeDuelScript.setBossActive('world',true)
+  schedule(.15,function()if pauseAction then pauseAction()end end)
+  schedule(.4,function()env.AnimeDuelScript.setBossActive('world',false)end)
+ end
+end
+'''
+for movement,travel in [('Walk',dungeon_path_mock),('Auto',presence_mock)]:
+    run_case('Dungeon '+movement+' keeps its entry after a priority pause instead of resetting the player from the next NPC',mock+dungeon_mock+travel+dungeon_pause_entry_mock,r'''
+local app=env.AnimeDuelScript;app.config.dungeonMovement='MOVEMENT'
+app.start('dungeon');schedule(.1,dstate);drain()
+assert(triggered and starts==2 and #app.dungeon.history==1,app.dungeon.status)
+assert(entries==1 and forcedReturns==0,'normal battle priority cannot resend Enter or reset the current position')
+assert(#teleports==0 and app.dungeon.status=='Stopped'and not app.dungeon.walking)
+app.destroy()
+'''.replace('MOVEMENT',movement))
+
+run_case('Dungeon Walk still enters again when a priority activity actually moves the player away without area bounds',mock+dungeon_mock+dungeon_path_mock+dungeon_pause_entry_mock,r'''
+local app=env.AnimeDuelScript;app.config.dungeonMovement='Walk'
+pauseAction=function()root.Position=vec(9000,0,0)end
+app.start('dungeon');schedule(.1,dstate);drain()
+assert(entries==2 and starts==2 and #app.dungeon.history==1,app.dungeon.status)
+assert(#teleports==0 and not app.dungeon.walking)
+app.destroy()
+''')
+
+run_case('Moving within the same dungeon area during a priority pause preserves entry even beyond the displacement fallback',mock+dungeon_mock+presence_mock+dungeon_pause_entry_mock,r'''
+local app=env.AnimeDuelScript;app.config.dungeonMovement='Walk'
+pauseAction=function()root.Position=vec(300,0,0)end
+app.start('dungeon');schedule(.1,dstate);drain()
+assert(entries==1 and forcedReturns==0,'remaining inside the actual dungeon area must preserve entry')
+assert(starts==2 and #app.dungeon.history==1 and #teleports==0,app.dungeon.status)
+app.destroy()
+''')
+
+run_case('Replacing the character during a priority pause invalidates only that character entry and cleans up walking',mock+dungeon_mock+dungeon_path_mock+dungeon_pause_entry_mock,r'''
+local app=env.AnimeDuelScript;app.config.dungeonMovement='Walk'
+local replacement={FindFirstChild=character.FindFirstChild,FindFirstChildOfClass=character.FindFirstChildOfClass}
+pauseAction=function()player.Character=replacement;root.Position=vec(50,0,0)end
+app.start('dungeon');schedule(.1,dstate);drain()
+assert(entries==2 and player.Character==replacement and starts==2,app.dungeon.status)
+assert(#app.dungeon.history==1 and not app.dungeon.walking and #teleports==0)
+app.destroy()
+''')
