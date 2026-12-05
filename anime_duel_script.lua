@@ -1,6 +1,6 @@
 if game.PlaceId ~= 114301290313191 then return end
 -- anime duel script
--- Embeds the actual Anime Card Online UI library with Anime Duel bindings.
+-- Native Anime Duel interface with local themes and game-mode bindings.
 -- Uses captured DraftAction calls. Auto starts only when enabled in an auto-loaded profile.
 if not game:IsLoaded() then game.Loaded:Wait() end
 local Players = game:GetService('Players')
@@ -3556,10 +3556,10 @@ function app.restoreSavedModes()
     for _,mode in ipairs({'story','dungeon','hardcore','hunt','rush','ex'}) do if modes[mode] then app.start(mode) end end
 end
 
--- Exact embedded Online UI library, upstream 831eaf86123661bbb2bad7d26605bde614a47262.
--- Only product sections, labels and bindings differ. Online gameplay is never executed.
+-- Native renderer styled from the supplied hub reference.
+-- Appearance is independent of the gameplay controllers above.
 local UILibrary=(function()
--- Anime Origin UI library. Rendering only; gameplay stays in cardorrigin.lua.
+-- Shared local renderer; no external UI library is downloaded.
 local Library={Version=1}
 function Library.Create(ctx)
 local profile=ctx.profile
@@ -3568,26 +3568,10 @@ local playerGui=ctx.playerGui
 local state=ctx.state
 if type(state.__animeUiDestroy)=='function' then state.__animeUiDestroy() end
 local flags=ctx.flags
-local cfg=ctx.cfg
 local Workspace=ctx.Workspace
-local env=ctx.env
 local UIS=ctx.UIS
-local GuiService=ctx.GuiService
-local rift=ctx.rift
 local boss=ctx.boss
-local raid=ctx.raid
-local siege=ctx.siege
-local reconnect=ctx.reconnect
-local handoff=ctx.handoff
 local setFlag=ctx.setFlag
-local applyFlags=ctx.applyFlags
-local requestReconnect=ctx.requestReconnect
-local loadIndex=ctx.loadIndex
-local saveProfile=ctx.saveProfile
-local loadProfile=ctx.loadProfile
-local deleteProfile=ctx.deleteProfile
-local setAutoProfile=ctx.setAutoProfile
-local markCurrentForNextExecute=ctx.markCurrentForNextExecute
 local saveAppearance=ctx.saveAppearance or function() end
 local lifecycle={alive=true,connections={},tweens=setmetatable({}, {__mode='k'})}
 local TweenService=ctx.TweenService
@@ -3628,12 +3612,12 @@ local notify=function() end
 local tooltip=function() end
 local responsiveRows={}
 local themes={
-    Light={bg='F1ECE9',side='F5EFEB',panel='FFFDFC',row='EEE6E1',text='332B30',muted='7D6A74',accent='B16D8A',line='D9C8CE',selected='EBD5DF',selectedText='6B364F',mint='34896D',gold='A16D2C',rose='BE567E',violet='9160AF'},
-    Midnight={bg='E6E4F3',side='EAE7F5',panel='FCFAFF',row='EAE5F3',text='2D293E',muted='746C88',accent='8068BA',line='C9C0DB',selected='DAD1EC',selectedText='49366F',mint='34896D',gold='A16D2C',rose='BE567E',violet='9160AF'},
-    Ocean={bg='D9EDF1',side='E1F0F3',panel='F8FEFF',row='E0EFF2',text='19383F',muted='5A7980',accent='298C9C',line='BDD9DE',selected='BEDFE5',selectedText='245664',mint='34896D',gold='A16D2C',rose='BE567E',violet='9160AF'},
-    Violet={bg='EBDFF3',side='F0E5F7',panel='FEFAFF',row='EEE0F4',text='3C294B',muted='866995',accent='AA70C4',line='D6C0E1',selected='E2CBEF',selectedText='693E7C',mint='34896D',gold='A16D2C',rose='BE567E',violet='9160AF'},
-    Emerald={bg='DDEFE5',side='E6F3EB',panel='F9FEFA',row='E1EFE6',text='233D31',muted='678272',accent='398B65',line='BDD7C6',selected='C5E4D2',selectedText='2C6246',mint='34896D',gold='A16D2C',rose='BE567E',violet='9160AF'},
-    Rose={bg='F3D4E3',side='F7DEE9',panel='FFF8FA',row='F4DEE8',text='412A36',muted='8B6377',accent='E76C9D',line='DFC0CF',selected='EFC0D5',selectedText='7D3356',mint='34896D',gold='A16D2C',rose='BE567E',violet='9160AF'},
+    Midnight={bg='071522',side='091D2B',panel='0C2634',row='102F3E',text='EAFBFF',muted='88A8B8',accent='42DDEB',line='2D6274',selected='104B59',selectedText='D8FFFF',mint='53E1B0',gold='FFD47A',rose='FFA4BE',violet='C1AAFF'},
+    Ocean={bg='08182B',side='0B2036',panel='0E2B42',row='12364D',text='EAF8FF',muted='8DADC6',accent='65C9FF',line='315A7A',selected='17465F',selectedText='DEF6FF',mint='53E1B0',gold='FFD47A',rose='FFA4BE',violet='C1AAFF'},
+    Emerald={bg='071C23',side='09252D',panel='0B3036',row='103B3F',text='EAFFF8',muted='8AB7AE',accent='35DCB2',line='2C6663',selected='104F4A',selectedText='D5FFF1',mint='68E9B6',gold='FFD47A',rose='FFA4BE',violet='C1AAFF'},
+    Violet={bg='151224',side='1D1931',panel='26203D',row='30294A',text='F5EFFF',muted='AAA0C4',accent='B49CFF',line='574B7C',selected='443364',selectedText='F4EAFF',mint='68E9B6',gold='FFD47A',rose='FFA4BE',violet='CBB5FF'},
+    Rose={bg='211421',side='2B1C2B',panel='352236',row='402B42',text='FFF0F7',muted='BEA0B4',accent='F19EC3',line='735068',selected='58364F',selectedText='FFF0F8',mint='68E9B6',gold='FFD47A',rose='FFB3CC',violet='CBB5FF'},
+    Light={bg='EDF5F7',side='E4EFF2',panel='F9FDFF',row='DDECF0',text='17333E',muted='526F7A',accent='0B7B8D',line='A3C4CE',selected='C9E8EA',selectedText='14566A',mint='197C61',gold='8D650B',rose='A74570',violet='7753A7'},
 }
 local function rgb(hex)
     return Color3.fromRGB(tonumber(hex:sub(1,2),16),tonumber(hex:sub(3,4),16),tonumber(hex:sub(5,6),16))
@@ -3684,7 +3668,7 @@ local function corner(obj,size)
     make('UICorner',obj,{CornerRadius=UDim.new(0,size or 9)})
 end
 local function stroke(obj)
-    local s=make('UIStroke',obj,{Thickness=1,Transparency=0.65})
+    local s=make('UIStroke',obj,{Thickness=1,Transparency=0.38})
     skin(s,'Color','line')
 end
 local textGradients=setmetatable({}, {__mode='k'})
@@ -3714,13 +3698,49 @@ local function uiButton(parent,caption,size)
     corner(b,8)
     skin(b,'BackgroundColor3','row')
     skin(b,'TextColor3','text')
-    local outline=make('UIStroke',b,{Thickness=1,Transparency=1})
+    local outline=make('UIStroke',b,{Name='ButtonOutline',Thickness=1,Transparency=.74})
     skin(outline,'Color','accent')
     b.MouseEnter:Connect(function() animate(outline,{Transparency=.45},.12) end)
-    b.MouseLeave:Connect(function() animate(outline,{Transparency=1},.16) end)
+    b.MouseLeave:Connect(function() animate(outline,{Transparency=.74},.16) end)
     b.MouseButton1Down:Connect(function() animate(outline,{Transparency=.1},.07) end)
     b.MouseButton1Up:Connect(function() animate(outline,{Transparency=.45},.1) end)
     return b
+end
+
+-- Optional native vector icons for the existing Library.Create scope.
+-- Requires make(), skin(), UDim2 and Vector2 already used by the library.
+-- No image downloads, custom fonts, RenderStepped connection or animation.
+-- Keep a tab's Text empty and place its caption in a separate TextLabel;
+-- avoid UIPadding on the tab because it offsets these child coordinates too.
+local function vortexIcon(parent,kind,size,role)
+    local edge=size or 18
+    local host=make('Frame',parent,{Name='NavIcon',BackgroundTransparency=1,
+        Size=UDim2.fromOffset(edge,edge),Active=false})
+    local paths={
+        Boss={{3,7,7,11,12,3,17,11,21,7,19,20,5,20,3,7},{5,16,19,16}},
+        Dungeon={{6,3,6,21,18,21,18,3,6,3},{10,21,10,15,14,15,14,21},{9,7,9,9},{15,7,15,9}},
+        EX={{14,2,4,14,11,14,9,22,20,9,13,9,14,2}},
+        ['Boss Rush']={{2,7,12,7,12,3,20,10,12,17,12,13,2,13},{19,16,22,16,22,20,16,20}},
+        Frenzy={{3,8,3,20,21,20,21,8,3,8},{3,8,6,3,18,3,21,8},{3,12,21,12},{11,10,13,10,13,15,11,15,11,10}},
+        Hardcore={{12,2,21,6,19,16,12,22,5,16,3,6,12,2},{8,16,16,8},{8,8,16,16}},
+        Hunt={{12,4,20,12,12,20,4,12,12,4},{12,1,12,7},{12,17,12,23},{1,12,7,12},{17,12,23,12}},
+        Config={{3,6,10,6,12,9,21,9,21,21,3,21,3,6},{3,12,21,12}},
+        Settings={{9,3,15,3,21,9,21,15,15,21,9,21,3,15,3,9,9,3},{12,8,16,12,12,16,8,12,12,8}},
+    }
+    for _,path in ipairs(paths[kind]or paths.Config)do
+        for index=1,#path-2,2 do
+            local x1,y1,x2,y2=path[index],path[index+1],path[index+2],path[index+3]
+            local dx,dy=x2-x1,y2-y1
+            local line=make('Frame',host,{Name='VectorStroke',BorderSizePixel=0,Active=false,
+                AnchorPoint=Vector2.new(.5,.5),
+                Position=UDim2.fromOffset((x1+x2)*edge/48,(y1+y2)*edge/48),
+                Size=UDim2.fromOffset(math.sqrt(dx*dx+dy*dy)*edge/24,1.5),
+                Rotation=math.deg(math.atan2(dy,dx)),
+            })
+            skin(line,'BackgroundColor3',role or'muted')
+        end
+    end
+    return host
 end
 
 local root=make('ScreenGui',playerGui,{
@@ -3729,7 +3749,7 @@ local root=make('ScreenGui',playerGui,{
 })
 state.gui=root
 local main=make('Frame',root,{
-    Name='Window',Active=false,
+    Name='Window',Active=false,ClipsDescendants=true,
     Size=UDim2.fromOffset(805,565),Position=UDim2.new(.5,-402,.5,-282),
     BorderSizePixel=0,BackgroundTransparency=0,
 })
@@ -3741,9 +3761,9 @@ corner(main,18)
 skin(main,'BackgroundColor3','bg')
 stroke(main)
 local artwork=make('ImageLabel',main,{Name='ThemeArtwork',BackgroundTransparency=1,Size=UDim2.fromScale(1,1),
-    Image=state.gameIcon or '',ImageTransparency=.88,ScaleType=Enum.ScaleType.Crop,Active=false})
+    Image=state.gameIcon or '',ImageTransparency=.96,ScaleType=Enum.ScaleType.Crop,Active=false,Visible=false})
 corner(artwork,18)
-local wash=make('Frame',main,{Name='ThemeWash',Size=UDim2.fromScale(1,1),BorderSizePixel=0,BackgroundTransparency=.4,Active=false})
+local wash=make('Frame',main,{Name='ThemeWash',Size=UDim2.fromScale(1,1),BorderSizePixel=0,BackgroundTransparency=.88,Active=false})
 corner(wash,18);skin(wash,'BackgroundColor3','bg')
 local washGradient=make('UIGradient',wash,{Rotation=30})
 
@@ -3751,8 +3771,8 @@ local accentLine=make('Frame',main,{
     Position=UDim2.fromOffset(18,0),Size=UDim2.new(1,-36,0,2),BorderSizePixel=0,
 })
 skin(accentLine,'BackgroundColor3','accent')
-accentLine.Visible=false
-make('UIGradient',accentLine,{Color=ColorSequence.new({ColorSequenceKeypoint.new(0,Color3.fromRGB(112,93,255)),ColorSequenceKeypoint.new(.5,Color3.fromRGB(62,159,255)),ColorSequenceKeypoint.new(1,Color3.fromRGB(46,229,199))})})
+accentLine.Visible=true
+make('UIGradient',accentLine,{Color=ColorSequence.new({ColorSequenceKeypoint.new(0,Color3.fromRGB(31,112,145)),ColorSequenceKeypoint.new(.5,Color3.fromRGB(66,221,235)),ColorSequenceKeypoint.new(1,Color3.fromRGB(40,202,159))})})
 local scale=make('UIScale',main,{Scale=1})
 local function viewport()
     local camera=Workspace.CurrentCamera
@@ -3782,7 +3802,7 @@ local function sizeForDevice()
     local fit=math.min(math.max(.01,(view.X-16)/width),math.max(.01,(view.Y-16)/height))
     window.zoom=window.scalePercent==0 and(UIS.TouchEnabled and .8 or 1)or window.scalePercent/100
     scale.Scale=math.min(fit,math.min(1,fit)*window.zoom)
-    local actualHeight=window.minimized and 44 or height
+    local actualHeight=window.minimized and 48 or height
     main.Size=UDim2.fromOffset(width,actualHeight)
     main.Position=UDim2.fromOffset(math.max(0,view.X-width*scale.Scale)*window.x,
         math.max(0,view.Y-actualHeight*scale.Scale)*window.y)
@@ -3810,28 +3830,31 @@ readGeometry()
 bindCamera()
 trackUI(Workspace:GetPropertyChangedSignal('CurrentCamera'):Connect(bindCamera))
 local header=make('Frame',main,{
-    Name='WindowHeader',Size=UDim2.new(1,0,0,44),BackgroundTransparency=1,
+    Name='WindowHeader',Size=UDim2.new(1,0,0,48),BackgroundTransparency=1,
 })
 local headerRule=make('Frame',header,{Position=UDim2.new(0,16,1,-1),Size=UDim2.new(1,-32,0,1),
     BackgroundTransparency=.5,BorderSizePixel=0})
 skin(headerRule,'BackgroundColor3','line')
 local iconTile=make('Frame',header,{
-    Position=UDim2.fromOffset(12,8),Size=UDim2.fromOffset(28,28),BorderSizePixel=0,
+    Position=UDim2.fromOffset(12,8),Size=UDim2.fromOffset(32,32),BorderSizePixel=0,
 })
 corner(iconTile,10)
 skin(iconTile,'BackgroundColor3','accent')
 local gameIconImage=make('ImageLabel',iconTile,{Name='GameIcon',BackgroundTransparency=1,Size=UDim2.fromScale(1,1),Image=state.gameIcon or '',ScaleType=Enum.ScaleType.Crop})
 corner(gameIconImage,10)
 local bigTitle=newText(header,'ANIME DUEL',16,true)
-bigTitle.Position=UDim2.fromOffset(48,5)
+bigTitle.Position=UDim2.fromOffset(54,6)
 bigTitle.Size=UDim2.fromOffset(220,19)
 local smallTitle=newText(header,'V20',10,false)
-smallTitle.Position=UDim2.fromOffset(49,25)
-smallTitle.Size=UDim2.fromOffset(30,13)
+smallTitle.Position=UDim2.fromOffset(54,27)
+smallTitle.Size=UDim2.fromOffset(32,14)
+smallTitle.BackgroundTransparency=.08;smallTitle.BorderSizePixel=0
+smallTitle.TextXAlignment=Enum.TextXAlignment.Center
+corner(smallTitle,4);skin(smallTitle,'BackgroundColor3','selected');skin(smallTitle,'TextColor3','accent')
 local performanceStats=newText(header,'FPS: -- | Ping: --',10,false)
 performanceStats.Name='PerformanceStats'
-performanceStats.Position=UDim2.fromOffset(82,25)
-performanceStats.Size=UDim2.new(1,-206,0,13)
+performanceStats.Position=UDim2.fromOffset(94,27)
+performanceStats.Size=UDim2.new(1,-218,0,14)
 performanceStats.TextTruncate=Enum.TextTruncate.AtEnd
 -- One lightweight frame counter. Ping reads local engine statistics, never a remote.
 do
@@ -3861,34 +3884,38 @@ do
 end
 local sessionBadge=newText(header,'● READY',11,true)
 sessionBadge.Position=UDim2.new(1,-230,0,13)
-sessionBadge.Size=UDim2.fromOffset(105,18)
+sessionBadge.Size=UDim2.fromOffset(105,22)
+sessionBadge.TextXAlignment=Enum.TextXAlignment.Center
+sessionBadge.BackgroundTransparency=.08
+corner(sessionBadge,7);skin(sessionBadge,'BackgroundColor3','selected');skin(sessionBadge,'TextColor3','mint')
 do
     local sizeShortcut=uiButton(header,'Size',UDim2.fromOffset(38,26))
-    sizeShortcut.Name='WindowSizeButton';sizeShortcut.Position=UDim2.new(1,-114,0,9)
+    sizeShortcut.Name='WindowSizeButton';sizeShortcut.Position=UDim2.new(1,-114,0,11)
     trackUI(sizeShortcut.Activated:Connect(function()openSizeMenu(sizeShortcut)end))
 end
 local hide=uiButton(header,'—',UDim2.fromOffset(28,26))
-hide.Position=UDim2.new(1,-70,0,9)
+hide.Position=UDim2.new(1,-70,0,11)
 local dismiss=uiButton(header,'×',UDim2.fromOffset(28,26))
-dismiss.Position=UDim2.new(1,-38,0,9)
+dismiss.Position=UDim2.new(1,-38,0,11)
+skin(dismiss,'TextColor3','rose')
 
 local sidebar=make('ScrollingFrame',main,{Name='Sidebar',
-    CanvasSize=UDim2.fromOffset(0,0),AutomaticCanvasSize=Enum.AutomaticSize.Y,ScrollBarThickness=0,BackgroundTransparency=.38,
-    Position=UDim2.fromOffset(0,44),Size=UDim2.new(0,142,1,-44),BorderSizePixel=0,
+    CanvasSize=UDim2.fromOffset(0,0),AutomaticCanvasSize=Enum.AutomaticSize.X,ScrollBarThickness=0,BackgroundTransparency=.12,
+    Position=UDim2.fromOffset(0,48),Size=UDim2.new(1,0,0,40),BorderSizePixel=0,
 })
 skin(sidebar,'BackgroundColor3','side')
 local divider=make('Frame',main,{
-    Position=UDim2.fromOffset(141,44),Size=UDim2.new(0,1,1,-44),BorderSizePixel=0,
+    Position=UDim2.fromOffset(12,88),Size=UDim2.new(1,-24,0,1),BorderSizePixel=0,
 })
 skin(divider,'BackgroundColor3','line')
 local navLayout=make('UIListLayout',sidebar,{
-    Padding=UDim.new(0,5),FillDirection=Enum.FillDirection.Vertical,
-    HorizontalAlignment=Enum.HorizontalAlignment.Center,
+    Padding=UDim.new(0,4),FillDirection=Enum.FillDirection.Horizontal,
+    HorizontalAlignment=Enum.HorizontalAlignment.Left,
     SortOrder=Enum.SortOrder.LayoutOrder,
 })
-local navPadding=make('UIPadding',sidebar,{PaddingTop=UDim.new(0,12)})
+local navPadding=make('UIPadding',sidebar,{PaddingTop=UDim.new(0,4),PaddingBottom=UDim.new(0,4),PaddingLeft=UDim.new(0,8),PaddingRight=UDim.new(0,8)})
 local body=make('Frame',main,{
-    Name='WindowBody',Position=UDim2.fromOffset(143,44),Size=UDim2.new(1,-143,1,-44),
+    Name='WindowBody',Position=UDim2.fromOffset(0,89),Size=UDim2.new(1,0,1,-113),
     BackgroundTransparency=1,ClipsDescendants=true,
 })
 local selectedTab='Boss'
@@ -3896,15 +3923,17 @@ local navButtons={}
 local tabPages={}
 local tabNames={'Boss','Dungeon','EX','Boss Rush','Frenzy','Hardcore','Hunt','Config','Settings'}
 for i,name in ipairs(tabNames) do
-    local tab=uiButton(sidebar,name,UDim2.new(1,-16,0,32))
-    tab.Name='Nav'..name;tab.TextSize=12;tab.Font=Enum.Font.BuilderSansMedium
-    -- UIPadding shifts child coordinates too: keep the dot at x=10, before the text at x=24.
-    local marker=make('Frame',tab,{Name='SelectedMarker',Position=UDim2.new(0,-14,.5,-3),Size=UDim2.fromOffset(6,6),BorderSizePixel=0,Visible=false})
+    local tab=uiButton(sidebar,'',UDim2.fromOffset(#name*6+48,32))
+    tab.Name='Nav'..name
+    local caption=newText(tab,name,12,true)
+    caption.Name='NavCaption';caption.Position=UDim2.fromOffset(32,0);caption.Size=UDim2.new(1,-38,1,0)
+    local icon=vortexIcon(tab,name,17,'muted');icon.Position=UDim2.new(0,8,.5,-8.5)
+    local marker=make('Frame',tab,{Name='SelectedMarker',Position=UDim2.new(0,12,1,-2),Size=UDim2.new(1,-24,0,1),BorderSizePixel=0,Visible=false})
+    local edge=make('UIStroke',tab,{Name='NavOutline',Thickness=1,Transparency=1})
+    skin(edge,'Color','accent')
     surfaces[tab]=nil
     corner(marker,3);skin(marker,'BackgroundColor3','accent')
     tab.LayoutOrder=i
-    tab.TextXAlignment=Enum.TextXAlignment.Left
-    make('UIPadding',tab,{PaddingLeft=UDim.new(0,24)})
     navButtons[name]=tab
     local page=make('ScrollingFrame',body,{
         Name=name,Position=UDim2.fromOffset(0,0),Size=UDim2.fromScale(1,1),
@@ -3928,8 +3957,21 @@ for i,name in ipairs(tabNames) do
         page.Position=UDim2.fromOffset(0,9)
         animate(page,{Position=UDim2.fromOffset(0,0)},.18)
         repaintControls()
+        if window.footerTab then window.footerTab.Text=name end
         if window.refreshOverview then window.refreshOverview()end
     end)
+end
+do
+    local footer=make('Frame',main,{Name='WindowFooter',Position=UDim2.new(0,12,1,-22),Size=UDim2.new(1,-24,0,18),BackgroundTransparency=1})
+    local rule=make('Frame',footer,{Name='FooterRule',Size=UDim2.new(1,0,0,1),BorderSizePixel=0,BackgroundTransparency=.45})
+    skin(rule,'BackgroundColor3','line')
+    window.footer=footer
+    window.footerTab=newText(footer,'Boss',10,true);window.footerTab.Name='FooterCurrentTab'
+    window.footerTab.Position=UDim2.fromOffset(2,3);window.footerTab.Size=UDim2.new(.35,0,0,14)
+    skin(window.footerTab,'TextColor3','accent')
+    local hint=newText(footer,UIS.TouchEnabled and 'Tap the floating icon to show UI'or'Right Shift  /  Toggle UI',10,false)
+    hint.Name='FooterShortcut';hint.TextXAlignment=Enum.TextXAlignment.Right;window.footerHint=hint
+    hint.Position=UDim2.new(.4,0,0,3);hint.Size=UDim2.new(.6,-2,0,14)
 end
 local widgets={}
 local statusLabels={}
@@ -3943,6 +3985,7 @@ local function section(tab,label)
     local t=newText(contentParent(tab),label,14,true)
     t.Size=UDim2.new(1,0,0,24)
     gradientText(t)
+    skin(t,'TextColor3','accent')
     t.LayoutOrder=orderCounter
     t.TextSize=14
     t.TextTruncate=Enum.TextTruncate.None
@@ -4198,7 +4241,7 @@ local function addInput(tab,label,key,placeholder)
         Font=Enum.Font.BuilderSansMedium,PlaceholderText=placeholder or '',
         ClearTextOnFocus=false,TextXAlignment=Enum.TextXAlignment.Center,
     })
-    corner(box,8)
+    corner(box,8);stroke(box)
     responsiveRows[r].kind='input';responsiveRows[r].control=box
     skin(box,'BackgroundColor3','row')
     skin(box,'TextColor3','text')
@@ -4258,6 +4301,11 @@ repaintControls=function()
             b.BackgroundTransparency=(title==selectedTab)and .04 or 1
             b.TextColor3=(title==selectedTab) and color('selectedText') or color('text')
             local marker=b:FindFirstChild('SelectedMarker');if marker then marker.Visible=title==selectedTab end
+            local caption=b:FindFirstChild('NavCaption')
+            if caption then skin(caption,'TextColor3',title==selectedTab and 'selectedText'or'muted')end
+            local icon=b:FindFirstChild('NavIcon')
+            if icon then for _,line in ipairs(icon:GetChildren())do skin(line,'BackgroundColor3',title==selectedTab and 'accent'or'muted')end end
+            local edge=b:FindFirstChild('NavOutline');if edge then edge.Transparency=title==selectedTab and .25 or 1 end
         end
     end
     local geometryChanged=false
@@ -4566,7 +4614,7 @@ do
             end
         end
         picker.visible=visible;listPanel.Visible=visible>0
-        window.reflowCards(window.contentWidth or(window.shownWidth-(window.compact and 22 or 165)))
+        window.reflowCards(window.contentWidth or(window.shownWidth-22))
     end
     widgets[#widgets+1]=refreshPicker
     refreshPicker()
@@ -4870,7 +4918,7 @@ hide.MouseButton1Click:Connect(function()
     cancelInteraction();suspendOverlays();
     local position=main.Position
     window.minimized=not window.minimized
-    local height=window.minimized and 44 or window.shownHeight
+        local height=window.minimized and 48 or window.shownHeight
     local view=viewport()
     window.y=math.clamp(position.Y.Offset/math.max(1,view.Y-height*scale.Scale),0,1)
     sizeForDevice()
@@ -4909,25 +4957,28 @@ state.stop=stopWrapper
 applyResponsiveLayout=function()
     local compact=window.compact
     local width=window.shownWidth
-    local contentWidth=width-(compact and 22 or 165)
+    local contentWidth=width-22
     window.contentWidth=contentWidth
-    sidebar.Position=UDim2.fromOffset(0,44)
-    sidebar.Size=compact and UDim2.new(1,0,0,36) or UDim2.new(0,142,1,-44)
-    sidebar.AutomaticCanvasSize=compact and Enum.AutomaticSize.X or Enum.AutomaticSize.Y
-    sidebar.ScrollingDirection=compact and Enum.ScrollingDirection.X or Enum.ScrollingDirection.Y
-    navLayout.FillDirection=compact and Enum.FillDirection.Horizontal or Enum.FillDirection.Vertical
-    navLayout.HorizontalAlignment=compact and Enum.HorizontalAlignment.Left or Enum.HorizontalAlignment.Center
-    navPadding.PaddingTop=UDim.new(0,compact and 3 or 12)
-    navPadding.PaddingLeft=UDim.new(0,compact and 6 or 0)
+    sidebar.Position=UDim2.fromOffset(0,48)
+    sidebar.Size=UDim2.new(1,0,0,40)
+    sidebar.AutomaticCanvasSize=Enum.AutomaticSize.X
+    sidebar.ScrollingDirection=Enum.ScrollingDirection.X
+    navLayout.FillDirection=Enum.FillDirection.Horizontal
+    navLayout.HorizontalAlignment=Enum.HorizontalAlignment.Left
+    navPadding.PaddingTop=UDim.new(0,4);navPadding.PaddingLeft=UDim.new(0,8)
     for name,button in pairs(navButtons)do
-        button.Size=compact and UDim2.fromOffset(math.clamp(#name*7+26,54,104),30)or UDim2.new(1,-16,0,32)
+        button.Size=UDim2.fromOffset(#name*6+48,32)
     end
-    body.Position=compact and UDim2.fromOffset(0,80) or UDim2.fromOffset(143,44)
-    body.Size=compact and UDim2.new(1,0,1,-80) or UDim2.new(1,-143,1,-44)
+    body.Position=UDim2.fromOffset(0,89)
+    body.Size=UDim2.new(1,0,1,-113)
     sidebar.Visible=not window.minimized;body.Visible=not window.minimized
-    divider.Visible=not compact and not window.minimized
+    divider.Visible=not window.minimized
+    if window.footer then
+        window.footer.Visible=not window.minimized
+        window.footerHint.Size=UDim2.new(.6,compact and -2 or -30,0,14)
+    end
     sessionBadge.Visible=not compact
-    bigTitle.Size=UDim2.new(1,-170,0,19)
+    bigTitle.Size=UDim2.new(1,-176,0,19)
     performanceStats.Visible=width>=300
     resizeHandle.Visible=not window.minimized and not compact
     for r,entry in pairs(responsiveRows)do
