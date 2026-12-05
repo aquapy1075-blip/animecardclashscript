@@ -70,6 +70,8 @@ local storyBosses={
     {key='toy_kingdom_secret',id='toy_kingdom_secret',name='Ruffy 4',secret=true},
     {key='clover_capital',id='clover_capital_boss',name='Body Devil',secret=false},
     {key='clover_capital_secret',id='clover_capital_secret',name='Time Sage King',secret=true},
+    {key='hero_city',id='hero_city_boss',name='Galaxy Tyrant',secret=false},
+    {key='hero_city_secret',id='hero_city_secret',name='One Hit Hero',secret=true},
 }
 -- Read the current game's boss flags; World 6 has five stages, not four.
 local function currentStoryCatalog()
