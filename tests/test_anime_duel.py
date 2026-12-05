@@ -160,7 +160,10 @@ local app=env.AnimeDuelScript
 assert(app and not app.enabled and not app.worker,'must load disabled')
 assert(#calls==0,'loading UI must not call remotes')
 local function findButton(caption)
- for _,obj in ipairs(objects) do if obj.ClassName=='TextButton' and obj.Parent and obj.Text:gsub('^%d+%s+',''):gsub('%s*▾$','')==caption then return obj end end
+ for _,obj in ipairs(objects)do if obj.ClassName=='TextButton'and obj.Parent then
+  local label=obj:FindFirstChild('NavCaption');local text=label and label.Text or obj.Text
+  if text:gsub('^%d+%s+',''):gsub('%s*▾$','')==caption then return obj end
+ end end
  error('missing button '..caption)
 end
 assert(findButton('Boss') and findButton('Dungeon'),'current tabs')
@@ -1608,7 +1611,7 @@ local team,cards,tab=false,false,false
 for _,o in ipairs(objects)do
  if o.Name=='DungeonTeamSlots' then team=true end
  if o.Name=='DungeonOwnedCards' then cards=true end
- if o.Name=='NavDungeon' then tab=true;assert(o.Text=='Dungeon')end
+ if o.Name=='NavDungeon'then tab=true;assert(o:FindFirstChild('NavCaption').Text=='Dungeon')end
  assert(o.Text~='Teleport to Dungeon guards' and o.Text~='START BOSS' and o.Text~='STOP BOSS')
 end
 assert(team and cards and tab and app.config.dungeonWalk==true)
@@ -1845,9 +1848,9 @@ local nav=0;local version=false;local arrow=false
 local forbidden={['Selected targets']=true,['Attempt interval']=true,['Cycle tracking']=true,['Priorities']=true,['Team selection']=true,['Checkpoints']=true,['Auto Start saved modes']=true,['Auto reconnect']=true,['Teleport execution']=true,['Connection']=true,['Saved mode preferences']=true}
 for _,o in ipairs(objects)do
  if o.Name:match('^Nav') and o.ClassName=='TextButton'then
-  nav=nav+1;assert(expected[o.Text],o.Text)
-  local marker=o:FindFirstChild('SelectedMarker');local padding=o:FindFirstChild('UIPadding')
-  assert(marker and padding and marker.Position.X.Offset+padding.PaddingLeft.Offset==10 and marker.Size.X.Offset==6,'selected dot stays before the padded text')
+  nav=nav+1;local caption=o:FindFirstChild('NavCaption');assert(caption and expected[caption.Text])
+  local marker=o:FindFirstChild('SelectedMarker');local icon=o:FindFirstChild('NavIcon')
+  assert(marker and icon and marker.Size.Y.Offset==1 and caption.Position.X.Offset>=icon.Position.X.Offset+icon.Size.X.Offset+4,'native icon and caption stay separate')
  end
  assert(not forbidden[o.Text],o.Text)
  if type(o.Text)=='string'then assert(not o.Text:find('▾',1,true) and not o.Text:find('NATIVE EDITION',1,true))end
@@ -3829,7 +3832,7 @@ for _,palette in ipairs({'Midnight','Ocean','Violet','Emerald','Rose','Light'})d
  for _,view in ipairs({{390,844},{320,568},{844,390}})do
   Workspace.CurrentCamera.ViewportSize=Vector2.new(view[1],view[2]);Workspace.CurrentCamera:GetPropertyChangedSignal('ViewportSize'):Fire()
   local win=named('Window');local compact=view[1]<680
-  local rowWidth=win.Size.X.Offset-(compact and 22 or 165)
+  local rowWidth=win.Size.X.Offset-22
   local controlTypes={toggle=false,choice=false,action=false,input=false}
   for _,r in ipairs(objects)do if r.Parent and r.Name=='OptionRow'and r.Size.Y.Offset==44 then
    local label=r:FindFirstChild('OptionLabel')
@@ -3850,29 +3853,29 @@ for _,palette in ipairs({'Midnight','Ocean','Violet','Emerald','Rose','Light'})d
    end end
   end end
   for kind,present in pairs(controlTypes)do assert(present,'missing test coverage '..kind)end
-  local body=named('WindowBody');assert(body.Position.Y.Offset==(compact and 80 or 44))
+  local body=named('WindowBody');assert(body.Position.Y.Offset==89)
  end
 end
 assert(#calls==0 and not app.worker and not app.dungeon.worker and not app.rush.worker)
 app.destroy()
 ''')
 
-run_case('Dense header and minimize use the same 44 pixel height before and after rotation',mock+size_ui_helpers+r'''
+run_case('Header and minimize use the same 48 pixel height before and after rotation',mock+size_ui_helpers+r'''
 UIS.TouchEnabled=true
 ''',r'''
 local app=env.AnimeDuelScript;local header=named('WindowHeader');local win=named('Window')
 local minimize
 for _,obj in ipairs(header:GetChildren())do if obj:IsA('TextButton')and obj.Text=='—'then minimize=obj;break end end
-assert(minimize and header.Size.Y.Offset==44)
+assert(minimize and header.Size.Y.Offset==48)
 for _,view in ipairs({{390,844},{320,568},{844,390},{1280,720}})do
  Workspace.CurrentCamera.ViewportSize=Vector2.new(view[1],view[2]);Workspace.CurrentCamera:GetPropertyChangedSignal('ViewportSize'):Fire()
  minimize.MouseButton1Click:Fire()
- assert(win.Size.Y.Offset==44 and not named('WindowBody').Visible and not named('Sidebar').Visible,'minimized header')
+ assert(win.Size.Y.Offset==48 and not named('WindowBody').Visible and not named('Sidebar').Visible,'minimized header')
  Workspace.CurrentCamera:GetPropertyChangedSignal('ViewportSize'):Fire()
- assert(win.Size.Y.Offset==44,'rotation preserves minimized height')
+ assert(win.Size.Y.Offset==48,'rotation preserves minimized height')
  minimize.MouseButton1Click:Fire()
- assert(win.Size.Y.Offset>44 and named('WindowBody').Visible and named('Sidebar').Visible,'restore content')
- assert(header.Size.Y.Offset==44)
+ assert(win.Size.Y.Offset>48 and named('WindowBody').Visible and named('Sidebar').Visible,'restore content')
+ assert(header.Size.Y.Offset==48)
 end
 app.destroy()
 ''')
@@ -3897,7 +3900,7 @@ for _,count in ipairs({1,2,3,7,12})do
   local revision=app.dungeon.collection.revision
   Workspace.CurrentCamera.ViewportSize=Vector2.new(view[1],view[2]);Workspace.CurrentCamera:GetPropertyChangedSignal('ViewportSize'):Fire()
   assert(app.dungeon.collection.revision==revision,'rotation does not invalidate inventory cache')
-  local width=named('Window').Size.X.Offset-(view[1]<680 and 22 or 165)
+  local width=named('Window').Size.X.Offset-22
   local columns=width>=330 and 3 or 2
   local cards=named('DungeonOwnedCards');local team=named('DungeonTeamSlots')
   for _,parent in ipairs({cards,team})do
@@ -4225,5 +4228,118 @@ pauseAction=function()player.Character=replacement;root.Position=vec(50,0,0)end
 app.start('dungeon');schedule(.1,dstate);drain()
 assert(entries==2 and player.Character==replacement and starts==2,app.dungeon.status)
 assert(#app.dungeon.history==1 and not app.dungeon.walking and #teleports==0)
+app.destroy()
+''')
+run_case('Vortex keeps nine native vector tabs with captions inside their hit areas across rotation',mock+size_ui_helpers+r'''
+UIS.TouchEnabled=true
+''',r'''
+local app=env.AnimeDuelScript
+local names={'Boss','Dungeon','EX','Boss Rush','Frenzy','Hardcore','Hunt','Config','Settings'}
+for _,view in ipairs({{320,568},{390,844},{844,390},{1280,720}})do
+ Workspace.CurrentCamera.ViewportSize=Vector2.new(view[1],view[2]);Workspace.CurrentCamera:GetPropertyChangedSignal('ViewportSize'):Fire()
+ local sidebar=named('Sidebar');assert(sidebar.ScrollingDirection==Enum.ScrollingDirection.X and sidebar.AutomaticCanvasSize==Enum.AutomaticSize.X)
+ assert(sidebar.Size.Y.Offset==40 and named('WindowBody').Position.Y.Offset==89)
+ for _,name in ipairs(names)do
+  local tab=named('Nav'..name);local caption=tab:FindFirstChild('NavCaption');local icon=tab:FindFirstChild('NavIcon')
+  assert(tab.Text=='' and caption and caption.Text==name and caption.TextSize==12)
+  assert(icon and icon.ClassName=='Frame'and icon.Size.X.Offset==17 and icon.Size.Y.Offset==17)
+  assert(not tab:FindFirstChild('UIPadding'),'child bounds must not depend on an extra padding origin')
+  local width,height=tab.Size.X.Offset,tab.Size.Y.Offset
+  local iconRight=icon.Position.X.Offset+icon.Size.X.Offset
+  local iconTop=height*icon.Position.Y.Scale+icon.Position.Y.Offset
+  local captionRight=caption.Position.X.Offset+width*caption.Size.X.Scale+caption.Size.X.Offset
+  assert(iconRight<=caption.Position.X.Offset-6 and captionRight<=width)
+  assert(iconTop>=0 and iconTop+icon.Size.Y.Offset<=height)
+  assert(caption.Size.Y.Scale==1 and caption.Size.Y.Offset==0)
+  local lines=0
+  for _,line in ipairs(icon:GetChildren())do
+   assert(line.ClassName=='Frame'and line.Name=='VectorStroke')
+   local a=math.rad(line.Rotation)
+   local hx=(math.abs(math.cos(a))*line.Size.X.Offset+math.abs(math.sin(a))*line.Size.Y.Offset)/2
+   local hy=(math.abs(math.sin(a))*line.Size.X.Offset+math.abs(math.cos(a))*line.Size.Y.Offset)/2
+   assert(line.Position.X.Offset-hx>=-.01 and line.Position.X.Offset+hx<=17.01,'vector horizontal bounds')
+   assert(line.Position.Y.Offset-hy>=-.01 and line.Position.Y.Offset+hy<=17.01,'vector vertical bounds')
+   lines=lines+1
+  end
+  assert(lines>=4 and lines<=20)
+  tab.MouseButton1Click:Fire()
+  assert(named('FooterCurrentTab').Text==name and named(name).Visible)
+ end
+end
+assert(named('Window').ClassName=='Frame'and named('Window').ClipsDescendants)
+assert(#calls==0 and not app.enabled and not app.dungeon.enabled and not app.rush.enabled)
+app.destroy()
+''')
+
+run_case('Vortex theme and selection repaint native captions and icons without adding frame work',mock+fps_ping_mock+size_ui_helpers+r'''
+local renderConnects,frameBinds=0,0
+local connectFPS=frames.Connect
+function frames:Connect(fn)renderConnects=renderConnects+1;return connectFPS(self,fn)end
+services.RunService.BindToRenderStep=function()frameBinds=frameBinds+1 end
+''',r'''
+local app=env.AnimeDuelScript
+local names={'Boss','Dungeon','EX','Boss Rush','Frenzy','Hardcore','Hunt','Config','Settings'}
+local function rgbEqual(a,b)return a.R==b.R and a.G==b.G and a.B==b.B end
+local function luminance(c)
+ local function channel(x)x=x/255;return x<=.04045 and x/12.92 or((x+.055)/1.055)^2.4 end
+ return channel(c.R)*.2126+channel(c.G)*.7152+channel(c.B)*.0722
+end
+local function contrast(a,b)local x,y=luminance(a),luminance(b);return(math.max(x,y)+.05)/(math.min(x,y)+.05)end
+local function selectTheme(value)
+ for _,obj in ipairs(objects)do if obj.Parent and obj.Name=='OptionLabel'and obj.Text=='Theme'then
+  for _,button in ipairs(obj.Parent:GetChildren())do if button:IsA('TextButton')then button.Activated:Fire();break end end
+  break
+ end end
+ for _,obj in ipairs(objects)do if obj.Parent and obj:GetAttribute('ChoiceLabel')==value then obj.Activated:Fire();return end end
+ error('missing theme '..value)
+end
+local strokeCount=0;for _,obj in ipairs(objects)do if obj.Parent and obj.Name=='VectorStroke'then strokeCount=strokeCount+1 end end
+for _,palette in ipairs({'Midnight','Ocean','Violet','Emerald','Rose','Light'})do
+ selectTheme(palette);assert(app.config.theme==palette)
+ for _,selected in ipairs(names)do
+  named('Nav'..selected).MouseButton1Click:Fire()
+  for _,name in ipairs(names)do
+   local tab=named('Nav'..name);local caption=tab:FindFirstChild('NavCaption');local icon=tab:FindFirstChild('NavIcon')
+   local active=name==selected;assert(tab:FindFirstChild('SelectedMarker').Visible==active)
+   assert(tab:FindFirstChild('NavOutline').Transparency==(active and .25 or 1))
+   assert(contrast(caption.TextColor3,tab.BackgroundColor3)>3.4,'tab caption contrast '..palette)
+   for _,line in ipairs(icon:GetChildren())do
+    local expected=active and tab:FindFirstChild('NavOutline').Color or caption.TextColor3
+    assert(rgbEqual(line.BackgroundColor3,expected),'themed icon selection')
+   end
+  end
+ end
+end
+local after=0;for _,obj in ipairs(objects)do if obj.Parent and obj.Name=='VectorStroke'then after=after+1 end end
+assert(after==strokeCount,'selection/theme never regenerates icons')
+assert(renderConnects==1 and frameBinds==0,'only the existing FPS sampler may subscribe to frame rendering')
+assert(#calls==0 and not app.worker and not app.ex.worker and not app.dungeon.worker and not app.rush.worker)
+app.destroy()
+''')
+
+run_case('Vortex footer, minimize and root dropdowns fit the clipped native window at mobile sizes',mock+size_ui_helpers+r'''
+UIS.TouchEnabled=true
+''',r'''
+local app=env.AnimeDuelScript;local win=named('Window');local header=named('WindowHeader')
+local minimize
+for _,button in ipairs(header:GetChildren())do if button:IsA('TextButton')and button.Text=='—'then minimize=button end end
+assert(minimize and header.Size.Y.Offset==48)
+for _,view in ipairs({{320,568},{390,844},{844,390},{1280,720}})do
+ Workspace.CurrentCamera.ViewportSize=Vector2.new(view[1],view[2]);Workspace.CurrentCamera:GetPropertyChangedSignal('ViewportSize'):Fire()
+ local footer=named('WindowFooter');local body=named('WindowBody')
+ local bodyBottom=body.Position.Y.Offset+win.Size.Y.Offset*body.Size.Y.Scale+body.Size.Y.Offset
+ local footerTop=win.Size.Y.Offset*footer.Position.Y.Scale+footer.Position.Y.Offset
+ assert(bodyBottom<=footerTop-2 and footerTop+footer.Size.Y.Offset<=win.Size.Y.Offset)
+ chooseSize('Small (65%)')
+ named('WindowSizeButton').Activated:Fire()
+ local menu=named('DropdownMenu')
+ assert(menu.Visible and menu.Parent==app.Root and not menu:IsDescendantOf(win),'popup remains outside native clipping')
+ assert(menu.Position.X.Offset>=0 and menu.Position.Y.Offset>=0)
+ assert(menu.Position.X.Offset+menu.Size.X.Offset<=view[1]and menu.Position.Y.Offset+menu.Size.Y.Offset<=view[2])
+ minimize.MouseButton1Click:Fire()
+ assert(win.Size.Y.Offset==48 and not menu.Visible and not footer.Visible and not body.Visible)
+ minimize.MouseButton1Click:Fire()
+ assert(win.Size.Y.Offset>48 and footer.Visible and body.Visible)
+end
 app.destroy()
 ''')
