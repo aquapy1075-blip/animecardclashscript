@@ -4695,6 +4695,8 @@ do
     local endFloor=addInput('Divinity Tower','End at floor','DivinityEndFloor','1–100000')
     local armedFloor
     local endStatus
+    local restartPending
+    local ending=false
     local function updateAutoEnd(floor)
         armedFloor=floor
         flags.DivinityAutoEnd=floor~=nil
@@ -4707,6 +4709,7 @@ do
             endStatus.Text='Off'
             return
         end
+        if ending or restartPending then return end
         local floor=tonumber(endFloor.Text)
         if not floor or floor%1~=0 or floor<1 or floor>100000 then
             endStatus.Text='Enter a whole floor from 1 to 100000'
@@ -4714,6 +4717,15 @@ do
         end
         updateAutoEnd(floor)
         endStatus.Text=('Set in-game Auto Pause to %d. Waiting for the paused run.'):format(floor)
+    end)
+    flags.DivinityRestartAfterEnd=false
+    addToggle('Divinity Tower','Restart after End','DivinityRestartAfterEnd',function(enabled)
+        flags.DivinityRestartAfterEnd=enabled
+        if not enabled and restartPending then
+            restartPending=nil
+            endStatus.Text='Restart canceled'
+        end
+        repaintControls()
     end)
     endStatus=addStatus('Divinity Tower','Auto End status','Off · match End at floor to the in-game Auto Pause')
 
@@ -4725,16 +4737,48 @@ do
             endStatus.Text='TowerAction unavailable · Auto End off'
             return
         end
+        local restartAfterEnd=flags.DivinityRestartAfterEnd
+        ending=true
         endStatus.Text=('Sending End after floor %d'):format(floor)
         task.spawn(function()
             local sent,result=pcall(function()
                 return remote:InvokeServer('End','Divinity',nil,nil)
             end)
-            if not lifecycle.alive or armedFloor then return end
+            ending=false
+            if not lifecycle.alive then return end
             if not sent or result==false or (type(result)=='table' and result.ok==false) then
                 endStatus.Text='End failed · check the tower window'
+            elseif restartAfterEnd and flags.DivinityRestartAfterEnd then
+                local pending={remote=remote}
+                restartPending=pending
+                endStatus.Text='Waiting for the Divinity restart screen'
+                task.delay(20,function()
+                    if lifecycle.alive and restartPending==pending then
+                        restartPending=nil
+                        endStatus.Text='Restart screen not detected'
+                    end
+                end)
             else
                 endStatus.Text='End requested · check the tower summary'
+            end
+        end)
+    end
+
+    local function restartDivinityRun()
+        local pending=restartPending
+        restartPending=nil
+        ending=true
+        endStatus.Text='Requesting a new Divinity run'
+        task.spawn(function()
+            local sent,result=pcall(function()
+                return pending.remote:InvokeServer('Start','Divinity',{},nil)
+            end)
+            ending=false
+            if not lifecycle.alive then return end
+            if not sent or result==false or (type(result)=='table' and result.ok==false) then
+                endStatus.Text='Restart failed · check the tower window'
+            else
+                endStatus.Text='Restart requested'
             end
         end)
     end
@@ -4757,6 +4801,7 @@ do
         local paused=false
         local floor, clearedFloor, duration
         local terminal=false
+        local restartVisible=false
         for _,label in ipairs(window:GetDescendants()) do
             if label:IsA('TextLabel') or label:IsA('TextButton') then
                 local text=label.ContentText:lower():match('^%s*(.-)%s*$')
@@ -4765,7 +4810,9 @@ do
                 elseif text:find('total elapsed battle time:',1,true)==1 then
                     local line=visibleText(label)
                     if line then duration=line:match('^Total Elapsed Battle Time:%s*(.+)$') end
-                elseif armedFloor and (text=='resume' or text=='resume run') then
+                elseif restartPending and text=='restart' then
+                    restartVisible=visibleText(label)~=nil or restartVisible
+                elseif (armedFloor or restartPending) and (text=='resume' or text=='resume run') then
                     paused=visibleText(label)~=nil or paused
                 elseif armedFloor and text:find('floors cleared:',1,true)==1 and visibleText(label) then
                     local digits=text:match('^floors cleared:%s*([%d,]+)')
@@ -4784,6 +4831,10 @@ do
         end
         if not titleFound then return end
         if duration and duration:find('%d') then elapsedStatus.Text=duration end
+        if restartPending and restartVisible and duration and not paused then
+            restartDivinityRun()
+            return
+        end
         floor=floor or clearedFloor
         if armedFloor and not terminal and floor then
             if paused and floor>=armedFloor then
