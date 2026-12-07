@@ -4752,24 +4752,11 @@ do
         return label.ContentText:match('^%s*(.-)%s*$')
     end
 
-    local towerWindows={}
-    local function registerTowerWindow(instance)
-        if instance.Name=='Tower' and instance:IsA('GuiObject') then
-            towerWindows[instance]=true
-        end
-    end
-    trackUI(playerGui.DescendantAdded:Connect(registerTowerWindow))
-    trackUI(playerGui.DescendantRemoving:Connect(function(instance)
-        towerWindows[instance]=nil
-    end))
-    for _,instance in ipairs(playerGui:GetDescendants()) do
-        registerTowerWindow(instance)
-    end
-
     local function inspectTowerWindow(window)
         local titleFound=false
         local canEnd=false
-        local floor, duration
+        local floor, clearedFloor, duration
+        local terminal=false
         for _,label in ipairs(window:GetDescendants()) do
             if label:IsA('TextLabel') or label:IsA('TextButton') then
                 local text=label.ContentText:lower():match('^%s*(.-)%s*$')
@@ -4778,26 +4765,75 @@ do
                 elseif text:find('total elapsed battle time:',1,true)==1 then
                     local line=visibleText(label)
                     if line then duration=line:match('^Total Elapsed Battle Time:%s*(.+)$') end
-                elseif armedFloor and (text=='resume' or text=='next floor') then
+                elseif armedFloor and (text=='resume' or text=='next floor' or text=='next') then
                     canEnd=visibleText(label)~=nil or canEnd
                 elseif armedFloor and text:find('floors cleared:',1,true)==1 and visibleText(label) then
                     local digits=text:match('^floors cleared:%s*([%d,]+)')
                     floor=digits and tonumber((digits:gsub(',','')))
+                elseif armedFloor and visibleText(label) then
+                    local digits=text:match('^floor%s+([%d,]+)%s+cleared')
+                    if digits then clearedFloor=tonumber((digits:gsub(',',''))) end
+                    if text:match('^defeated on floor') then terminal=true end
                 end
             end
         end
         if not titleFound then return end
         if duration and duration:find('%d') then elapsedStatus.Text=duration end
-        if armedFloor and canEnd and floor and floor>armedFloor then
-            endDivinityRun(floor)
+        floor=floor or clearedFloor
+        if armedFloor and not terminal and floor then
+            if (canEnd or clearedFloor) and floor>armedFloor then
+                endDivinityRun(floor)
+            else
+                endStatus.Text=('Read floor %d · waiting for a clear above %d'):format(floor,armedFloor)
+            end
         end
+    end
+
+    local towerWindows={}
+    local function inspectVisibleTowers()
+        if not lifecycle.alive then return end
+        for window in pairs(towerWindows) do
+            if window.Visible then inspectTowerWindow(window) end
+        end
+    end
+
+    local inspectionPending=false
+    local function scheduleInspection()
+        if inspectionPending then return end
+        inspectionPending=true
+        task.delay(.08,function()
+            inspectionPending=false
+            inspectVisibleTowers()
+        end)
+    end
+
+    local function registerTowerWindow(instance)
+        if instance.Name=='Tower' and instance:IsA('GuiObject') and not towerWindows[instance] then
+            towerWindows[instance]=trackUI(instance:GetPropertyChangedSignal('Visible'):Connect(scheduleInspection))
+            scheduleInspection()
+        end
+    end
+    trackUI(playerGui.DescendantAdded:Connect(registerTowerWindow))
+    trackUI(playerGui.DescendantRemoving:Connect(function(instance)
+        local connection=towerWindows[instance]
+        if connection then
+            towerWindows[instance]=nil
+            disconnectUI(connection)
+        end
+    end))
+    for _,instance in ipairs(playerGui:GetDescendants()) do
+        registerTowerWindow(instance)
+    end
+
+    local remotes=game:GetService('ReplicatedStorage'):FindFirstChild('Remotes')
+    local towerEvent=remotes and remotes:FindFirstChild('TowerEvent')
+    if towerEvent and towerEvent:IsA('RemoteEvent') then
+        trackUI(towerEvent.OnClientEvent:Connect(scheduleInspection))
     end
 
     task.spawn(function()
         while lifecycle.alive do
-            for window in pairs(towerWindows) do
-                if window.Visible then inspectTowerWindow(window) end
-            end
+            inspectVisibleTowers()
             task.wait(4)
         end
     end)
