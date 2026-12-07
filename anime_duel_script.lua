@@ -254,6 +254,11 @@ function app.loadProfile(name)
         storageStatus('Profile unavailable or invalid');return false
     end
     local incoming=data.config
+    local divinityFloor=incoming.DivinityEndFloor
+    app.config.DivinityEndFloor=type(divinityFloor)=='number' and divinityFloor%1==0
+        and divinityFloor>=1 and divinityFloor<=100000 and divinityFloor or nil
+    app.config.DivinityAutoEnd=app.config.DivinityEndFloor~=nil and incoming.DivinityAutoEnd==true
+    app.config.DivinityRestartAfterEnd=incoming.DivinityRestartAfterEnd==true
     app.config.exSelection=type(incoming.exSelection)=='string'and cleanExSelection(incoming.exSelection)or nil
     if type(incoming.exStage)=='string'and incoming.exStage:match('^[%w_]+$')then app.config.exStage=incoming.exStage end
     if table.find({'Normal','Hard','Nightmare'},incoming.dungeonDifficulty) then app.config.dungeonDifficulty=incoming.dungeonDifficulty end
@@ -4693,16 +4698,16 @@ section('Divinity Tower','Divinity Tower')
 do
     local elapsedStatus=addStatus('Divinity Tower','Total Elapsed Battle Time','Waiting for Divinity Tower summary')
     local endFloor=addInput('Divinity Tower','End at floor','DivinityEndFloor','1–100000')
-    local armedFloor
+    local divinityConfig=ctx.app.config
     local endStatus
     local restartPending
     local ending=false
     local function updateAutoEnd(floor)
-        armedFloor=floor
-        flags.DivinityAutoEnd=floor~=nil
+        if floor then divinityConfig.DivinityEndFloor=floor end
+        divinityConfig.DivinityAutoEnd=floor~=nil
+        flags.DivinityAutoEnd=divinityConfig.DivinityAutoEnd
         repaintControls()
     end
-    flags.DivinityAutoEnd=false
     addToggle('Divinity Tower','Auto End','DivinityAutoEnd',function(enabled)
         if not enabled then
             updateAutoEnd(nil)
@@ -4718,8 +4723,8 @@ do
         updateAutoEnd(floor)
         endStatus.Text=('Waiting for floor %d to clear or pause'):format(floor)
     end)
-    flags.DivinityRestartAfterEnd=false
     addToggle('Divinity Tower','Restart after End','DivinityRestartAfterEnd',function(enabled)
+        divinityConfig.DivinityRestartAfterEnd=enabled
         flags.DivinityRestartAfterEnd=enabled
         if not enabled and restartPending then
             restartPending=nil
@@ -4727,7 +4732,16 @@ do
         end
         repaintControls()
     end)
-    endStatus=addStatus('Divinity Tower','Auto End status','Off')
+    endStatus=addStatus('Divinity Tower','Auto End status',
+        flags.DivinityAutoEnd and ('Waiting for floor %d to clear or pause'):format(divinityConfig.DivinityEndFloor) or 'Off')
+    widgets[#widgets+1]=function()
+        if ending or restartPending then return end
+        if divinityConfig.DivinityAutoEnd then
+            endStatus.Text=('Waiting for floor %d to clear or pause'):format(divinityConfig.DivinityEndFloor)
+        elseif endStatus.Text:sub(1,17)=='Waiting for floor' then
+            endStatus.Text='Off'
+        end
+    end
 
     local function endDivinityRun(floor)
         updateAutoEnd(nil)
@@ -4797,6 +4811,7 @@ do
     end
 
     local function inspectTowerWindow(window)
+        local armedFloor=not ending and not restartPending and divinityConfig.DivinityAutoEnd and divinityConfig.DivinityEndFloor
         local titleFound=false
         local paused=false
         local floor, clearedFloor, duration
@@ -4837,7 +4852,7 @@ do
         end
         if not titleFound then return end
         if duration and duration:find('%d') then elapsedStatus.Text=duration end
-        if restartPending and restartVisible and duration and not paused then
+        if restartPending and divinityConfig.DivinityRestartAfterEnd and restartVisible and duration and not paused then
             restartDivinityRun()
             return
         end
@@ -5378,6 +5393,9 @@ local uiFlags={}
 local profileView={}
 local flagKeys={AO_UI_WindowScale='windowScale',AO_UI_Theme='theme',AO_UI_Transparency='transparency',AO_UI_WindowW='windowW',AO_UI_WindowH='windowH',AO_UI_WindowX='windowX',AO_UI_WindowY='windowY'}
 local function syncUI()
+    uiFlags.DivinityEndFloor=app.config.DivinityEndFloor or ''
+    uiFlags.DivinityAutoEnd=app.config.DivinityAutoEnd==true
+    uiFlags.DivinityRestartAfterEnd=app.config.DivinityRestartAfterEnd==true
     for key,configKey in pairs(flagKeys) do uiFlags[key]=app.config[configKey] end
     for _,key in ipairs({'exSelection','exStage','exAutoEquip','exStopAtCap','boostFps','noRender','frenzyMovement','frenzyTiming','autoFrenzy','rushBoons','dungeonMovement','dungeonWalk','autoRealm','realmPotion','huntCashOut','farm','bossFarm','delay','timeout','autoRealm','antiAfk','autoExecuteOnHop','pauseForRift','sequenceBossDungeon','storyDifficulty','dungeonDifficulty','dungeonPath','dungeonCashOut','dungeonTeam','dungeonReserves'}) do uiFlags[key]=app.config[key] end
     uiFlags.DungeonCollectionRevision=app.dungeon.collection.revision..'/'..app.dungeon.collection.status
@@ -5397,7 +5415,18 @@ end
 local function setUIFlag(key,value)
     uiFlags.InputRevision=(tonumber(uiFlags.InputRevision) or 0)+1
     if key=='ManualUnderground' then app.setBurrow(value);return end
-    if key=='ProfileName' or key=='DivinityEndFloor' then uiFlags[key]=value;return end
+    if key=='ProfileName' then uiFlags[key]=value;return end
+    if key=='DivinityEndFloor' then
+        local floor=tonumber(value)
+        if floor and floor%1==0 and floor>=1 and floor<=100000 then
+            app.config.DivinityEndFloor=floor
+        elseif value:match('^%s*$') then
+            app.config.DivinityEndFloor=nil
+            app.config.DivinityAutoEnd=false
+        end
+        redraw()
+        return
+    end
     local modes={ExRunning='ex',RushRunning='rush',HuntRunning='hunt',HardcoreRunning='hardcore',DraftRunning='draft',ClimbRunning='climb',BossRunning='story',DungeonRunning='dungeon'}
     if modes[key] then if value then app.start(modes[key]) else app.stop(modes[key]) end;return end
     local configKey=flagKeys[key] or key
