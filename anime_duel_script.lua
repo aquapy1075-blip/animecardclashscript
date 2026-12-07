@@ -4053,7 +4053,7 @@ local function addStatus(tab,label,initial)
     responsiveRows[r].kind='status';responsiveRows[r].value=s
     return s
 end
-local function addToggle(tab,label,key)
+local function addToggle(tab,label,key,onChanged)
     local r=row(tab,label)
     local b=make('TextButton',r,{Name=key..'Toggle',Text='',BackgroundTransparency=1,BorderSizePixel=0,
         Size=UDim2.fromOffset(48,36),Position=UDim2.new(1,-58,.5,-18),AutoButtonColor=false})
@@ -4062,7 +4062,10 @@ local function addToggle(tab,label,key)
     local thumb=make('Frame',rail,{Name='ToggleThumb',Position=UDim2.fromOffset(3,3),Size=UDim2.fromOffset(16,16),BorderSizePixel=0})
     corner(thumb,8);skin(thumb,'BackgroundColor3','panel')
     responsiveRows[r].kind='toggle';responsiveRows[r].control=b
-    trackUI(b.MouseButton1Click:Connect(function() setFlag(key,not flags[key]) end))
+    trackUI(b.MouseButton1Click:Connect(function()
+        local enabled=not flags[key]
+        if onChanged then onChanged(enabled) else setFlag(key,enabled) end
+    end))
     widgets[#widgets+1]=function()
         local on=flags[key]==true
         b:SetAttribute('ToggleState',on)
@@ -4690,11 +4693,17 @@ section('Divinity Tower','Divinity Tower')
 do
     local elapsedStatus=addStatus('Divinity Tower','Total Elapsed Battle Time','Waiting for Divinity Tower summary')
     local endFloor=addInput('Divinity Tower','Auto End after floor','DivinityEndFloor','1–100000')
-    local endStatus=addStatus('Divinity Tower','Auto End','Off')
     local armedFloor
-    addAction('Divinity Tower','Auto End','ARM / OFF',function()
-        if armedFloor then
-            armedFloor=nil
+    local endStatus
+    local function updateAutoEnd(floor)
+        armedFloor=floor
+        flags.DivinityAutoEnd=floor~=nil
+        repaintControls()
+    end
+    flags.DivinityAutoEnd=false
+    addToggle('Divinity Tower','Auto End','DivinityAutoEnd',function(enabled)
+        if not enabled then
+            updateAutoEnd(nil)
             endStatus.Text='Off'
             return
         end
@@ -4703,12 +4712,13 @@ do
             endStatus.Text='Enter a whole floor from 1 to 100000'
             return
         end
-        armedFloor=floor
+        updateAutoEnd(floor)
         endStatus.Text=('Waiting for a Divinity floor result above %d'):format(floor)
     end)
+    endStatus=addStatus('Divinity Tower','Auto End status','Off')
 
     local function endDivinityRun(floor)
-        armedFloor=nil
+        updateAutoEnd(nil)
         local remotes=game:GetService('ReplicatedStorage'):FindFirstChild('Remotes')
         local remote=remotes and remotes:FindFirstChild('TowerAction')
         if not remote or not remote:IsA('RemoteFunction') then
