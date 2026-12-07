@@ -4723,7 +4723,7 @@ do
             return
         end
         updateAutoEnd(floor)
-        endStatus.Text=('Waiting for floor %d to clear or pause'):format(floor)
+        endStatus.Text=('Waiting for floor %d to clear'):format(floor)
     end)
     addToggle('Divinity Tower','Restart after End','DivinityRestartAfterEnd',function(enabled)
         divinityConfig.DivinityRestartAfterEnd=enabled
@@ -4735,11 +4735,11 @@ do
         repaintControls()
     end)
     endStatus=addStatus('Divinity Tower','Auto End status',
-        flags.DivinityAutoEnd and ('Waiting for floor %d to clear or pause'):format(divinityConfig.DivinityEndFloor) or 'Off')
+        flags.DivinityAutoEnd and ('Waiting for floor %d to clear'):format(divinityConfig.DivinityEndFloor) or 'Off')
     widgets[#widgets+1]=function()
         if ending or restartPending then return end
         if divinityConfig.DivinityAutoEnd then
-            endStatus.Text=('Waiting for floor %d to clear or pause'):format(divinityConfig.DivinityEndFloor)
+            endStatus.Text=('Waiting for floor %d to clear'):format(divinityConfig.DivinityEndFloor)
         elseif endStatus.Text:sub(1,17)=='Waiting for floor' then
             endStatus.Text='Off'
         end
@@ -4815,10 +4815,8 @@ do
     local function inspectTowerWindow(window)
         local armedFloor=not ending and not restartPending and divinityConfig.DivinityAutoEnd and divinityConfig.DivinityEndFloor
         local titleFound=false
-        local paused=false
         local floor, clearedFloor, currentFloor, duration
         local terminal=false
-        local nextVisible=false
         local restartVisible=false
         for _,label in ipairs(window:GetDescendants()) do
             if label:IsA('TextLabel') or label:IsA('TextButton') then
@@ -4828,12 +4826,8 @@ do
                 elseif text:find('total elapsed battle time:',1,true)==1 then
                     local line=visibleText(label)
                     if line then duration=line:match('^Total Elapsed Battle Time:%s*(.+)$') end
-                elseif armedFloor and (text=='next floor' or text=='next') then
-                    nextVisible=visibleText(label)~=nil or nextVisible
                 elseif (armedFloor or restartPending) and text=='restart' then
                     restartVisible=visibleText(label)~=nil or restartVisible
-                elseif (armedFloor or restartPending) and (text=='resume' or text=='resume run' or text=='continue run' or text=='run paused' or text=='paused') then
-                    paused=visibleText(label)~=nil or paused
                 elseif text:match('^floors cleared%s*:') and visibleText(label) then
                     local digits=text:match('^floors cleared%s*:%s*([%d,]+)')
                     floor=digits and tonumber((digits:gsub(',','')))
@@ -4843,15 +4837,11 @@ do
                     if digits then clearedFloor=tonumber((digits:gsub(',',''))) end
                     local pausedDigits=text:match('^paused after clearing floor%s+([%d,]+)')
                         or text:match('^paused after floor%s+([%d,]+)')
-                    local pausedAt=text:match('^paused at floor%s+([%d,]+)')
-                        or text:match('^paused on floor%s+([%d,]+)')
-                    if pausedAt then paused=true end
-                    local currentDigits=pausedAt or text:match('^current floor%s*:?%s*([%d,]+)')
+                    local currentDigits=text:match('^current floor%s*:?%s*([%d,]+)')
                         or text:match('^floor%s*:?%s*([%d,]+)%s*$')
                         or text:match('^defeated on floor%s+([%d,]+)')
                     if currentDigits then currentFloor=tonumber((currentDigits:gsub(',',''))) end
                     if pausedDigits then
-                        paused=true
                         clearedFloor=tonumber((pausedDigits:gsub(',','')))
                     end
                     if text:match('^defeated on floor') then terminal=true end
@@ -4869,21 +4859,19 @@ do
             floorText=('Floor %d cleared'):format(completed)
         end
         if floorText then
-            lastFloorText=floorText..(paused and ' · paused' or '')
+            lastFloorText=floorText
         end
-        if restartPending and divinityConfig.DivinityRestartAfterEnd and restartVisible and duration and not paused then
+        if restartPending and divinityConfig.DivinityRestartAfterEnd and restartVisible and duration then
             restartDivinityRun()
             return true,floorText~=nil
         end
         floor=completed
         if armedFloor and not terminal and floor then
-            if not restartVisible and (paused or nextVisible or clearedFloor) and floor>=armedFloor then
+            if not restartVisible and floor>=armedFloor then
                 endDivinityRun(floor)
             else
                 endStatus.Text=('Read floor %d · waiting for a clear at or above %d'):format(floor,armedFloor)
             end
-        elseif armedFloor and paused then
-            endStatus.Text='Pause detected · cleared floor not found'
         end
         return true,floorText~=nil
     end
