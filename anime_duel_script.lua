@@ -4876,6 +4876,16 @@ do
         return true,floorText~=nil
     end
 
+    local function readShowBattleFloor(screenName,buttonName)
+        local screen=playerGui:FindFirstChild(screenName)
+        local canvas=screen and screen:FindFirstChild('Canvas')
+        local button=canvas and canvas:FindFirstChild(buttonName)
+        local label=button and button:FindFirstChild('Label')
+        local text=label and visibleText(label)
+        local digits=text and text:lower():match('divinity%s+tower%s*[%-%:]%s*floor%s+([%d,]+)')
+        return digits and tonumber((digits:gsub(',','')))
+    end
+
     local towerWindows={}
     local function inspectVisibleTowers()
         if not lifecycle.alive then return end
@@ -4888,10 +4898,17 @@ do
                 foundFloor=foundFloor or readFloor
             end
         end
+        if not foundFloor then
+            local battleFloor=readShowBattleFloor('MultiBattle','ShowOther') or readShowBattleFloor('HiddenBattle','ShowBattle')
+            if battleFloor then
+                lastFloorText=('Floor %d · Show Battle'):format(battleFloor)
+                foundFloor=true
+            end
+        end
         if foundFloor then
             floorStatus.Text=lastFloorText
         else
-            local message=foundWindow and 'Floor text not detected' or 'Divinity Tower UI not detected'
+            local message=foundWindow and 'Floor text not detected' or 'Divinity floor text not detected'
             floorStatus.Text=lastFloorText and (lastFloorText..' · last seen\n'..message) or message
         end
     end
