@@ -1850,6 +1850,23 @@ do
         if candidate then return candidate end
         return map
     end
+    local function isAreaMarker(obj)
+        return obj.Name:lower():gsub('[%s_%-]',''):match('^area[12]$')~=nil
+    end
+    local function invalidateAreas(obj)
+        local cached=d.areaCache
+        if not cached or not obj:IsDescendantOf(cached.map)then return end
+        local node=obj
+        while node and node~=cached.map do
+            if isAreaMarker(node)then
+                d.areaCache=nil
+                return
+            end
+            node=node.Parent
+        end
+    end
+    track(Workspace.DescendantAdded,invalidateAreas)
+    track(Workspace.DescendantRemoving,invalidateAreas)
     local function areas()
         local map=scope();local regions={}
         if not map then return nil,regions end
@@ -1858,7 +1875,7 @@ do
         local ok,objects=pcall(function()return map:GetDescendants()end)
         if ok then
             for _,obj in ipairs(objects)do
-                if obj.Name:lower():gsub('[%s_%-]',''):match('^area[12]$')then
+                if isAreaMarker(obj)then
                     local node=obj.Parent;local allowed=true
                     while node and node~=map do
                         if table.find({'Normal','Hard','Nightmare'},node.Name)and node.Name~=app.config.dungeonDifficulty then allowed=false;break end
@@ -1869,7 +1886,7 @@ do
             end
         end
         -- Never span the empty space between two remote areas with one giant box.
-        d.areaCache={map=map,mode=app.config.dungeonDifficulty,regions=regions,untilAt=os.clock()+(#regions>0 and 2 or .5)}
+        d.areaCache={map=map,mode=app.config.dungeonDifficulty,regions=regions,untilAt=os.clock()+(#regions>0 and 15 or 3)}
         return map,regions
     end
     function app.dungeonGuardInScope(pos)
@@ -2714,7 +2731,11 @@ do
         if obj:IsA('ProximityPrompt')then prompts[obj]=true end
         if obj.Name=='Treasure Hunter'or obj.Name=='LuckFountain'then lobbyAnchors[obj]=true end
     end
-    if Workspace.DescendantAdded then track(Workspace.DescendantAdded,register)end
+    track(Workspace.DescendantAdded,register)
+    track(Workspace.DescendantRemoving,function(obj)
+        prompts[obj]=nil
+        lobbyAnchors[obj]=nil
+    end)
     local function clock()
         local ok,now=pcall(function()return Workspace:GetServerTimeNow()end)
         return ok and type(now)=='number' and now or nil
@@ -3210,8 +3231,9 @@ do
     end
     local indexed=false
     local lastFullScan=-math.huge
+    local recoveryScanInterval=15
     local function scanPrompts(recoverMissing)
-        if indexed and(not recoverMissing or os.clock()-lastFullScan<5)then return false end
+        if indexed and(not recoverMissing or os.clock()-lastFullScan<recoveryScanInterval)then return false end
         indexed=true;lastFullScan=os.clock()
         for _,obj in ipairs(Workspace:GetDescendants())do register(obj)end
         return true
@@ -3723,6 +3745,7 @@ local function vortexIcon(parent,kind,size,role)
         Dungeon={{6,3,6,21,18,21,18,3,6,3},{10,21,10,15,14,15,14,21},{9,7,9,9},{15,7,15,9}},
         EX={{14,2,4,14,11,14,9,22,20,9,13,9,14,2}},
         ['Boss Rush']={{2,7,12,7,12,3,20,10,12,17,12,13,2,13},{19,16,22,16,22,20,16,20}},
+        ['Divinity Tower']={{6,3,18,3,16,8,8,8,6,3},{8,8,16,16,18,21,6,21,8,16,16,8}},
         Frenzy={{3,8,3,20,21,20,21,8,3,8},{3,8,6,3,18,3,21,8},{3,12,21,12},{11,10,13,10,13,15,11,15,11,10}},
         Hardcore={{12,2,21,6,19,16,12,22,5,16,3,6,12,2},{8,16,16,8},{8,8,16,16}},
         Hunt={{12,4,20,12,12,20,4,12,12,4},{12,1,12,7},{12,17,12,23},{1,12,7,12},{17,12,23,12}},
@@ -3923,7 +3946,7 @@ local body=make('Frame',main,{
 local selectedTab='Boss'
 local navButtons={}
 local tabPages={}
-local tabNames={'Boss','Dungeon','EX','Boss Rush','Frenzy','Hardcore','Hunt','Config','Settings'}
+local tabNames={'Boss','Dungeon','EX','Boss Rush','Divinity Tower','Frenzy','Hardcore','Hunt','Config','Settings'}
 for i,name in ipairs(tabNames) do
     local tab=uiButton(sidebar,'',UDim2.fromOffset(#name*6+48,32))
     tab.Name='Nav'..name
@@ -4663,6 +4686,113 @@ addToggle('EX','Equip required card in slot 4','exAutoEquip')
 addToggle('EX','Wait at daily reward cap','exStopAtCap')
 local exLive=addStatus('EX','Status','Ready')
 local exRewards=addStatus('EX','Daily rewards','Waiting for game state')
+section('Divinity Tower','Divinity Tower')
+do
+    local elapsedStatus=addStatus('Divinity Tower','Total Elapsed Battle Time','Waiting for Divinity Tower summary')
+    local endFloor=addInput('Divinity Tower','Auto End after floor','DivinityEndFloor','1–100000')
+    local endStatus=addStatus('Divinity Tower','Auto End','Off')
+    local armedFloor
+    addAction('Divinity Tower','Auto End','ARM / OFF',function()
+        if armedFloor then
+            armedFloor=nil
+            endStatus.Text='Off'
+            return
+        end
+        local floor=tonumber(endFloor.Text)
+        if not floor or floor%1~=0 or floor<1 or floor>100000 then
+            endStatus.Text='Enter a whole floor from 1 to 100000'
+            return
+        end
+        armedFloor=floor
+        endStatus.Text=('Waiting for a Divinity floor result above %d'):format(floor)
+    end)
+
+    local function endDivinityRun(floor)
+        armedFloor=nil
+        local remotes=game:GetService('ReplicatedStorage'):FindFirstChild('Remotes')
+        local remote=remotes and remotes:FindFirstChild('TowerAction')
+        if not remote or not remote:IsA('RemoteFunction') then
+            endStatus.Text='TowerAction unavailable · Auto End off'
+            return
+        end
+        endStatus.Text=('Sending End after floor %d'):format(floor)
+        task.spawn(function()
+            local sent,result=pcall(function()
+                return remote:InvokeServer('End','Divinity',nil,nil)
+            end)
+            if not lifecycle.alive or armedFloor then return end
+            if not sent or result==false or (type(result)=='table' and result.ok==false) then
+                endStatus.Text='End failed · check the tower window'
+            else
+                endStatus.Text='End requested · check the tower summary'
+            end
+        end)
+    end
+
+
+    local function visibleText(label)
+        if not (label:IsA('TextLabel') or label:IsA('TextButton')) then return nil end
+        local ancestor=label
+        while ancestor and ancestor~=playerGui do
+            if ancestor:IsA('GuiObject') and not ancestor.Visible then return nil end
+            if ancestor:IsA('LayerCollector') and not ancestor.Enabled then return nil end
+            ancestor=ancestor.Parent
+        end
+        if ancestor~=playerGui then return nil end
+        return label.ContentText:match('^%s*(.-)%s*$')
+    end
+
+    local towerWindows={}
+    local function registerTowerWindow(instance)
+        if instance.Name=='Tower' and instance:IsA('GuiObject') then
+            towerWindows[instance]=true
+        end
+    end
+    trackUI(playerGui.DescendantAdded:Connect(registerTowerWindow))
+    trackUI(playerGui.DescendantRemoving:Connect(function(instance)
+        towerWindows[instance]=nil
+    end))
+    for _,instance in ipairs(playerGui:GetDescendants()) do
+        registerTowerWindow(instance)
+    end
+
+    local function inspectTowerWindow(window)
+        local titleFound=false
+        local canEnd=false
+        local floor, duration
+        for _,label in ipairs(window:GetDescendants()) do
+            if label:IsA('TextLabel') or label:IsA('TextButton') then
+                local text=label.ContentText:lower():match('^%s*(.-)%s*$')
+                if text=='divinity tower' then
+                    titleFound=visibleText(label)~=nil or titleFound
+                elseif text:find('total elapsed battle time:',1,true)==1 then
+                    local line=visibleText(label)
+                    if line then duration=line:match('^Total Elapsed Battle Time:%s*(.+)$') end
+                elseif armedFloor and (text=='resume' or text=='next floor') then
+                    canEnd=visibleText(label)~=nil or canEnd
+                elseif armedFloor and text:find('floors cleared:',1,true)==1 and visibleText(label) then
+                    local digits=text:match('^floors cleared:%s*([%d,]+)')
+                    floor=digits and tonumber((digits:gsub(',','')))
+                end
+            end
+        end
+        if not titleFound then return end
+        if duration and duration:find('%d') then elapsedStatus.Text=duration end
+        if armedFloor and canEnd and floor and floor>armedFloor then
+            endDivinityRun(floor)
+        end
+    end
+
+    task.spawn(function()
+        while lifecycle.alive do
+            for window in pairs(towerWindows) do
+                if window.Visible then inspectTowerWindow(window) end
+            end
+            task.wait(4)
+        end
+    end)
+end
+
 section('Boss Rush','Boss Rush')
 addToggle('Boss Rush','Auto Boss Rush','RushRunning')
 addDropdown('Boss Rush','Boon selection','rushBoons',{'Safe','Balanced','Most Marks'})
@@ -5157,7 +5287,7 @@ end
 local function setUIFlag(key,value)
     uiFlags.InputRevision=(tonumber(uiFlags.InputRevision) or 0)+1
     if key=='ManualUnderground' then app.setBurrow(value);return end
-    if key=='ProfileName' then uiFlags.ProfileName=value;return end
+    if key=='ProfileName' or key=='DivinityEndFloor' then uiFlags[key]=value;return end
     local modes={ExRunning='ex',RushRunning='rush',HuntRunning='hunt',HardcoreRunning='hardcore',DraftRunning='draft',ClimbRunning='climb',BossRunning='story',DungeonRunning='dungeon'}
     if modes[key] then if value then app.start(modes[key]) else app.stop(modes[key]) end;return end
     local configKey=flagKeys[key] or key
