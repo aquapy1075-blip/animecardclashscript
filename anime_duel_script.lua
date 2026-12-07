@@ -4692,7 +4692,7 @@ local exRewards=addStatus('EX','Daily rewards','Waiting for game state')
 section('Divinity Tower','Divinity Tower')
 do
     local elapsedStatus=addStatus('Divinity Tower','Total Elapsed Battle Time','Waiting for Divinity Tower summary')
-    local endFloor=addInput('Divinity Tower','Auto End after floor','DivinityEndFloor','1–100000')
+    local endFloor=addInput('Divinity Tower','End at floor','DivinityEndFloor','1–100000')
     local armedFloor
     local endStatus
     local function updateAutoEnd(floor)
@@ -4713,9 +4713,9 @@ do
             return
         end
         updateAutoEnd(floor)
-        endStatus.Text=('Waiting for a Divinity floor result above %d'):format(floor)
+        endStatus.Text=('Set in-game Auto Pause to %d. Waiting for the paused run.'):format(floor)
     end)
-    endStatus=addStatus('Divinity Tower','Auto End status','Off')
+    endStatus=addStatus('Divinity Tower','Auto End status','Off · match End at floor to the in-game Auto Pause')
 
     local function endDivinityRun(floor)
         updateAutoEnd(nil)
@@ -4754,7 +4754,7 @@ do
 
     local function inspectTowerWindow(window)
         local titleFound=false
-        local canEnd=false
+        local paused=false
         local floor, clearedFloor, duration
         local terminal=false
         for _,label in ipairs(window:GetDescendants()) do
@@ -4765,14 +4765,19 @@ do
                 elseif text:find('total elapsed battle time:',1,true)==1 then
                     local line=visibleText(label)
                     if line then duration=line:match('^Total Elapsed Battle Time:%s*(.+)$') end
-                elseif armedFloor and (text=='resume' or text=='next floor' or text=='next') then
-                    canEnd=visibleText(label)~=nil or canEnd
+                elseif armedFloor and (text=='resume' or text=='resume run') then
+                    paused=visibleText(label)~=nil or paused
                 elseif armedFloor and text:find('floors cleared:',1,true)==1 and visibleText(label) then
                     local digits=text:match('^floors cleared:%s*([%d,]+)')
                     floor=digits and tonumber((digits:gsub(',','')))
                 elseif armedFloor and visibleText(label) then
                     local digits=text:match('^floor%s+([%d,]+)%s+cleared')
                     if digits then clearedFloor=tonumber((digits:gsub(',',''))) end
+                    local pausedDigits=text:match('^paused after floor%s+([%d,]+)')
+                    if pausedDigits then
+                        paused=true
+                        clearedFloor=tonumber((pausedDigits:gsub(',','')))
+                    end
                     if text:match('^defeated on floor') then terminal=true end
                 end
             end
@@ -4781,10 +4786,10 @@ do
         if duration and duration:find('%d') then elapsedStatus.Text=duration end
         floor=floor or clearedFloor
         if armedFloor and not terminal and floor then
-            if (canEnd or clearedFloor) and floor>armedFloor then
+            if paused and floor>=armedFloor then
                 endDivinityRun(floor)
             else
-                endStatus.Text=('Read floor %d · waiting for a clear above %d'):format(floor,armedFloor)
+                endStatus.Text=('Read floor %d · waiting for Auto Pause at %d'):format(floor,armedFloor)
             end
         end
     end
