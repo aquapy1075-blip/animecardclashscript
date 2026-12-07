@@ -4697,6 +4697,8 @@ local exRewards=addStatus('EX','Daily rewards','Waiting for game state')
 section('Divinity Tower','Divinity Tower')
 do
     local elapsedStatus=addStatus('Divinity Tower','Total Elapsed Battle Time','Waiting for Divinity Tower summary')
+    local floorStatus=addStatus('Divinity Tower','Current Floor','Divinity Tower UI not detected')
+    local lastFloorText
     local endFloor=addInput('Divinity Tower','End at floor','DivinityEndFloor','1–100000')
     local divinityConfig=ctx.app.config
     local endStatus
@@ -4814,7 +4816,7 @@ do
         local armedFloor=not ending and not restartPending and divinityConfig.DivinityAutoEnd and divinityConfig.DivinityEndFloor
         local titleFound=false
         local paused=false
-        local floor, clearedFloor, duration
+        local floor, clearedFloor, currentFloor, duration
         local terminal=false
         local nextVisible=false
         local restartVisible=false
@@ -4832,16 +4834,22 @@ do
                     restartVisible=visibleText(label)~=nil or restartVisible
                 elseif (armedFloor or restartPending) and (text=='resume' or text=='resume run' or text=='continue run' or text=='run paused' or text=='paused') then
                     paused=visibleText(label)~=nil or paused
-                elseif armedFloor and text:match('^floors cleared%s*:') and visibleText(label) then
+                elseif text:match('^floors cleared%s*:') and visibleText(label) then
                     local digits=text:match('^floors cleared%s*:%s*([%d,]+)')
                     floor=digits and tonumber((digits:gsub(',','')))
-                elseif (armedFloor or restartPending) and visibleText(label) then
+                elseif visibleText(label) then
                     local digits=text:match('^floor%s+([%d,]+)%s+cleared')
                         or text:match('^cleared floor%s+([%d,]+)')
                     if digits then clearedFloor=tonumber((digits:gsub(',',''))) end
                     local pausedDigits=text:match('^paused after clearing floor%s+([%d,]+)')
                         or text:match('^paused after floor%s+([%d,]+)')
-                    if text:match('^paused at floor%s+%d') or text:match('^paused on floor%s+%d') then paused=true end
+                    local pausedAt=text:match('^paused at floor%s+([%d,]+)')
+                        or text:match('^paused on floor%s+([%d,]+)')
+                    if pausedAt then paused=true end
+                    local currentDigits=pausedAt or text:match('^current floor%s*:?%s*([%d,]+)')
+                        or text:match('^floor%s*:?%s*([%d,]+)%s*$')
+                        or text:match('^defeated on floor%s+([%d,]+)')
+                    if currentDigits then currentFloor=tonumber((currentDigits:gsub(',',''))) end
                     if pausedDigits then
                         paused=true
                         clearedFloor=tonumber((pausedDigits:gsub(',','')))
@@ -4852,11 +4860,22 @@ do
         end
         if not titleFound then return end
         if duration and duration:find('%d') then elapsedStatus.Text=duration end
+        local completed=floor or clearedFloor
+        local floorText
+        if currentFloor then
+            floorText=('Floor %d'):format(currentFloor)
+            if completed then floorText=floorText..(' · %d cleared'):format(completed) end
+        elseif completed then
+            floorText=('Floor %d cleared'):format(completed)
+        end
+        if floorText then
+            lastFloorText=floorText..(paused and ' · paused' or '')
+        end
         if restartPending and divinityConfig.DivinityRestartAfterEnd and restartVisible and duration and not paused then
             restartDivinityRun()
-            return
+            return true,floorText~=nil
         end
-        floor=floor or clearedFloor
+        floor=completed
         if armedFloor and not terminal and floor then
             if not restartVisible and (paused or nextVisible or clearedFloor) and floor>=armedFloor then
                 endDivinityRun(floor)
@@ -4866,13 +4885,26 @@ do
         elseif armedFloor and paused then
             endStatus.Text='Pause detected · cleared floor not found'
         end
+        return true,floorText~=nil
     end
 
     local towerWindows={}
     local function inspectVisibleTowers()
         if not lifecycle.alive then return end
+        local foundWindow, foundFloor
         for window in pairs(towerWindows) do
-            if window.Visible then inspectTowerWindow(window) end
+            if (window:IsA('LayerCollector') and window.Enabled)
+                or (window:IsA('GuiObject') and window.Visible) then
+                local visible,readFloor=inspectTowerWindow(window)
+                foundWindow=foundWindow or visible
+                foundFloor=foundFloor or readFloor
+            end
+        end
+        if foundFloor then
+            floorStatus.Text=lastFloorText
+        else
+            local message=foundWindow and 'Floor text not detected' or 'Divinity Tower UI not detected'
+            floorStatus.Text=lastFloorText and (lastFloorText..' · last seen\n'..message) or message
         end
     end
 
@@ -4887,8 +4919,10 @@ do
     end
 
     local function registerTowerWindow(instance)
-        if instance.Name=='Tower' and instance:IsA('GuiObject') and not towerWindows[instance] then
-            towerWindows[instance]=trackUI(instance:GetPropertyChangedSignal('Visible'):Connect(scheduleInspection))
+        if instance.Name=='Tower' and not towerWindows[instance]
+            and (instance:IsA('GuiObject') or instance:IsA('LayerCollector')) then
+            local property=instance:IsA('LayerCollector') and 'Enabled' or 'Visible'
+            towerWindows[instance]=trackUI(instance:GetPropertyChangedSignal(property):Connect(scheduleInspection))
             scheduleInspection()
         end
     end
