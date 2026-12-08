@@ -259,6 +259,7 @@ function app.loadProfile(name)
         and divinityFloor>=1 and divinityFloor<=100000 and divinityFloor or nil
     app.config.DivinityAutoEnd=app.config.DivinityEndFloor~=nil and incoming.DivinityAutoEnd==true
     app.config.DivinityRestartAfterEnd=incoming.DivinityRestartAfterEnd==true
+    app.divinityAutoEndUsed=false
     app.config.exSelection=type(incoming.exSelection)=='string'and cleanExSelection(incoming.exSelection)or nil
     if type(incoming.exStage)=='string'and incoming.exStage:match('^[%w_]+$')then app.config.exStage=incoming.exStage end
     if table.find({'Normal','Hard','Nightmare'},incoming.dungeonDifficulty) then app.config.dungeonDifficulty=incoming.dungeonDifficulty end
@@ -4747,6 +4748,7 @@ do
     local restartPending
     local ending=false
     local function updateAutoEnd(floor)
+        ctx.app.divinityAutoEndUsed=false
         if floor then divinityConfig.DivinityEndFloor=floor end
         divinityConfig.DivinityAutoEnd=floor~=nil
         flags.DivinityAutoEnd=divinityConfig.DivinityAutoEnd
@@ -4779,7 +4781,7 @@ do
     endStatus=addStatus('Divinity Tower','Auto End status',
         flags.DivinityAutoEnd and ('Waiting to reach floor %d'):format(divinityConfig.DivinityEndFloor) or 'Off')
     widgets[#widgets+1]=function()
-        if ending or restartPending then return end
+        if ending or restartPending or ctx.app.divinityAutoEndUsed then return end
         if divinityConfig.DivinityAutoEnd then
             endStatus.Text=('Waiting to reach floor %d'):format(divinityConfig.DivinityEndFloor)
         elseif endStatus.Text:find('Waiting to reach floor',1,true)==1 then
@@ -4806,11 +4808,11 @@ do
     end
 
     local function endDivinityRun(floor)
-        updateAutoEnd(nil)
+        ctx.app.divinityAutoEndUsed=true
         local remotes=game:GetService('ReplicatedStorage'):FindFirstChild('Remotes')
         local remote=remotes and remotes:FindFirstChild('TowerAction')
         if not remote or not remote:IsA('RemoteFunction') then
-            endStatus.Text='TowerAction unavailable · Auto End off'
+            endStatus.Text='TowerAction unavailable · toggle Auto End to retry'
             return
         end
         local restartAfterEnd=flags.DivinityRestartAfterEnd
@@ -4823,7 +4825,7 @@ do
             if not lifecycle.alive then return end
             if not paused or pauseResult==false or (type(pauseResult)=='table' and pauseResult.ok==false) then
                 ending=false
-                endStatus.Text='Pause failed · Auto End off'
+                endStatus.Text='Pause failed · toggle Auto End to retry'
                 return
             end
             endStatus.Text='Pause requested · waiting 7 seconds'
@@ -4886,7 +4888,8 @@ do
     end
 
     local function inspectTowerWindow(window)
-        local armedFloor=not ending and not restartPending and divinityConfig.DivinityAutoEnd and divinityConfig.DivinityEndFloor
+        local armedFloor=not ending and not restartPending and not ctx.app.divinityAutoEndUsed
+            and divinityConfig.DivinityAutoEnd and divinityConfig.DivinityEndFloor
         local titleFound=false
         local floor, clearedFloor, currentFloor, duration
         local terminal=false
@@ -4983,7 +4986,8 @@ do
                 foundFloor=true
             end
             local target=divinityConfig.DivinityEndFloor
-            if not ending and not restartPending and divinityConfig.DivinityAutoEnd and target and battleFloor>=target then
+            if not ending and not restartPending and not ctx.app.divinityAutoEndUsed
+                and divinityConfig.DivinityAutoEnd and target and battleFloor>=target then
                 endDivinityRun(battleFloor)
             end
         end
