@@ -4895,38 +4895,84 @@ do
     end
 
     local fireSignal=env.firesignal or firesignal
+
+    local function labelText(obj)
+        local text=visibleText(obj)
+        return text and text:upper():gsub('%s+',' ')
+    end
+
+    local function guiPath(obj)
+        local path={}
+        while obj~=playerGui do
+            table.insert(path,1,obj.Name)
+            obj=obj.Parent
+        end
+        return path
+    end
+
+    local function resolveGuiPath(path)
+        local obj=playerGui
+        for _,name in ipairs(path) do
+            obj=obj:FindFirstChild(name)
+            if not obj then return nil end
+        end
+        return obj
+    end
+
+    local function summaryMatches(option,title,rewards,okLabel,button)
+        return button:IsA('GuiButton') and button.Interactable
+            and (okLabel==button or okLabel:IsDescendantOf(button))
+            and (labelText(title) or ''):match(option.title)
+            and labelText(rewards)==option.rewards and labelText(okLabel)=='OK'
+    end
+
+    local function sendSummaryOk(option,title,rewards,okLabel,button)
+        local sent=pcall(fireSignal,button.Activated,nil,1)
+        option.status.Text=sent and ('Sent OK to the %s summary'):format(option.name) or 'Could not send OK'
+        task.delay(.25,function()
+            if lifecycle.alive and flags[option.key] and summaryMatches(option,title,rewards,okLabel,button) then
+                local clicked=pcall(fireSignal,button.MouseButton1Click)
+                if not clicked then option.status.Text='Could not send OK' end
+            end
+        end)
+    end
+
     local function dismissSummary(option)
         if not lifecycle.alive or not flags[option.key] then return end
-        local function labelText(obj)
-            local text=visibleText(obj)
-            return text and text:upper():gsub('%s+',' ')
+        local cached=option.paths
+        if cached then
+            local title=resolveGuiPath(cached.title)
+            local rewards=resolveGuiPath(cached.rewards)
+            local okLabel=resolveGuiPath(cached.okLabel)
+            local button=resolveGuiPath(cached.button)
+            if title and rewards and okLabel and button then
+                if summaryMatches(option,title,rewards,okLabel,button) then
+                    sendSummaryOk(option,title,rewards,okLabel,button)
+                end
+                return
+            end
+            option.paths=nil
         end
         for _,title in ipairs(playerGui:GetDescendants()) do
             if (labelText(title) or ''):match(option.title) then
                 local panel=title.Parent
                 while panel and panel:IsA('GuiObject') do
-                    local okButton
-                    local rewardsShown=false
+                    local button,okLabel,rewards
                     for _,obj in ipairs(panel:GetDescendants()) do
                         local text=labelText(obj)
-                        if text==option.rewards then rewardsShown=true end
+                        if text==option.rewards then rewards=obj end
                         if text=='OK' then
-                            local button=obj:IsA('GuiButton') and obj or obj:FindFirstAncestorWhichIsA('GuiButton')
-                            if button and button:IsDescendantOf(panel) and button.Interactable then
-                                if okButton and okButton~=button then return end
-                                okButton=button
+                            local candidate=obj:IsA('GuiButton') and obj or obj:FindFirstAncestorWhichIsA('GuiButton')
+                            if candidate and candidate:IsDescendantOf(panel) and candidate.Interactable then
+                                if button and button~=candidate then return end
+                                button=candidate
+                                okLabel=obj
                             end
                         end
                     end
-                    if rewardsShown and okButton then
-                        local sent=pcall(fireSignal,okButton.Activated,nil,1)
-                        option.status.Text=sent and ('Sent OK to the %s summary'):format(option.name) or 'Could not send OK'
-                        task.delay(.25,function()
-                            if lifecycle.alive and flags[option.key] and visibleText(title) and okButton.Parent then
-                                local clicked=pcall(fireSignal,okButton.MouseButton1Click)
-                                if not clicked then option.status.Text='Could not send OK' end
-                            end
-                        end)
+                    if rewards and button then
+                        option.paths={title=guiPath(title),rewards=guiPath(rewards),okLabel=guiPath(okLabel),button=guiPath(button)}
+                        sendSummaryOk(option,title,rewards,okLabel,button)
                         return
                     end
                     panel=panel.Parent
