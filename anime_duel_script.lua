@@ -4723,7 +4723,7 @@ do
             return
         end
         updateAutoEnd(floor)
-        endStatus.Text=('Waiting for floor %d to clear'):format(floor)
+        endStatus.Text=('Waiting to reach floor %d'):format(floor)
     end)
     addToggle('Divinity Tower','Restart after End','DivinityRestartAfterEnd',function(enabled)
         divinityConfig.DivinityRestartAfterEnd=enabled
@@ -4735,12 +4735,12 @@ do
         repaintControls()
     end)
     endStatus=addStatus('Divinity Tower','Auto End status',
-        flags.DivinityAutoEnd and ('Waiting for floor %d to clear'):format(divinityConfig.DivinityEndFloor) or 'Off')
+        flags.DivinityAutoEnd and ('Waiting to reach floor %d'):format(divinityConfig.DivinityEndFloor) or 'Off')
     widgets[#widgets+1]=function()
         if ending or restartPending then return end
         if divinityConfig.DivinityAutoEnd then
-            endStatus.Text=('Waiting for floor %d to clear'):format(divinityConfig.DivinityEndFloor)
-        elseif endStatus.Text:sub(1,17)=='Waiting for floor' then
+            endStatus.Text=('Waiting to reach floor %d'):format(divinityConfig.DivinityEndFloor)
+        elseif endStatus.Text:find('Waiting to reach floor',1,true)==1 then
             endStatus.Text='Off'
         end
     end
@@ -4755,8 +4755,21 @@ do
         end
         local restartAfterEnd=flags.DivinityRestartAfterEnd
         ending=true
-        endStatus.Text=('Sending End after floor %d'):format(floor)
+        endStatus.Text=('Requesting Pause at floor %d'):format(floor)
         task.spawn(function()
+            local paused,pauseResult=pcall(function()
+                return remote:InvokeServer('Pause','Divinity')
+            end)
+            if not lifecycle.alive then return end
+            if not paused or pauseResult==false or (type(pauseResult)=='table' and pauseResult.ok==false) then
+                ending=false
+                endStatus.Text='Pause failed · Auto End off'
+                return
+            end
+            endStatus.Text='Pause requested · waiting 7 seconds'
+            task.wait(7)
+            if not lifecycle.alive then return end
+            endStatus.Text='Sending End'
             local sent,result=pcall(function()
                 return remote:InvokeServer('End','Divinity',nil,nil)
             end)
@@ -4898,11 +4911,15 @@ do
                 foundFloor=foundFloor or readFloor
             end
         end
-        if not foundFloor then
-            local battleFloor=readShowBattleFloor('MultiBattle','ShowOther') or readShowBattleFloor('HiddenBattle','ShowBattle')
-            if battleFloor then
+        local battleFloor=readShowBattleFloor('MultiBattle','ShowOther') or readShowBattleFloor('HiddenBattle','ShowBattle')
+        if battleFloor then
+            if not foundFloor then
                 lastFloorText=('Floor %d · Show Battle'):format(battleFloor)
                 foundFloor=true
+            end
+            local target=divinityConfig.DivinityEndFloor
+            if not ending and not restartPending and divinityConfig.DivinityAutoEnd and target and battleFloor>=target then
+                endDivinityRun(battleFloor)
             end
         end
         if foundFloor then
