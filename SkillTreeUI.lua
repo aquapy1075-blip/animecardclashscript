@@ -11,6 +11,8 @@ local session = type(env.SkillTreeBuildSession)=="table" and env.SkillTreeBuildS
 session.profiles = type(session.profiles)=="table" and session.profiles or {}
 env.SkillTreeBuildSession = session
 local manager = {ui={}}
+local boss
+local refreshBoss=function() end
 local geometry = {width=805,height=565,zoom=0,x=.5,y=.5}
 local render, resize
 local refreshManagers = function() end
@@ -19,7 +21,7 @@ local player = Players.LocalPlayer
 assert(player, "Run SkillTreeUI on the client.")
 local playerGui = player:WaitForChild("PlayerGui")
 local old = playerGui:FindFirstChild("SkillTreeBuildUI")
-if old and old:GetAttribute("BuildVersion") == 3 then
+if old and old:GetAttribute("BuildVersion") == 4 then
     old.Enabled = true
     local window = old:FindFirstChild("Window")
     local restore = old:FindFirstChild("Restore")
@@ -117,7 +119,7 @@ local window = make("Frame", gui, {
     Position = UDim2.fromScale(0.5, 0.5), AnchorPoint = Vector2.new(0.5, 0.5),
     BackgroundColor3 = C.bg, BorderSizePixel = 0,
 })
-gui:SetAttribute("BuildVersion", 3)
+gui:SetAttribute("BuildVersion", 4)
 round(window, 18)
 make("UIStroke", window, {Thickness=1, Transparency=0.38, Color=C.accent})
 make("Frame", window, {Name="AccentLine", Position=UDim2.fromOffset(18, 0), Size=UDim2.new(1, -36, 0, 2), BackgroundColor3=C.accent, BorderSizePixel=0})
@@ -300,10 +302,39 @@ manager.ui.profileList=listHost(configPane)
 manager.ui.autoStatus=text(panelRow(configPane,36),"Auto Load: Off",UDim2.fromOffset(10,0),UDim2.new(1,-20,1,0),13)
 actions(configPane, {{"SET AUTO LOAD",function() manager.setAutoProfile() end}, {"CLEAR AUTO LOAD",function() manager.clearAutoProfile() end}})
 manager.ui.storage=text(panelRow(configPane,56),"",UDim2.fromOffset(10,0),UDim2.new(1,-20,1,0),13)
-panelLabel(configPane, "Profiles include loadouts, theme and window size.")
+panelLabel(configPane, "Profiles include builds, boss choices and appearance.")
+
+local bossPane=scrollPage("AutoBoss")
+panelLabel(bossPane,"AUTO BOSS")
+manager.ui.bossStatus=text(panelRow(bossPane,50),"Stopped.",UDim2.fromOffset(10,0),UDim2.new(1,-20,1,0),13)
+actions(bossPane,{{"START AUTO",function() manager.startBoss() end},{"STOP AUTO",function() manager.stopBoss() end}})
+panelLabel(bossPane,"One difficulty per boss. Losses retry automatically.")
+manager.ui.bossRows={}
+for _,name in ipairs({"Galactic Tyrant","War Sovereign","Lightning God","Illusion King"}) do
+    local target=name
+    local row=panelRow(bossPane,126)
+    text(row,name,UDim2.fromOffset(10,2),UDim2.new(1,-90,0,30),14).Font=Enum.Font.BuilderSansBold
+    local toggle=button(row,"OFF",UDim2.new(1,-66,0,4),UDim2.fromOffset(56,26))
+    toggle.Name="AutoBossToggle_"..name
+    local timer=text(row,"Not synced",UDim2.fromOffset(10,32),UDim2.new(1,-20,0,22),12)
+    text(row,"Difficulty",UDim2.fromOffset(10,58),UDim2.fromOffset(80,28),13)
+    local input=field(row,"BossDifficulty_"..name,"",UDim2.fromOffset(96,56),UDim2.new(1,-106,0,30))
+    local choices={}
+    for index,diff in ipairs({"Easy","Normal","Extreme"}) do
+        local difficulty=diff
+        local b=button(row,diff,UDim2.new((index-1)/3,6,0,92),UDim2.new(1/3,-12,0,28))
+        b.Name="AutoBossDiff_"..name.."_"..diff
+        choices[diff]=b
+        b.Activated:Connect(function() manager.editBoss(target,nil,difficulty) end)
+    end
+    toggle.Activated:Connect(function() manager.editBoss(target,not boss.config[target].enabled,nil) end)
+    input.FocusLost:Connect(function() manager.editBoss(target,nil,input.Text) end)
+    manager.ui.bossRows[name]={toggle=toggle,timer=timer,input=input,choices=choices}
+end
+panelLabel(bossPane,"Cooldown: NPCCooldown. Results: BattleUpdate. Unknown cooldown gets one start attempt.")
 
 local state, tabButtons = {}, {}
-local settingsTab, loadoutsTab, configTab
+local settingsTab, loadoutsTab, configTab, bossTab
 local selected = 1
 local compact = false
 local busy, cancelled, alive = false, false, true
@@ -312,6 +343,257 @@ for index, core in ipairs(data.CORES) do
     for p, branch in ipairs(core.Paths) do
         state[index].paths[p] = {enabled = false, level = math.min(1, #branch.Values)}
     end
+end
+
+local newBossController=(function()
+-- Event-driven controller. Server NPCCooldown is authoritative for each boss.
+return function(io)
+    local app={running=false,active=nil,external=nil,cursor=1,cooldowns={},retryAt={},wins=0,losses=0,status="Stopped.",priority=nil}
+    app.names={"Galactic Tyrant","War Sovereign","Lightning God","Illusion King"}
+    app.config={}
+    local defaults={"Extreme","Normal","Normal","Easy"}
+    for i,name in ipairs(app.names) do app.config[name]={enabled=false,difficulty=defaults[i]} end
+    local function finite(n) return type(n)=="number" and n==n and math.abs(n)<math.huge end
+    local function validDifficulty(value)
+        return type(value)=="string" and #value>=1 and #value<=32 and value:match("^[%a][%w _%-]*$")~=nil
+    end
+    function app:exportConfig()
+        local out={}
+        for _,name in ipairs(self.names) do
+            local item=self.config[name]
+            out[name]={enabled=item.enabled,difficulty=item.difficulty}
+        end
+        return out
+    end
+    function app:importConfig(raw)
+        if self.running or self.active then return false end
+        for i,name in ipairs(self.names) do
+            local item=type(raw)=="table" and raw[name]
+            item=type(item)=="table" and item or {}
+            self.config[name]={enabled=item.enabled==true,difficulty=validDifficulty(item.difficulty) and item.difficulty or defaults[i]}
+        end
+        return true
+    end
+    function app:setConfig(name,enabled,difficulty)
+        if self.running or self.active then self.status="Stop Auto Boss and finish the battle first." return false end
+        if not self.config[name] or not validDifficulty(difficulty) then self.status="Enter a valid difficulty." return false end
+        self.config[name]={enabled=enabled==true,difficulty=difficulty}
+        return true
+    end
+    function app:remaining(name)
+        local untilTime=self.cooldowns[name]
+        if untilTime==nil then return nil end
+        return math.max(0,untilTime-io.clock())
+    end
+    function app:onCooldown(name,seconds)
+        if not self.config[name] or not finite(seconds) or seconds<0 then return end
+        self.cooldowns[name]=io.clock()+seconds
+    end
+    function app:start()
+        local any=false
+        for _,item in pairs(self.config) do if item.enabled then any=true break end end
+        if not any then self.status="Select a boss first." return false end
+        self.running=true
+        self.status=self.active and "Waiting for the current battle." or "Checking bosses."
+        return true
+    end
+    function app:stop()
+        self.running=false
+        if self.active and self.active.phase=="syncing" then self.active=nil end
+        self.status=self.active and "Stopped. Waiting for the current battle to end." or "Stopped."
+    end
+    function app:onBattle(packet)
+        if type(packet)~="table" or type(packet.Phase)~="string" then return end
+        local name=packet.NPCName
+        if not name and type(packet.EnemyTeam)=="table" and type(packet.EnemyTeam[1])=="table" then name=packet.EnemyTeam[1].BaseName end
+        local phase=packet.Phase
+        local pending=self.active
+        local matches=pending and name==pending.name and (packet.Difficulty==nil or packet.Difficulty==pending.difficulty)
+        if phase=="error" then
+            -- Only attribute unnamed errors while our one start request is pending.
+            if pending and pending.phase=="starting" and (matches or name==nil) then
+                self.retryAt[pending.name]=io.clock()+15
+                self.status="Battle rejected: "..tostring(packet.Message or "check the game panel")
+                self.active=nil
+            end
+            return
+        end
+        if not matches or pending.phase=="syncing" then
+            if phase=="ended" then
+                if self.external and self.external.name==name then self.external=nil end
+            elseif type(name)=="string" then
+                self.external={name=name,lastSeen=io.clock()}
+            end
+            return
+        end
+        if phase=="ended" then
+            self.active=nil
+            if packet.Winner=="player" then
+                self.wins=self.wins+1
+                self.retryAt[name]=io.clock()+3 -- allow the cooldown event to arrive
+                self.priority=nil
+                self.status="Won: "..name..". Checking cooldowns."
+            elseif type(packet.Winner)=="string" and packet.Winner~="" then
+                self.losses=self.losses+1
+                self.retryAt[name]=io.clock()+2
+                self.priority=name
+                self.status="Lost: "..name..". Retry queued."
+            else
+                self.running=false
+                self.status="Result missing. Check the battle before restarting."
+            end
+        else
+            pending.phase="fighting" pending.lastSeen=io.clock()
+            self.status="Fighting "..name.." / "..pending.difficulty
+        end
+    end
+    function app:tick()
+        if not self.running then return end
+        local now=io.clock()
+        if self.external then
+            self.status="Waiting for the manual battle to end."
+            return
+        end
+        local active=self.active
+        if active then
+            if active.phase=="syncing" and now>=active.at+1 then
+                local cd=self:remaining(active.name)
+                if cd and cd>0 then
+                    self.active=nil self.status="Cooldown: "..active.name
+                    return
+                end
+                active.phase="starting" active.at=now active.lastSeen=now
+                self.status="Starting "..active.name.." / "..active.difficulty
+                local ok,err=pcall(io.start,active.name,active.difficulty)
+                if not ok then
+                    self.running=false
+                    -- Delivery may have succeeded: retain the lock until a result arrives.
+                    self.status="Start request uncertain: "..tostring(err)
+                end
+            elseif active.phase=="starting" and now>=active.at+15 then
+                self.running=false self.status="No start response. Check the current battle, then restart."
+            elseif active.phase=="fighting" and now>=active.lastSeen+180 then
+                self.running=false self.status="No battle updates. Waiting for a confirmed result."
+            end
+            return
+        end
+        local function available(name)
+            local config=self.config[name]
+            local cd=self:remaining(name)
+            return config.enabled and (not cd or cd<=0) and now>=(self.retryAt[name] or 0)
+        end
+        local pick
+        if self.priority and available(self.priority) then pick=self.priority end
+        if not pick then
+            for offset=0,#self.names-1 do
+                local index=(self.cursor+offset-1)%#self.names+1
+                if available(self.names[index]) then pick=self.names[index] self.cursor=index%#self.names+1 break end
+            end
+        end
+        if not pick then self.status="Waiting for cooldowns." return end
+        self.active={name=pick,difficulty=self.config[pick].difficulty,phase="syncing",at=now}
+        self.status="Syncing "..pick
+        local ok,err=pcall(io.sync,pick)
+        if not ok then self.active=nil self.running=false self.status="Sync failed: "..tostring(err) end
+    end
+    return app
+end
+
+end)()
+do
+    local ports={}
+    local signalConnections={}
+    for _,key in ipairs({"FightUISync","StartBattle","NPCCooldown","BattleUpdate"}) do
+        local remoteEvent=RS:FindFirstChild(key)
+        if remoteEvent and remoteEvent:IsA("RemoteEvent") then ports[key]=remoteEvent end
+    end
+    manager.bossAvailable=ports.FightUISync and ports.StartBattle and ports.NPCCooldown and ports.BattleUpdate
+    boss=newBossController({clock=os.clock,
+        sync=function(name) assert(ports.FightUISync,"FightUISync unavailable"):FireServer(name) end,
+        start=function(name,difficulty) assert(ports.StartBattle,"StartBattle unavailable"):FireServer(name,true,difficulty) end})
+    local generation=0
+    refreshBoss=function()
+        if not alive then return end
+        if not busy then
+            badge.Text=boss.running and "AUTO BOSS" or "READY"
+            badge.TextColor3=boss.running and C.gold or C.green
+        end
+        if not bossPane.Visible or not window.Visible then return end
+        manager.ui.bossStatus.Text=(manager.bossAvailable and boss.status or "Boss remotes unavailable.")..("  |  %d wins / %d retries"):format(boss.wins,boss.losses)
+        for name,row in pairs(manager.ui.bossRows) do
+            local config=boss.config[name]
+            row.toggle.Text=config.enabled and "ON" or "OFF"
+            row.toggle.BackgroundColor3=config.enabled and C.selected or C.field
+            row.toggle.TextColor3=config.enabled and C.accent or C.muted
+            if UIS:GetFocusedTextBox()~=row.input then row.input.Text=config.difficulty end
+            local remaining=boss:remaining(name)
+            local description=remaining==nil and "Not synced" or remaining>0 and ("Cooldown: "..math.ceil(remaining).."s") or "Ready"
+            if boss.active and boss.active.name==name then description=boss.active.phase end
+            row.timer.Text=description.." / "..config.difficulty
+            row.timer.TextColor3=remaining and remaining>0 and C.gold or C.muted
+            for difficulty,b in pairs(row.choices) do
+                b.BackgroundColor3=config.difficulty==difficulty and C.selected or C.field
+                b.TextColor3=config.difficulty==difficulty and C.accent or C.text
+            end
+        end
+    end
+    function manager.editBoss(name,enabled,difficulty)
+        local config=boss.config[name]
+        if enabled==nil then enabled=config.enabled end
+        if difficulty==nil then difficulty=config.difficulty end
+        boss:setConfig(name,enabled,difficulty:match("^%s*(.-)%s*$"))
+        refreshBoss() remember()
+    end
+    function manager.seedBossCooldowns()
+        -- Native BattleUI renders NPCCooldown as <seconds>s above each NPC.
+        -- Read an existing countdown after attaching; its absence is unknown.
+        for _,name in ipairs(boss.names) do
+            local npc=workspace:FindFirstChild((name:gsub(" ","")).."NPC")
+            local head=npc and npc:FindFirstChild("Head")
+            local timer=head and head:FindFirstChild("CooldownTimer")
+            local label=timer and timer:FindFirstChild("TextLabel")
+            if label and label:IsA("TextLabel") then
+                local seconds=tonumber(label.Text:match("^%s*(%d+)%s*s%s*$"))
+                if seconds and seconds>0 then boss:onCooldown(name,seconds) end
+            end
+        end
+    end
+    function manager.startBoss()
+        if busy then boss.status="Finish the skill-tree run first." refreshBoss() return end
+        if not manager.bossAvailable then refreshBoss() return end
+        if type(task.delay)~="function" then boss.status="Task scheduling unavailable." refreshBoss() return end
+        manager.seedBossCooldowns()
+        if not boss:start() then refreshBoss() return end
+        generation=generation+1
+        local token=generation
+        local function pulse()
+            if not alive or token~=generation or not boss.running then return end
+            local ok,err=pcall(function() boss:tick() end)
+            if not ok then boss.running=false boss.status="Auto Boss error: "..tostring(err) end
+            refreshBoss()
+            if boss.running then task.delay(.25,pulse) end
+        end
+        pulse()
+    end
+    function manager.stopBoss()
+        generation=generation+1 boss:stop() refreshBoss()
+    end
+    if ports.NPCCooldown then
+        signalConnections[#signalConnections+1]=ports.NPCCooldown.OnClientEvent:Connect(function(name,seconds)
+            if not alive then return end
+            boss:onCooldown(name,seconds) refreshBoss()
+        end)
+    end
+    if ports.BattleUpdate then
+        signalConnections[#signalConnections+1]=ports.BattleUpdate.OnClientEvent:Connect(function(packet)
+            if not alive then return end
+            boss:onBattle(packet) refreshBoss()
+        end)
+    end
+    gui.Destroying:Connect(function()
+        generation=generation+1 boss:stop()
+        for _,connection in ipairs(signalConnections) do connection:Disconnect() end
+    end)
 end
 
 -- Loadouts keep independent builds. Profiles also include appearance/geometry.
@@ -391,7 +673,7 @@ do
         stash()
         local builds={}
         for name,build in pairs(manager.loadouts) do builds[name]=pack(unpackBuild(build)) end
-        return {version=1,loadouts=builds,active=manager.active,theme=themeName,opacity=opacity,geometry=copyGeometry(geometry)}
+        return {version=1,loadouts=builds,active=manager.active,theme=themeName,opacity=opacity,geometry=copyGeometry(geometry),boss=boss:exportConfig()}
     end
     remember=function() session.current=snapshot() end
     local function message(value)
@@ -400,7 +682,7 @@ do
         refreshManagers()
     end
     local function idle()
-        if busy then message("Stop the current run first.") return false end
+        if busy or boss.running or boss.active then message("Stop active runs and finish the battle first.") return false end
         return true
     end
     local function restore(raw)
@@ -420,6 +702,7 @@ do
         themeName=themes[raw.theme] and raw.theme or "Midnight"
         opacity=finite(raw.opacity,15,0,65)
         geometry=copyGeometry(raw.geometry)
+        boss:importConfig(raw.boss)
         if render and resize then resize() applyAppearance() end
         return true
     end
@@ -616,9 +899,9 @@ local function updateSummary()
     end
     local _, _, err = getPlan()
     summary.Text = ("%s | %d trees | %d nodes | %d points from empty.\n%s")
-        :format(manager.active, active, nodes, nodes * (tonumber(data.COST) or 2), err or "Chi gui yeu cau khi bam APPLY BUILD / RESET + APPLY.")
+        :format(manager.active, active, nodes, nodes * (tonumber(data.COST) or 2), err or "Apply sends the selected build.")
     summary.TextColor3 = err and C.gold or C.text
-    for key, b in pairs({[-1]=loadoutsTab,[-2]=configTab}) do
+    for key, b in pairs({[-1]=loadoutsTab,[-2]=configTab,[-3]=bossTab}) do
         b.BackgroundColor3=selected==key and C.selected or C.side
         b.TextColor3=selected==key and C.accent or C.muted
     end
@@ -629,6 +912,7 @@ local function updateSummary()
 end
 
 render = function()
+    bossPane.Visible = selected == -3
     pane.Visible = selected > 0
     loadoutPane.Visible = selected == -1
     configPane.Visible = selected == -2
@@ -636,8 +920,9 @@ render = function()
     updateSummary()
     remember()
     refreshManagers()
+    refreshBoss()
     if selected <= 0 then
-        footer.Text = (selected==0 and "Settings" or selected==-1 and "Loadouts" or "Config") .. "  /  Right Shift: show/hide"
+        footer.Text = (selected==0 and "Settings" or selected==-1 and "Loadouts" or selected==-2 and "Config" or "Auto Boss") .. "  /  Right Shift: show/hide"
         return
     end
     for _, child in ipairs(paths:GetChildren()) do
@@ -728,7 +1013,10 @@ loadoutsTab.Activated:Connect(function() selected=-1 render() end)
 configTab = button(tabs, "Config", UDim2.new(), UDim2.fromOffset(90, 32))
 configTab.LayoutOrder = #data.CORES + 2
 configTab.Activated:Connect(function() selected=-2 render() end)
-settingsTab.LayoutOrder = #data.CORES + 3
+bossTab=button(tabs,"Auto Boss",UDim2.new(),UDim2.fromOffset(112,32))
+bossTab.LayoutOrder=0
+bossTab.Activated:Connect(function() selected=-3 render() end)
+settingsTab.LayoutOrder = #data.CORES + 4
 settingsTab.Activated:Connect(function() selected = 0 render() end)
 refreshAppearance = function()
     for name, b in pairs(themeButtons) do
@@ -755,6 +1043,7 @@ end)
 
 local function run(withReset)
     if busy then return end
+    if boss.running or boss.active then status.Text="Stop Auto Boss and finish the battle first." return end
     local plan, _, err = getPlan()
     if not plan then status.Text = err return end
     if #plan == 0 then status.Text = "Select a tree or path first." return end
@@ -816,6 +1105,7 @@ end
 apply.Activated:Connect(function() run(false) end)
 resetApply.Activated:Connect(function() run(true) end)
 stop.Activated:Connect(function()
+    manager.stopBoss()
     if busy then
         cancelled = true
         status.Text = "Stopping after the pending request."
@@ -898,7 +1188,7 @@ resize = function()
         badge.Visible = not compact
         pane.Size = UDim2.new(1, -20, 0, height-(compact and 370 or 275))
         appearancePane.Size = pane.Size
-        loadoutPane.Size=pane.Size configPane.Size=pane.Size
+        loadoutPane.Size=pane.Size configPane.Size=pane.Size bossPane.Size=pane.Size
         resizeHandle.Visible=not compact
         summary.Position = UDim2.fromOffset(18, height-(compact and 260 or 165))
         summary.Size = UDim2.new(1, -36, 0, compact and 64 or 48)
