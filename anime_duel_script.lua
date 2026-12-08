@@ -4894,23 +4894,22 @@ do
         return label.ContentText:match('^%s*(.-)%s*$')
     end
 
-    local dismissStatus
     local fireSignal=env.firesignal or firesignal
-    local function dismissBossRushSummary()
-        if not lifecycle.alive or not flags.DivinityDismissBossRush then return end
+    local function dismissSummary(option)
+        if not lifecycle.alive or not flags[option.key] then return end
         local function labelText(obj)
             local text=visibleText(obj)
             return text and text:upper():gsub('%s+',' ')
         end
         for _,title in ipairs(playerGui:GetDescendants()) do
-            if labelText(title)=='BOSS RUSH CLEARED!' then
+            if (labelText(title) or ''):match(option.title) then
                 local panel=title.Parent
                 while panel and panel:IsA('GuiObject') do
                     local okButton
-                    local dropsShown=false
+                    local rewardsShown=false
                     for _,obj in ipairs(panel:GetDescendants()) do
                         local text=labelText(obj)
-                        if text=='DROPS THIS RUN' then dropsShown=true end
+                        if text==option.rewards then rewardsShown=true end
                         if text=='OK' then
                             local button=obj:IsA('GuiButton') and obj or obj:FindFirstAncestorWhichIsA('GuiButton')
                             if button and button:IsDescendantOf(panel) and button.Interactable then
@@ -4919,13 +4918,13 @@ do
                             end
                         end
                     end
-                    if dropsShown and okButton then
+                    if rewardsShown and okButton then
                         local sent=pcall(fireSignal,okButton.Activated,nil,1)
-                        dismissStatus.Text=sent and 'Sent OK to the Boss Rush summary' or 'Could not send OK'
+                        option.status.Text=sent and ('Sent OK to the %s summary'):format(option.name) or 'Could not send OK'
                         task.delay(.25,function()
-                            if lifecycle.alive and flags.DivinityDismissBossRush and visibleText(title) and okButton.Parent then
+                            if lifecycle.alive and flags[option.key] and visibleText(title) and okButton.Parent then
                                 local clicked=pcall(fireSignal,okButton.MouseButton1Click)
-                                if not clicked then dismissStatus.Text='Could not send OK' end
+                                if not clicked then option.status.Text='Could not send OK' end
                             end
                         end)
                         return
@@ -4934,25 +4933,45 @@ do
                 end
             end
         end
-        dismissStatus.Text='Waiting for the Boss Rush clear summary'
+        option.status.Text=('Waiting for the %s summary'):format(option.name)
     end
 
-    addToggle('Divinity Tower','Dismiss Boss Rush summary','DivinityDismissBossRush',function(enabled)
-        if enabled and type(fireSignal)~='function' then
-            dismissStatus.Text='This executor cannot activate the OK button'
-            return
-        end
-        flags.DivinityDismissBossRush=enabled
-        repaintControls()
-        dismissStatus.Text=enabled and 'Waiting for the Boss Rush clear summary' or 'Off'
-        if enabled then task.defer(dismissBossRushSummary) end
-    end)
-    dismissStatus=addStatus('Divinity Tower','Boss Rush summary dismissal','Off')
+    local function addSummaryOption(name,key,title,rewards)
+        local option={name=name,key=key,title=title,rewards=rewards}
+        addToggle('Divinity Tower','Dismiss '..name..' summary',key,function(enabled)
+            if enabled and type(fireSignal)~='function' then
+                option.status.Text='This executor cannot activate the OK button'
+                return
+            end
+            flags[key]=enabled
+            repaintControls()
+            option.status.Text=enabled and ('Waiting for the %s summary'):format(name) or 'Off'
+            if enabled then task.defer(dismissSummary,option) end
+        end)
+        option.status=addStatus('Divinity Tower',name..' summary dismissal','Off')
+        return option
+    end
+
+    local rushSummary=addSummaryOption('Boss Rush','DivinityDismissBossRush','^BOSS RUSH CLEARED!$','DROPS THIS RUN')
+    local dungeonSummary=addSummaryOption('Dungeon','DivinityDismissDungeon','^VAULT%s+.*CLEARED!?$','CHESTS ARE IN YOUR BACKPACK.')
     local rushSummaryEvent=findRemote('BossRushEvent')
     if rushSummaryEvent and rushSummaryEvent:IsA('RemoteEvent') then
         trackUI(rushSummaryEvent.OnClientEvent:Connect(function(kind)
-            if kind=='Result' and flags.DivinityDismissBossRush then
-                task.delay(.6,dismissBossRushSummary)
+            if kind=='Result' and flags[rushSummary.key] then
+                task.delay(.6,dismissSummary,rushSummary)
+            end
+        end))
+    end
+
+    local dungeonSummaryEvent=findRemote('DungeonEvent')
+    if dungeonSummaryEvent and dungeonSummaryEvent:IsA('RemoteEvent') then
+        local lastRun
+        trackUI(dungeonSummaryEvent.OnClientEvent:Connect(function(kind,data)
+            local last=kind=='State' and type(data)=='table' and data.last
+            if type(last)~='table' or last.run==nil or last.run==lastRun then return end
+            lastRun=last.run
+            if flags[dungeonSummary.key] then
+                task.delay(.6,dismissSummary,dungeonSummary)
             end
         end))
     end
