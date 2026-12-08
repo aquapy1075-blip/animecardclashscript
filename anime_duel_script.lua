@@ -45,7 +45,7 @@ local app = {build='studio-v20-guild-hunt',alive=true, enabled=false, worker=fal
     status='Ready — press START', recovery={}, stage=nil, runId=nil,
     config={exEnabled=false,exStage='flame_captain',exAutoEquip=true,exStopAtCap=true,boostFps=false,noRender=false,farm=3, bossFarm=4, delay=.8, timeout=180, theme='Midnight', transparency=15, autoExecuteOnHop=true,antiAfk=true,autoReconnect=true,autoFrenzy=false,frenzyMovement='Walk',frenzyTiming='After xx:10',autoRealm=false,realmPotion='Kimetsu',rushEnabled=false,rushBoons='Safe',huntEnabled=false,huntCashOut=10,hardcoreEnabled=false,hardcore_broly_hc=false,hardcore_beerus_hc=false,hardcore_wheel_hc=true,savedModeSelection=false,draftEnabled=false,climbEnabled=false,storyEnabled=false,dungeonEnabled=false,pauseForRift=true,sequenceBossDungeon=true,mode='draft', dungeonWalk=true,dungeonMovement='Auto',dungeonDifficulty='Normal',dungeonPath='Balanced',dungeonCashOut=20,dungeonTeam='blonde_commander_rainbow,blue_duo_gold,first_emperor_gold,rose_evil_roku_gold',dungeonReserves='barrier_pirate_rainbow,blue_roku_gold', storyDifficulty='Nightmare', storyInterval=1.5, windowScale=0,windowW=805,windowH=565,windowX=.5,windowY=.5, story_purple_forest=false, story_android_games=false, story_hollow_world=false, story_purple_town=false, story_toy_kingdom=true}}
 app.climb={enabled=false,worker=false,status='Ready — press START CLIMB'}
-app.dungeon={enabled=false,worker=false,status='Ready — press START DUNGEON',version=0,history={},historySeen={}}
+app.dungeon={enabled=false,worker=false,status='Ready — press START DUNGEON',version=0,history={},historySeen={},historyOrder={}}
 app.ex={enabled=false,worker=false,busy=false,status='Ready',wins=0,losses=0,stages={},firsts={}}
 local function cleanExSelection(raw)
     local picked={}
@@ -730,7 +730,19 @@ do
     end)end
 end
 
-app.rush={enabled=false,worker=false,status='Ready',version=0,busy=false,ended={},history={},historySeen={}}
+app.runHistoryLimit=5
+function app.rememberRunId(seen,order,id)
+    if seen[id] then return end
+    local previous=table.find(order,id)
+    if previous then table.remove(order,previous) end
+    seen[id]=true
+    order[#order+1]=id
+    if #order>app.runHistoryLimit then
+        seen[table.remove(order,1)]=nil
+    end
+end
+
+app.rush={enabled=false,worker=false,status='Ready',version=0,busy=false,ended={},endedOrder={},history={},historySeen={}}
 local function acceptRushState(value,explicit)
     if type(value)~='table' then return false end
     local raw=value.BossRush or value.bossRush
@@ -762,7 +774,7 @@ local function acceptRushState(value,explicit)
         if h.requireExisting then h.ended[run.id]=nil end
         h.requireExisting=false;h.stateSynced=true
     elseif explicit then h.stateSynced=true end
-    if not run and h.view and h.view.run then h.ended[h.view.run.id]=true end
+    if not run and h.view and h.view.run then app.rememberRunId(h.ended,h.endedOrder,h.view.run.id) end
     if type(view.auto)=='boolean' then h.nativeAuto=view.auto end
     if type(view.autoRunning)=='boolean' then h.nativeAutoRunning=view.autoRunning end
     h.lastStateAt=os.clock()
@@ -783,9 +795,12 @@ local function acceptRushResult(value)
     if not prior then
         prior={id=summary.id,cleared=summary.cleared,seconds=seconds,wave=summary.wave,earned=summary.earned}
         h.historySeen[summary.id]=prior;table.insert(h.history,1,prior)
-        if #h.history>10 then table.remove(h.history)end
+        if #h.history>app.runHistoryLimit then
+            local oldest=table.remove(h.history)
+            h.historySeen[oldest.id]=nil
+        end
     elseif prior.seconds==nil and seconds then prior.seconds=seconds end
-    h.ended[summary.id]=true
+    app.rememberRunId(h.ended,h.endedOrder,summary.id)
     if not h.last or summary.id>=h.last.id then h.last=summary end
     if current then h.view={marks=h.view.marks};h.busy=false;h.version=h.version+1 end
     redraw();return true
@@ -795,7 +810,7 @@ if rushEvent and rushEvent.OnClientEvent then track(rushEvent.OnClientEvent,func
     if kind=='State' then acceptRushState(data,true)
     elseif kind=='Result' then acceptRushResult(data) end
 end)end
-app.hunt={enabled=false,worker=false,status='Ready — uses your in-game HUNT TEAM',version=0,busy=false,ended={}}
+app.hunt={enabled=false,worker=false,status='Ready — uses your in-game HUNT TEAM',version=0,busy=false,ended={},endedOrder={}}
 local function acceptHuntState(data,explicit)
     if type(data)~='table'then return false end
     local state=data.GuildHunt or (explicit and (data.state or data.view)) or data
@@ -815,7 +830,7 @@ local function acceptHuntState(data,explicit)
     elseif not data.GuildHunt and explicit~='event' and state.Stats==nil and state.Week==nil and state.stats==nil and state.week==nil then return false end
     if not run then
         local prior=app.hunt.view and app.hunt.view.run
-        if prior then app.hunt.ended[prior.id]=true end
+        if prior then app.rememberRunId(app.hunt.ended,app.hunt.endedOrder,prior.id) end
     end
     app.hunt.view={run=run};app.hunt.version=app.hunt.version+1
     app.hunt.busy=run and run.fighting or false
@@ -827,7 +842,7 @@ local function acceptHuntResult(data)
     if data.runId==nil or type(data.how)~='string' or type(data.waves)~='number'then return false end
     local h=app.hunt;local current=h.view and h.view.run
     if not current or current.id~=data.runId then return false end
-    h.ended[data.runId]=true;h.lastRun=data.runId;h.view={run=nil};h.busy=false;h.version=h.version+1
+    app.rememberRunId(h.ended,h.endedOrder,data.runId);h.lastRun=data.runId;h.view={run=nil};h.busy=false;h.version=h.version+1
     redraw();return true
 end
 local huntEvent=findRemote('GuildHuntEvent')
@@ -1150,7 +1165,7 @@ local function acceptDungeon(value)
         local d=app.dungeon
         local last=value.last
         if type(last)=='table' and last.run~=nil and not d.historySeen[last.run] then
-            d.historySeen[last.run]=true
+            app.rememberRunId(d.historySeen,d.historyOrder,last.run)
             local timing=d.timing
             if timing and timing.id==last.run then
                 local rewards={}
@@ -1168,7 +1183,7 @@ local function acceptDungeon(value)
                     reason=last.reason or 'ended',cleared=last.cleared or last.room,
                     seconds=math.max(0,os.clock()-timing.at),
                     rewards=#rewards>0 and table.concat(rewards,' · ') or 'No reward data'})
-                if #d.history>10 then table.remove(d.history) end
+                if #d.history>app.runHistoryLimit then table.remove(d.history) end
                 d.timing=nil
             end
         end
@@ -4662,9 +4677,9 @@ local slotsLive=addStatus('Dungeon','Battle slots','Waiting for battle state')
 addStatus('Dungeon','Checkpoint policy','Withdraw when in trouble; Safest also banks early when injured')
 addStatus('Dungeon','Movement','Teleports to the current room NPC before actions; waits for server State between steps.')
 dungeonUI.current=dungeonUI.groups.History
-section('Dungeon','Last 10 runs · time tracked this session')
+section('Dungeon','Last 5 runs · time tracked this session')
 local dungeonHistory={}
-for i=1,10 do dungeonHistory[i]=addStatus('Dungeon','Run #'..i,i==1 and 'No completed runs yet' or '--') end
+for i=1,ctx.app.runHistoryLimit do dungeonHistory[i]=addStatus('Dungeon','Run #'..i,i==1 and 'No completed runs yet' or '--') end
 section('EX','EX Mode')
 addToggle('EX','Auto EX','ExRunning')
 local exBosses
@@ -4742,6 +4757,24 @@ do
             endStatus.Text=('Waiting to reach floor %d'):format(divinityConfig.DivinityEndFloor)
         elseif endStatus.Text:find('Waiting to reach floor',1,true)==1 then
             endStatus.Text='Off'
+        end
+    end
+
+    section('Divinity Tower','Last 5 runs · this session')
+    local history,historyLabels={},{}
+    local lastSummary
+    for index=1,ctx.app.runHistoryLimit do
+        historyLabels[index]=addStatus('Divinity Tower','Run #'..index,index==1 and 'No completed runs yet' or '--')
+    end
+
+    local function recordDivinitySummary(duration,cleared)
+        local summary=duration..(cleared and (' · %d floors cleared'):format(cleared) or '')
+        if summary==lastSummary then return end
+        lastSummary=summary
+        table.insert(history,1,summary)
+        if #history>ctx.app.runHistoryLimit then table.remove(history) end
+        for index,label in ipairs(historyLabels) do
+            label.Text=history[index] or '--'
         end
     end
 
@@ -4839,7 +4872,7 @@ do
                 elseif text:find('total elapsed battle time:',1,true)==1 then
                     local line=visibleText(label)
                     if line then duration=line:match('^Total Elapsed Battle Time:%s*(.+)$') end
-                elseif (armedFloor or restartPending) and text=='restart' then
+                elseif text=='restart' then
                     restartVisible=visibleText(label)~=nil or restartVisible
                 elseif text:match('^floors cleared%s*:') and visibleText(label) then
                     local digits=text:match('^floors cleared%s*:%s*([%d,]+)')
@@ -4864,6 +4897,11 @@ do
         if not titleFound then return end
         if duration and duration:find('%d') then elapsedStatus.Text=duration end
         local completed=floor or clearedFloor
+        if restartVisible and duration and duration:find('%d') then
+            recordDivinitySummary(duration,completed)
+        elseif currentFloor and not terminal then
+            lastSummary=nil
+        end
         local floorText
         if currentFloor then
             floorText=('Floor %d'):format(currentFloor)
@@ -4979,9 +5017,9 @@ addToggle('Boss Rush','Auto Boss Rush','RushRunning')
 addDropdown('Boss Rush','Boon selection','rushBoons',{'Safe','Balanced','Most Marks'})
 local rushLive=addStatus('Boss Rush','Status','Ready')
 local rushProgress=addStatus('Boss Rush','Wave / rewards','No active run')
-section('Boss Rush','Last 10 runs · server elapsed time')
+section('Boss Rush','Last 5 runs · server elapsed time')
 local rushHistory={}
-for i=1,10 do rushHistory[i]=addStatus('Boss Rush','Run #'..i,i==1 and 'No completed runs yet' or '--')end
+for i=1,ctx.app.runHistoryLimit do rushHistory[i]=addStatus('Boss Rush','Run #'..i,i==1 and 'No completed runs yet' or '--')end
 section('Hardcore','Hourly Hardcore Raids')
 addToggle('Hardcore','Auto Hardcore Raids','HardcoreRunning')
 addToggle('Hardcore','Green Saiyan · reset xx:45','hardcore_broly_hc')
