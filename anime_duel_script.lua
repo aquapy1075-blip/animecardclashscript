@@ -4714,6 +4714,33 @@ do
     local elapsedStatus=addStatus('Divinity Tower','Total Elapsed Battle Time','Waiting for Divinity Tower summary')
     local floorStatus=addStatus('Divinity Tower','Current Floor','Divinity Tower UI not detected')
     local lastFloorText
+    local hideBattleStatus
+    local settingInFlight=false
+    addToggle('Divinity Tower','Hide Battle (game setting)','DivinityHideBattle',function(enabled)
+        if settingInFlight then return end
+        local remote=findRemote('SetSetting')
+        if not remote or not remote:IsA('RemoteFunction') then
+            hideBattleStatus.Text='SetSetting unavailable'
+            return
+        end
+        settingInFlight=true
+        hideBattleStatus.Text='Updating the game setting…'
+        task.spawn(function()
+            local sent,result=pcall(function()
+                return remote:InvokeServer('HideBattleOn',enabled)
+            end)
+            settingInFlight=false
+            if not lifecycle.alive then return end
+            if not sent or result==false or (type(result)=='table' and result.ok==false) then
+                hideBattleStatus.Text='Setting update failed'
+                return
+            end
+            flags.DivinityHideBattle=enabled
+            hideBattleStatus.Text=enabled and 'Hide requested · looking for Show Battle' or 'Show battle requested'
+            repaintControls()
+        end)
+    end)
+    hideBattleStatus=addStatus('Divinity Tower','Hide Battle status','Use Hide Battle to show the floor label')
     local endFloor=addInput('Divinity Tower','End at floor','DivinityEndFloor','1–100000')
     local divinityConfig=ctx.app.config
     local endStatus
