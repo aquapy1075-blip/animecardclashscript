@@ -4717,7 +4717,7 @@ do
     local lastFloorText
     local hideBattleStatus
     local settingInFlight=false
-    addToggle('Divinity Tower','Hide Battle (game setting)','DivinityHideBattle',function(enabled)
+    local function setHideBattle(enabled)
         if settingInFlight then return end
         local remote=findRemote('SetSetting')
         if not remote or not remote:IsA('RemoteFunction') then
@@ -4740,15 +4740,19 @@ do
             hideBattleStatus.Text=enabled and 'Hide requested · looking for Show Battle' or 'Show battle requested'
             repaintControls()
         end)
-    end)
+    end
+    addToggle('Divinity Tower','Hide Battle (game setting)','DivinityHideBattle',setHideBattle)
     hideBattleStatus=addStatus('Divinity Tower','Hide Battle status','Use Hide Battle to show the floor label')
     local endFloor=addInput('Divinity Tower','End at floor','DivinityEndFloor','1–100000')
     local divinityConfig=ctx.app.config
     local endStatus
     local restartPending
+    local restartingFromFloor
+    local sawBattleLabelDisappear=false
     local ending=false
     local function updateAutoEnd(floor)
         ctx.app.divinityAutoEndUsed=false
+        restartingFromFloor=nil
         if floor then divinityConfig.DivinityEndFloor=floor end
         divinityConfig.DivinityAutoEnd=floor~=nil
         flags.DivinityAutoEnd=divinityConfig.DivinityAutoEnd
@@ -4840,7 +4844,7 @@ do
             if not sent or result==false or (type(result)=='table' and result.ok==false) then
                 endStatus.Text='End failed · check the tower window'
             elseif restartAfterEnd and flags.DivinityRestartAfterEnd then
-                local pending={remote=remote}
+                local pending={remote=remote,floor=floor}
                 restartPending=pending
                 endStatus.Text='Waiting for the Divinity restart screen'
                 task.delay(20,function()
@@ -4869,7 +4873,10 @@ do
             if not sent or result==false or (type(result)=='table' and result.ok==false) then
                 endStatus.Text='Restart failed · check the tower window'
             else
-                endStatus.Text='Restart requested'
+                restartingFromFloor=pending.floor
+                sawBattleLabelDisappear=false
+                endStatus.Text='Restart sent · waiting for the new run floor'
+                if flags.DivinityHideBattle then setHideBattle(true) end
             end
         end)
     end
@@ -4980,6 +4987,16 @@ do
             end
         end
         local battleFloor=readShowBattleFloor('MultiBattle','ShowOther') or readShowBattleFloor('HiddenBattle','ShowBattle')
+        if restartingFromFloor then
+            if not battleFloor then
+                sawBattleLabelDisappear=true
+            elseif battleFloor<restartingFromFloor or (battleFloor==1 and sawBattleLabelDisappear) then
+                restartingFromFloor=nil
+                ctx.app.divinityAutoEndUsed=false
+                endStatus.Text=divinityConfig.DivinityAutoEnd
+                    and ('New run detected · waiting to reach floor %d'):format(divinityConfig.DivinityEndFloor) or 'Off'
+            end
+        end
         if battleFloor then
             if not foundFloor then
                 lastFloorText=('Floor %d · Show Battle'):format(battleFloor)
