@@ -4894,6 +4894,69 @@ do
         return label.ContentText:match('^%s*(.-)%s*$')
     end
 
+    local dismissStatus
+    local fireSignal=env.firesignal or firesignal
+    local function dismissBossRushSummary()
+        if not lifecycle.alive or not flags.DivinityDismissBossRush then return end
+        local function labelText(obj)
+            local text=visibleText(obj)
+            return text and text:upper():gsub('%s+',' ')
+        end
+        for _,title in ipairs(playerGui:GetDescendants()) do
+            if labelText(title)=='BOSS RUSH CLEARED!' then
+                local panel=title.Parent
+                while panel and panel:IsA('GuiObject') do
+                    local okButton
+                    local dropsShown=false
+                    for _,obj in ipairs(panel:GetDescendants()) do
+                        local text=labelText(obj)
+                        if text=='DROPS THIS RUN' then dropsShown=true end
+                        if text=='OK' then
+                            local button=obj:IsA('GuiButton') and obj or obj:FindFirstAncestorWhichIsA('GuiButton')
+                            if button and button:IsDescendantOf(panel) and button.Interactable then
+                                if okButton and okButton~=button then return end
+                                okButton=button
+                            end
+                        end
+                    end
+                    if dropsShown and okButton then
+                        local sent=pcall(fireSignal,okButton.Activated,nil,1)
+                        dismissStatus.Text=sent and 'Sent OK to the Boss Rush summary' or 'Could not send OK'
+                        task.delay(.25,function()
+                            if lifecycle.alive and flags.DivinityDismissBossRush and visibleText(title) and okButton.Parent then
+                                local clicked=pcall(fireSignal,okButton.MouseButton1Click)
+                                if not clicked then dismissStatus.Text='Could not send OK' end
+                            end
+                        end)
+                        return
+                    end
+                    panel=panel.Parent
+                end
+            end
+        end
+        dismissStatus.Text='Waiting for the Boss Rush clear summary'
+    end
+
+    addToggle('Divinity Tower','Dismiss Boss Rush summary','DivinityDismissBossRush',function(enabled)
+        if enabled and type(fireSignal)~='function' then
+            dismissStatus.Text='This executor cannot activate the OK button'
+            return
+        end
+        flags.DivinityDismissBossRush=enabled
+        repaintControls()
+        dismissStatus.Text=enabled and 'Waiting for the Boss Rush clear summary' or 'Off'
+        if enabled then task.defer(dismissBossRushSummary) end
+    end)
+    dismissStatus=addStatus('Divinity Tower','Boss Rush summary dismissal','Off')
+    local rushSummaryEvent=findRemote('BossRushEvent')
+    if rushSummaryEvent and rushSummaryEvent:IsA('RemoteEvent') then
+        trackUI(rushSummaryEvent.OnClientEvent:Connect(function(kind)
+            if kind=='Result' and flags.DivinityDismissBossRush then
+                task.delay(.6,dismissBossRushSummary)
+            end
+        end))
+    end
+
     local function inspectTowerWindow(window)
         local armedFloor=not ending and not restartPending and not ctx.app.divinityAutoEndUsed
             and divinityConfig.DivinityAutoEnd and divinityConfig.DivinityEndFloor
