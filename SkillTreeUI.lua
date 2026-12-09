@@ -10,7 +10,7 @@ local env = getgenv and getgenv() or _G
 local session = type(env.SkillTreeBuildSession)=="table" and env.SkillTreeBuildSession or {}
 session.profiles = type(session.profiles)=="table" and session.profiles or {}
 env.SkillTreeBuildSession = session
-local manager = {ui={},autoYamato=false,autoGateway=false,gatewayChoice="Any",gatewayWebhook="",hideBattleUI=false,hideBossSyncUI=false,serverOptions={["Anti-AFK"]=false,["Auto Execute After Hop"]=false,["Auto Reconnect"]=false}}
+local manager = {ui={},autoYamato=false,autoGateway=false,gatewayChoice="Any",gatewayWebhook="",weatherSelected={},hideBattleUI=false,hideBossSyncUI=false,serverOptions={["Anti-AFK"]=false,["Auto Execute After Hop"]=false,["Auto Reconnect"]=false}}
 local nav={page="Auto Boss",skill="Build",misc="NPCs",core=1,buttons={},subButtons={},miscButtons={}}
 local selected=-3
 local navigate=function() end
@@ -30,7 +30,7 @@ if type(gethui)=="function" then
     if ok and typeof(host)=="Instance" then uiHost=host end
 end
 local old=uiHost:FindFirstChild("SkillTreeBuildUI") or (uiHost~=playerGui and playerGui:FindFirstChild("SkillTreeBuildUI"))
-if old and old:GetAttribute("BuildVersion") == 25 then
+if old and old:GetAttribute("BuildVersion") == 26 then
     old.Enabled = true
     old.DisplayOrder=2147483647
     local window = old:FindFirstChild("Window")
@@ -272,7 +272,7 @@ local window = make("Frame", gui, {
     Position = UDim2.fromScale(0.5, 0.5), AnchorPoint = Vector2.new(0.5, 0.5),
     BackgroundColor3 = C.bg, BorderSizePixel = 0,
 })
-gui:SetAttribute("BuildVersion", 25)
+gui:SetAttribute("BuildVersion", 26)
 round(window, 18)
 make("UIStroke", window, {Thickness=1, Transparency=0.38, Color=C.accent})
 make("Frame", window, {Name="AccentLine", Position=UDim2.fromOffset(18, 0), Size=UDim2.new(1, -36, 0, 2), BackgroundColor3=C.accent, BorderSizePixel=0})
@@ -288,7 +288,7 @@ round(iconTile, 10)
 local icon = make("ImageLabel", iconTile, {BackgroundTransparency=1, Size=UDim2.fromScale(1, 1), Image="rbxthumb://type=GameIcon&id=" .. tostring(game.GameId or game.PlaceId) .. "&w=150&h=150", ScaleType=Enum.ScaleType.Crop})
 round(icon, 10)
 text(header, "ZENITH", UDim2.fromOffset(54, 6), UDim2.new(1, -62, 0, 19), 16).Font = Enum.Font.BuilderSansBold
-local versionTag=text(header,"V25",UDim2.fromOffset(54,27),UDim2.fromOffset(32,14),10)
+local versionTag=text(header,"V26",UDim2.fromOffset(54,27),UDim2.fromOffset(32,14),10)
 versionTag.TextXAlignment=Enum.TextXAlignment.Center versionTag.BackgroundTransparency=.08 round(versionTag,4)
 skin(versionTag,"BackgroundColor3","selected") skin(versionTag,"TextColor3","accent")
 do
@@ -572,7 +572,16 @@ do
     manager.ui.gatewayToggle.Activated:Connect(function() manager.autoGateway=not manager.autoGateway manager.refreshGateway() remember() end)
 end
 actions(gatewayPane,{{"JOIN NOW",function() manager.joinGateway() end}})
-panelLabel(gatewayPane,"SPAWN WEBHOOK")
+panelLabel(gatewayPane,"WEATHER ALERTS")
+do
+    local row=panelRow(gatewayPane,44)
+    text(row,"Weather to notify",UDim2.fromOffset(10,0),UDim2.new(1,-175,1,0),13)
+    manager.ui.weatherSelector=button(row,"None",UDim2.new(1,-164,0,6),UDim2.fromOffset(156,32))
+    manager.ui.weatherSelector.Name="WeatherSelector"
+    manager.ui.weatherSelector.Activated:Connect(function() manager.chooseWeather() end)
+end
+manager.ui.weatherStatus=text(panelRow(gatewayPane,40),"Select weather names to notify when they begin.",UDim2.fromOffset(10,0),UDim2.new(1,-20,1,0),12)
+panelLabel(gatewayPane,"WEBHOOK (GATEWAY + WEATHER)")
 do
     local row=panelRow(gatewayPane,44)
     manager.ui.gatewayWebhook=field(row,"GatewayWebhook","",UDim2.fromOffset(8,6),UDim2.new(1,-16,0,32))
@@ -582,7 +591,7 @@ do
         remember()
     end)
 end
-panelLabel(gatewayPane,"Sends one notification per gateway spawn. URL stays in your local profile.")
+panelLabel(gatewayPane,"One alert per gateway/weather spawn. Uses @everyone. URL stays in your local profile.")
 
 local eggPane=scrollPage("EasterEggs",miscRoot)
 eggPane.Position=UDim2.fromOffset(0,44) eggPane.Size=UDim2.new(1,0,1,-44)
@@ -1118,7 +1127,14 @@ return function(ctx)
         if ok and value[1] and value[2] and value[3] then return value end
     end
     function app:scan()
-        local all=ctx.root:GetDescendants()
+        -- NPC services are top-level models in this place. Avoid walking the
+        -- entire map (over 180k descendants in the live client) for each refresh.
+        local all=ctx.root:GetChildren()
+        for _,container in ipairs(ctx.root:GetChildren()) do
+            if (container:IsA("Folder") or container:IsA("Model")) and (container.Name=="NPCs" or container.Name=="Services" or container.Name=="Vendors") then
+                for _,child in ipairs(container:GetChildren()) do all[#all+1]=child end
+            end
+        end
         local byName={}
         for _,item in ipairs(all) do
             if item:IsA("Model") then
@@ -1213,19 +1229,21 @@ do
             local root=character and (character:FindFirstChild("HumanoidRootPart") or character.PrimaryPart)
             assert(character and root,"Character not ready")
             local direction=Vector3.new(0,0,1)
-            if target then
+            if target and target:IsA("Model") then
                 local look=(target:IsA("Model") and target:GetPivot() or target.CFrame).LookVector
                 local flat=Vector3.new(look.X,0,look.Z)
                 if flat.Magnitude>.01 then direction=flat.Unit end
             end
             local origin=Vector3.new(point[1],point[2],point[3])
-            local destination=origin+direction*5+Vector3.new(0,2,0)
-            root.AssemblyLinearVelocity=Vector3.new(0,0,0)
-            root.AssemblyAngularVelocity=Vector3.new(0,0,0)
-            character:PivotTo(CFrame.lookAt(destination,Vector3.new(origin.X,destination.Y,origin.Z)))
+            local offset=target and target:IsA("Model") and 5 or 0
+            local destination=origin+direction*offset+Vector3.new(0,3,0)
+            pcall(function() root.AssemblyLinearVelocity=Vector3.new(0,0,0) end)
+            pcall(function() root.AssemblyAngularVelocity=Vector3.new(0,0,0) end)
+            local facing=offset>0 and Vector3.new(origin.X,destination.Y,origin.Z) or destination+Vector3.new(0,0,1)
+            character:PivotTo(CFrame.lookAt(destination,facing))
     end
     local npcApp=newServiceTeleporter({root=workspace,player=player,players=Players,collection=ok and collection or nil,catalog=manager.npcCatalog,
-        blocked=function() return busy or boss.running or boss.active~=nil end,
+        blocked=function() return false end,
         move=manager.moveToPoint})
     manager.refreshNpcs=function()
         if not alive then return end
@@ -1366,7 +1384,7 @@ do
         end,manager.ui.eggSelector,"EasterEggOption_")
     end
     manager.teleportEgg=function(id)
-        if busy or boss.running or boss.active then manager.eggMessage="Stop active runs before teleporting." manager.refreshEggs() return end
+        -- Manual travel is independent of skill purchases and the boss scheduler.
         local item
         for _,point in ipairs(groupOf(manager.eggKey).Points) do if point.Id==id then item=point break end end
         if not item then return end
@@ -1470,7 +1488,9 @@ do
         stash()
         local builds={}
         for name,build in pairs(manager.loadouts) do builds[name]=pack(unpackBuild(build)) end
-        return {version=1,misc={eggESP=manager.eggESPEnabled==true,autoYamato=manager.autoYamato,autoGateway=manager.autoGateway,gatewayChoice=manager.gatewayChoice,gatewayWebhook=manager.gatewayWebhook},selections={mainMap=manager.bossViews.Bosses.map,miniMap=manager.bossViews["Mini Bosses"].map,category=manager.bossView.kind,eggGroup=manager.eggKey},hideBossSyncUI=manager.hideBossSyncUI,hideBattleUI=manager.hideBattleUI,loadouts=builds,active=manager.active,theme=themeName,opacity=opacity,geometry=copyGeometry(geometry),boss=boss:exportConfig(),server={antiAfk=manager.serverOptions["Anti-AFK"],autoExecute=manager.serverOptions["Auto Execute After Hop"],autoReconnect=manager.serverOptions["Auto Reconnect"]}}
+        local weather={}
+        for _,name in ipairs(manager.weatherCatalog or {}) do if manager.weatherSelected[name] then weather[#weather+1]=name end end
+        return {version=1,misc={eggESP=manager.eggESPEnabled==true,autoYamato=manager.autoYamato,autoGateway=manager.autoGateway,gatewayChoice=manager.gatewayChoice,gatewayWebhook=manager.gatewayWebhook,weatherSelected=weather},selections={mainMap=manager.bossViews.Bosses.map,miniMap=manager.bossViews["Mini Bosses"].map,category=manager.bossView.kind,eggGroup=manager.eggKey},hideBossSyncUI=manager.hideBossSyncUI,hideBattleUI=manager.hideBattleUI,loadouts=builds,active=manager.active,theme=themeName,opacity=opacity,geometry=copyGeometry(geometry),boss=boss:exportConfig(),server={antiAfk=manager.serverOptions["Anti-AFK"],autoExecute=manager.serverOptions["Auto Execute After Hop"],autoReconnect=manager.serverOptions["Auto Reconnect"]}}
     end
     remember=function() session.current=snapshot() end
     local function message(value)
@@ -1513,7 +1533,14 @@ do
         manager.gatewayChoice=type(raw.misc)=="table" and type(raw.misc.gatewayChoice)=="string" and raw.misc.gatewayChoice or "Any"
         manager.gatewayWebhook=type(raw.misc)=="table" and type(raw.misc.gatewayWebhook)=="string" and raw.misc.gatewayWebhook or ""
         manager.ui.gatewayWebhook.Text=manager.gatewayWebhook
+        manager.weatherSelected={}
+        if type(raw.misc)=="table" and type(raw.misc.weatherSelected)=="table" then
+            local allowed={}
+            for _,name in ipairs(manager.weatherCatalog or {}) do allowed[name]=true end
+            for _,name in ipairs(raw.misc.weatherSelected) do if allowed[name] then manager.weatherSelected[name]=true end end
+        end
         if manager.refreshGateway then manager.refreshGateway() end
+        if manager.refreshWeather then manager.refreshWeather() end
         local eggESP=type(raw.misc)=="table" and raw.misc.eggESP==true
         if manager.toggleEggESP and eggESP~=(manager.eggESPEnabled==true) then manager.toggleEggESP() end
         boss:importConfig(raw.boss)
@@ -2452,7 +2479,7 @@ do
         if state~=Enum.TeleportState.Started and state~=Enum.TeleportState.InProgress then return end
         local queue=queue_on_teleport or queueonteleport or (type(syn)=="table" and syn.queue_on_teleport)
         if type(queue)~="function" then show("Auto execute unavailable: no teleport queue API.") return end
-        local success=pcall(queue,"if not game:IsLoaded() then game.Loaded:Wait() end; loadstring(game:HttpGet('https://raw.githubusercontent.com/aquapy1075-blip/animecardclashscript/main/SkillTreeUI.lua?v=25'))()")
+        local success=pcall(queue,"if not game:IsLoaded() then game.Loaded:Wait() end; loadstring(game:HttpGet('https://raw.githubusercontent.com/aquapy1075-blip/animecardclashscript/main/SkillTreeUI.lua?v=26'))()")
         queued=success show(success and "Script queued for the next server. Save Config to restore preferences." or "Teleport queue failed.")
     end) end
     if teleports and teleports.TeleportInitFailed then connections[#connections+1]=teleports.TeleportInitFailed:Connect(function(who,_,message)
@@ -2745,6 +2772,8 @@ do
     local active=workspace:FindFirstChild("ActiveGateway")
     local seen=setmetatable({},{__mode="k"})
     local lastAttempt=setmetatable({},{__mode="k"})
+    local failed=setmetatable({},{__mode="k"})
+    local attemptNumber=setmetatable({},{__mode="k"})
     local joining=false
     local listeners={}
     local names={Hallownest=true,InfinityCastle=true,Pizzaplex=true,DoubleDungeon=true,Hell=true}
@@ -2807,26 +2836,44 @@ do
         task.spawn(function()
             local ok,err=pcall(function()
                 local candidates={}
-                for _,model in ipairs(gate:GetChildren()) do
-                    if model.Name~="Area" then
-                        local prompt=model:FindFirstChildWhichIsA("ProximityPrompt",true)
-                        local part=prompt and prompt.Parent
-                        if part and part:IsA("BasePart") then candidates[#candidates+1]={part=part,prompt=prompt} end
-                    end
-                end
-                if #candidates==0 then
-                    local entrance=gate:FindFirstChild("Entrance",true)
-                    local part=entrance and (entrance:IsA("BasePart") and entrance or entrance:FindFirstChildWhichIsA("BasePart",true))
-                    if not part then
-                        for _,model in ipairs(gate:GetChildren()) do
-                            if model.Name~="Area" then part=model:IsA("BasePart") and model or model:FindFirstChildWhichIsA("BasePart",true) if part then break end end
+                if gate.Name=="Pizzaplex" then
+                    for _,model in ipairs(gate:GetChildren()) do
+                        if model.Name:match("^Poster") then
+                            local prompt=model:FindFirstChildWhichIsA("ProximityPrompt",true)
+                            local part=prompt and prompt.Parent
+                            if part and part:IsA("BasePart") and prompt.Enabled~=false then candidates[#candidates+1]={part=part,prompt=prompt,score=10} end
                         end
                     end
-                    if part then candidates[1]={part=part} end
+                elseif gate.Name=="Hell" then
+                    local shadow=gate:FindFirstChild("Shadow",true)
+                    local part=shadow and (shadow:IsA("BasePart") and shadow or shadow:FindFirstChildWhichIsA("BasePart",true))
+                    if part then candidates[1]={part=part,shadow=true,score=10} end
+                else
+                    local entrance=gate:FindFirstChild("Entrance",true)
+                    local sources={}
+                    if entrance then sources[1]=entrance end
+                    if gate.Name=="InfinityCastle" then
+                        for _,child in ipairs(gate:GetChildren()) do if child.Name:lower():find("door",1,true) then sources[#sources+1]=child end end
+                    end
+                    for _,source in ipairs(sources) do
+                        if source:IsA("BasePart") then candidates[#candidates+1]={part=source,score=2} end
+                        for _,part in ipairs(source:GetDescendants()) do
+                            if part:IsA("BasePart") then
+                                local name=part.Name:lower()
+                                local score=(name:find("trigger",1,true) or name:find("hitbox",1,true) or name:find("touch",1,true)) and 10 or 0
+                                if score==0 and (name:find("portal",1,true) or name:find("core",1,true) or name:find("door",1,true)) then score=5 end
+                                if score>0 then candidates[#candidates+1]={part=part,score=score} end
+                            end
+                        end
+                    end
                 end
-                assert(#candidates>0,"entrance has not loaded")
-                table.sort(candidates,function(a,b) return (a.part.Position-root.Position).Magnitude<(b.part.Position-root.Position).Magnitude end)
-                local target=candidates[1]
+                assert(#candidates>0,"entrance not loaded; retrying")
+                table.sort(candidates,function(a,b)
+                    if a.score~=b.score then return a.score>b.score end
+                    return (a.part.Position-root.Position).Magnitude<(b.part.Position-root.Position).Magnitude
+                end)
+                attemptNumber[gate]=(attemptNumber[gate] or 0)+1
+                local target=candidates[(attemptNumber[gate]-1)%math.min(#candidates,3)+1]
                 assert(gate.Parent and target.part.Parent,"gateway expired")
                 if target.prompt then
                     assert(type(fireproximityprompt)=="function","executor prompt support unavailable")
@@ -2834,16 +2881,39 @@ do
                     task.wait(.25)
                     assert(gate.Parent and target.prompt.Parent,"gateway expired")
                     fireproximityprompt(target.prompt)
+                elseif target.shadow then
+                    -- Hell pulls players up after standing in the ground shadow.
+                    char:PivotTo(CFrame.new(target.part.Position+Vector3.new(0,3,0)))
                 else
-                    char:PivotTo(target.part.CFrame+Vector3.new(0,2,0))
+                    local part=target.part
+                    char:PivotTo(part.CFrame-part.CFrame.LookVector*3+Vector3.new(0,2,0))
+                    task.wait(.2)
+                    assert(gate.Parent and part.Parent,"gateway expired")
+                    char:PivotTo(part.CFrame+part.CFrame.LookVector*2+Vector3.new(0,2,0))
+                    if type(firetouchinterest)=="function" then
+                        pcall(firetouchinterest,root,part,1)
+                        pcall(firetouchinterest,root,part,0)
+                    end
                 end
-                show("Joining "..gate.Name.."; waiting for game confirmation...")
+                for _=1,16 do
+                    if player:GetAttribute("InGateway") then break end
+                    if stopped or not alive or not gate.Parent or player.Character~=char then break end
+                    task.wait(.25)
+                end
+                if player:GetAttribute("InGateway") then failed[gate]=0 show("Joined "..gate.Name..".")
+                else
+                    failed[gate]=(failed[gate] or 0)+1
+                    show("Entry not confirmed ("..failed[gate].."/3). "..(failed[gate]>=3 and "Auto Join paused for this gate; use JOIN NOW to retry." or "Retrying in 8s."))
+                end
             end)
-            if not ok then show("Join failed: "..tostring(err)) end
+            if not ok then
+                failed[gate]=(failed[gate] or 0)+1
+                show("Join failed ("..failed[gate].."/3): "..tostring(err))
+            end
             joining=false
         end)
     end
-    manager.joinGateway=function() join(current()) end
+    manager.joinGateway=function() local gate=current() if gate then failed[gate]=0 end join(gate) end
     local function spawn(gate)
         if stopped or not names[gate.Name] or seen[gate] then return end
         seen[gate]=true
@@ -2869,7 +2939,7 @@ do
     local function pulse()
         if stopped or not alive then return end
         local gate=current()
-        if gate and manager.autoGateway and not player:GetAttribute("InGateway") and not joining and os.clock()-(lastAttempt[gate] or -math.huge)>=8 then join(gate) end
+        if gate and manager.autoGateway and not player:GetAttribute("InGateway") and not joining and (failed[gate] or 0)<3 and os.clock()-(lastAttempt[gate] or -math.huge)>=8 then join(gate) end
         task.delay(2,pulse)
     end
     if type(task.delay)=="function" then task.delay(2,pulse) end
@@ -2879,9 +2949,69 @@ do
     end)
 end
 
+do
+    -- WeatherUI receives WeatherSync(Active, Name, TimeRemaining). Only a new
+    -- selected active name sends an alert; countdown refreshes stay silent.
+    manager.weatherCatalog={"Rain","Snow","Sandstorm","Infinite Tsukuyomi","Brainstorm","Eclipse","Midnight","Acid Rain","Bloom","Ash Fall","Nightmare","Psychic Storm","Urban Legend","Containment Breach","Novel","Manga"}
+    local allowed={}
+    for _,name in ipairs(manager.weatherCatalog) do allowed[name]=true end
+    local currentName=player:GetAttribute("CurrentWeather")
+    local lastName=type(currentName)=="string" and currentName~="Clear" and currentName or nil
+    local stopped=false
+    function manager.refreshWeather()
+        local count=0
+        for _,name in ipairs(manager.weatherCatalog) do if manager.weatherSelected[name] then count=count+1 end end
+        manager.ui.weatherSelector.Text=count==0 and "None" or (count.." selected")
+        manager.ui.weatherStatus.Text="Current: "..(lastName or "Clear").." | "..count.." alert"..(count==1 and "" or "s").." selected."
+    end
+    function manager.chooseWeather()
+        local choices={}
+        for _,name in ipairs(manager.weatherCatalog) do choices[#choices+1]={Id=name,Label=name} end
+        manager.openChoice("Weather alerts",choices,function() return manager.weatherSelected end,function(values)
+            local picked={}
+            for _,name in ipairs(values) do if allowed[name] then picked[name]=true end end
+            manager.weatherSelected=picked manager.refreshWeather() remember()
+        end,manager.ui.weatherSelector,"WeatherOption_",true)
+    end
+    local function alert(name,packet)
+        local url=manager.gatewayWebhook
+        if type(url)~="string" or not (url:match("^https://discord%.com/api/webhooks/%d+/[%w_%-]+$") or url:match("^https://discordapp%.com/api/webhooks/%d+/[%w_%-]+$")) then
+            manager.ui.weatherStatus.Text="Weather matched; add a valid Discord webhook URL."
+            return
+        end
+        local http=type(request)=="function" and request or type(http_request)=="function" and http_request
+        if not http then manager.ui.weatherStatus.Text="Weather matched; executor HTTP request unavailable." return end
+        task.spawn(function()
+            local bonus=tonumber(packet.LuckMultiplier)
+            local detail=bonus and bonus>1 and (" | x"..tostring(bonus).." Luck") or ""
+            local payload={content="@everyone 🌦️ **"..name.."** weather started in Zenith"..detail..".\nPlace: "..tostring(game.PlaceId).." | Job: `"..tostring(game.JobId).."`",allowed_mentions={parse={"everyone"}}}
+            local ok,response=pcall(http,{Url=url,Method="POST",Headers={["Content-Type"]="application/json"},Body=HttpService:JSONEncode(payload)})
+            if stopped or not alive then return end
+            if not ok then manager.ui.weatherStatus.Text="Weather alert request failed."
+            elseif type(response)=="table" and response.StatusCode and (response.StatusCode<200 or response.StatusCode>=300) then manager.ui.weatherStatus.Text="Weather alert HTTP "..tostring(response.StatusCode).."." end
+        end)
+    end
+    local remote=RS:FindFirstChild("WeatherSync")
+    local connection
+    if remote and remote:IsA("RemoteEvent") then
+        connection=remote.OnClientEvent:Connect(function(packet)
+            if stopped or not alive or type(packet)~="table" then return end
+            local name=packet.Active and type(packet.Name)=="string" and packet.Name~="Clear" and packet.Name or nil
+            if name~=lastName then
+                lastName=name
+                manager.refreshWeather()
+                if name and allowed[name] and manager.weatherSelected[name] then alert(name,packet) end
+            end
+        end)
+    end
+    manager.refreshWeather()
+    gui.Destroying:Connect(function() stopped=true if connection then connection:Disconnect() end end)
+end
+
 for _,control in ipairs({manager.ui.BossMapSelector,manager.ui.bossTargets,manager.ui.themeSelector,manager.ui.scaleSelector,manager.ui.loadoutSelector,manager.ui.profileSelector,manager.ui.eggSelector,title}) do dropdownChevron(control) end
 for _,row in pairs(manager.ui.bossRows) do dropdownChevron(row.choose) end
 dropdownChevron(manager.ui.gatewaySelector)
+dropdownChevron(manager.ui.weatherSelector)
 manager.initialize()
 manager.refreshServerServices()
 manager.startAutoSave()
