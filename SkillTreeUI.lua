@@ -30,7 +30,7 @@ if type(gethui)=="function" then
     if ok and typeof(host)=="Instance" then uiHost=host end
 end
 local old=uiHost:FindFirstChild("SkillTreeBuildUI") or (uiHost~=playerGui and playerGui:FindFirstChild("SkillTreeBuildUI"))
-if old and old:GetAttribute("BuildVersion") == 8 then
+if old and old:GetAttribute("BuildVersion") == 9 then
     old.Enabled = true
     old.DisplayOrder=2147483647
     local window = old:FindFirstChild("Window")
@@ -188,7 +188,7 @@ local window = make("Frame", gui, {
     Position = UDim2.fromScale(0.5, 0.5), AnchorPoint = Vector2.new(0.5, 0.5),
     BackgroundColor3 = C.bg, BorderSizePixel = 0,
 })
-gui:SetAttribute("BuildVersion", 8)
+gui:SetAttribute("BuildVersion", 9)
 round(window, 18)
 make("UIStroke", window, {Thickness=1, Transparency=0.38, Color=C.accent})
 make("Frame", window, {Name="AccentLine", Position=UDim2.fromOffset(18, 0), Size=UDim2.new(1, -36, 0, 2), BackgroundColor3=C.accent, BorderSizePixel=0})
@@ -408,6 +408,9 @@ manager.ui.npcList=listHost(miscPane)
 local eggPane=scrollPage("EasterEggs",miscRoot)
 eggPane.Position=UDim2.fromOffset(0,44) eggPane.Size=UDim2.new(1,0,1,-44)
 panelLabel(eggPane,"EASTER EGGS")
+manager.ui.eggEspButton=button(panelRow(eggPane,40),"Easter Egg ESP: OFF",UDim2.fromOffset(6,4),UDim2.new(1,-12,0,32))
+manager.ui.eggEspButton.Name="EasterEggESPToggle"
+manager.ui.eggEspButton.Activated:Connect(function() manager.toggleEggESP() end)
 do
     local row=panelRow(eggPane,44)
     manager.ui.eggSelector=button(row,"Hidden Coins  v",UDim2.fromOffset(6,6),UDim2.new(1,-12,0,32))
@@ -1789,6 +1792,65 @@ gui.Destroying:Connect(function()
     for _, connection in ipairs(connections) do connection:Disconnect() end
     if cameraConnection then cameraConnection:Disconnect() end
 end)
+
+do
+    local enabled=false
+    local generation=0
+    local markers={}
+    local function clear()
+        for _,entry in ipairs(markers) do entry.gui:Destroy() entry.anchor:Destroy() end
+        markers={}
+    end
+    local function resolve(path)
+        local target=workspace
+        for _,name in ipairs(path or {}) do target=target and target:FindFirstChild(name) end
+        return target
+    end
+    local function refresh()
+        local root=player.Character and player.Character:FindFirstChild("HumanoidRootPart")
+        for _,entry in ipairs(markers) do
+            local target=resolve(entry.item.AnchorPath) or resolve(entry.item.Path)
+            local ok,point=pcall(function()
+                if target and target:IsA("BasePart") then return target.Position end
+                return Vector3.new(table.unpack(entry.item.Position))
+            end)
+            if ok then
+                entry.anchor.Position=point
+                local distance=root and math.floor((root.Position-point).Magnitude)
+                entry.label.Text=entry.item.Label..(distance and ("  ["..distance.."m]") or "")..(target and "" or "  [saved]")
+            end
+        end
+    end
+    manager.toggleEggESP=function()
+        enabled=not enabled generation=generation+1
+        manager.ui.eggEspButton.Text="Easter Egg ESP: "..(enabled and "ON" or "OFF")
+        manager.ui.eggEspButton:SetAttribute("ToggleState",enabled)
+        clear()
+        if not enabled then return end
+        for _,group in ipairs(manager.eggGroups) do
+            for _,item in ipairs(group.Points) do
+                local anchor=Instance.new("Part")
+                anchor.Name="EggESPAnchor" anchor.Size=Vector3.new(.1,.1,.1)
+                anchor.Anchored=true anchor.CanCollide=false anchor.CanTouch=false anchor.CanQuery=false anchor.Transparency=1
+                anchor.Parent=workspace
+                local billboard=make("BillboardGui",gui,{Name="EggESP_"..group.Key.."_"..item.Id,Adornee=anchor,AlwaysOnTop=true,Size=UDim2.fromOffset(230,42),StudsOffset=Vector3.new(0,2,0),MaxDistance=100000})
+                local label=text(billboard,item.Label,UDim2.new(),UDim2.fromScale(1,1),13)
+                label.TextColor3=C.accent label.TextStrokeColor3=Color3.fromRGB(0,0,0) label.TextStrokeTransparency=.15
+                label.TextXAlignment=Enum.TextXAlignment.Center
+                markers[#markers+1]={anchor=anchor,gui=billboard,label=label,item=item}
+            end
+        end
+        local token=generation
+        local function pulse()
+            if not alive or not enabled or token~=generation then return end
+            refresh()
+            task.delay(.5,pulse)
+        end
+        pulse()
+    end
+    gui.Destroying:Connect(function() enabled=false generation=generation+1 clear() end)
+end
+
 manager.initialize()
 watchCamera()
 applyAppearance()
