@@ -30,7 +30,7 @@ if type(gethui)=="function" then
     if ok and typeof(host)=="Instance" then uiHost=host end
 end
 local old=uiHost:FindFirstChild("SkillTreeBuildUI") or (uiHost~=playerGui and playerGui:FindFirstChild("SkillTreeBuildUI"))
-if old and old:GetAttribute("BuildVersion") == 28 then
+if old and old:GetAttribute("BuildVersion") == 29 then
     old.Enabled = true
     old.DisplayOrder=2147483647
     local window = old:FindFirstChild("Window")
@@ -272,7 +272,7 @@ local window = make("Frame", gui, {
     Position = UDim2.fromScale(0.5, 0.5), AnchorPoint = Vector2.new(0.5, 0.5),
     BackgroundColor3 = C.bg, BorderSizePixel = 0,
 })
-gui:SetAttribute("BuildVersion", 28)
+gui:SetAttribute("BuildVersion", 29)
 round(window, 18)
 make("UIStroke", window, {Thickness=1, Transparency=0.38, Color=C.accent})
 make("Frame", window, {Name="AccentLine", Position=UDim2.fromOffset(18, 0), Size=UDim2.new(1, -36, 0, 2), BackgroundColor3=C.accent, BorderSizePixel=0})
@@ -288,7 +288,7 @@ round(iconTile, 10)
 local icon = make("ImageLabel", iconTile, {BackgroundTransparency=1, Size=UDim2.fromScale(1, 1), Image="rbxthumb://type=GameIcon&id=" .. tostring(game.GameId or game.PlaceId) .. "&w=150&h=150", ScaleType=Enum.ScaleType.Crop})
 round(icon, 10)
 text(header, "ZENITH", UDim2.fromOffset(54, 6), UDim2.new(1, -62, 0, 19), 16).Font = Enum.Font.BuilderSansBold
-local versionTag=text(header,"V28",UDim2.fromOffset(54,27),UDim2.fromOffset(32,14),10)
+local versionTag=text(header,"V29",UDim2.fromOffset(54,27),UDim2.fromOffset(32,14),10)
 versionTag.TextXAlignment=Enum.TextXAlignment.Center versionTag.BackgroundTransparency=.08 round(versionTag,4)
 skin(versionTag,"BackgroundColor3","selected") skin(versionTag,"TextColor3","accent")
 do
@@ -1633,7 +1633,7 @@ do
         for name,build in pairs(manager.loadouts) do builds[name]=pack(unpackBuild(build)) end
         local weather={}
         for _,name in ipairs(manager.weatherCatalog or {}) do if manager.weatherSelected[name] then weather[#weather+1]=name end end
-        return {version=2,misc={eggESP=manager.eggESPEnabled==true,autoYamato=manager.autoYamato,autoGateway=manager.autoGateway,gatewayChoice=manager.gatewayChoice,gatewayWebhook=manager.gatewayWebhook,weatherSelected=weather,roamEnabled=manager.roamEnabled,roamMode=manager.roamMode},selections={mainMap=manager.bossViews.Bosses.map,miniMap=manager.bossViews["Mini Bosses"].map,category=manager.bossView.kind,eggGroup=manager.eggKey},bossKindsEnabled={Bosses=manager.bossKindsEnabled.Bosses,["Mini Bosses"]=manager.bossKindsEnabled["Mini Bosses"]},hideBossSyncUI=manager.hideBossSyncUI,hideBattleUI=manager.hideBattleUI,loadouts=builds,active=manager.active,theme=themeName,opacity=opacity,geometry=copyGeometry(geometry),boss=boss:exportConfig(),server={antiAfk=manager.serverOptions["Anti-AFK"],autoExecute=manager.serverOptions["Auto Execute After Hop"],autoReconnect=manager.serverOptions["Auto Reconnect"]}}
+        return {version=2,misc={eggESP=manager.eggESPEnabled==true,autoYamato=manager.autoYamato,autoGateway=manager.autoGateway,gatewayChoice=manager.gatewayChoice,gatewayWebhook=manager.gatewayWebhook,weatherSelected=weather,roamEnabled=manager.roamEnabled,roamMode=manager.roamMode,weatherPotion=manager.exportWeatherPotion and manager.exportWeatherPotion() or nil},selections={mainMap=manager.bossViews.Bosses.map,miniMap=manager.bossViews["Mini Bosses"].map,category=manager.bossView.kind,eggGroup=manager.eggKey},bossKindsEnabled={Bosses=manager.bossKindsEnabled.Bosses,["Mini Bosses"]=manager.bossKindsEnabled["Mini Bosses"]},hideBossSyncUI=manager.hideBossSyncUI,hideBattleUI=manager.hideBattleUI,loadouts=builds,active=manager.active,theme=themeName,opacity=opacity,geometry=copyGeometry(geometry),boss=boss:exportConfig(),server={antiAfk=manager.serverOptions["Anti-AFK"],autoExecute=manager.serverOptions["Auto Execute After Hop"],autoReconnect=manager.serverOptions["Auto Reconnect"]}}
     end
     remember=function() session.current=snapshot() end
     local function message(value)
@@ -1697,6 +1697,7 @@ do
         manager.roamEnabled=type(raw.misc)=="table" and raw.misc.roamEnabled==true
         manager.roamMode=type(raw.misc)=="table" and raw.misc.roamMode==true
         if manager.refreshRoam then manager.refreshRoam() end
+        if manager.restoreWeatherPotion then manager.restoreWeatherPotion(type(raw.misc)=="table" and raw.misc.weatherPotion) end
         if activeKinds.Bosses then manager.startBoss("Bosses") end
         if activeKinds["Mini Bosses"] then manager.startBoss("Mini Bosses") end
         if manager.refreshBoss then manager.refreshBoss() end
@@ -2631,7 +2632,7 @@ do
         if state~=Enum.TeleportState.Started and state~=Enum.TeleportState.InProgress then return end
         local queue=queue_on_teleport or queueonteleport or (type(syn)=="table" and syn.queue_on_teleport)
         if type(queue)~="function" then show("Auto execute unavailable: no teleport queue API.") return end
-        local success=pcall(queue,"if not game:IsLoaded() then game.Loaded:Wait() end; loadstring(game:HttpGet('https://raw.githubusercontent.com/aquapy1075-blip/animecardclashscript/main/SkillTreeUI.lua?v=28'))()")
+        local success=pcall(queue,"if not game:IsLoaded() then game.Loaded:Wait() end; loadstring(game:HttpGet('https://raw.githubusercontent.com/aquapy1075-blip/animecardclashscript/main/SkillTreeUI.lua?v=29'))()")
         queued=success show(success and "Script queued for the next server. Save Config to restore preferences." or "Teleport queue failed.")
     end) end
     if teleports and teleports.TeleportInitFailed then connections[#connections+1]=teleports.TeleportInitFailed:Connect(function(who,_,message)
@@ -3104,7 +3105,7 @@ end
 do
     -- WeatherUI receives WeatherSync(Active, Name, TimeRemaining). Only a new
     -- selected active name sends an alert; countdown refreshes stay silent.
-    manager.weatherCatalog={"Rain","Snow","Sandstorm","Infinite Tsukuyomi","Brainstorm","Eclipse","Midnight","Acid Rain","Bloom","Ash Fall","Nightmare","Psychic Storm","Urban Legend","Containment Breach","Novel","Manga"}
+    manager.weatherCatalog={"Rain","Snow","Sandstorm","Infinite Tsukuyomi","Brainstorm","Eclipse","Midnight","Acid Rain","Bloom","Ash Fall","Nightmare","Psychic Storm","Urban Legend","Containment Breach","Novel","Manga","Great Cataclysm"}
     local allowed={}
     for _,name in ipairs(manager.weatherCatalog) do allowed[name]=true end
     local currentName=player:GetAttribute("CurrentWeather")
@@ -3158,6 +3159,158 @@ do
     end
     manager.refreshWeather()
     gui.Destroying:Connect(function() stopped=true if connection then connection:Disconnect() end end)
+end
+
+do
+    manager.weatherPotion={enabled=false,count=1,floor=500,stop={}}
+    local stopped=false
+    local connections={}
+    local currentFloor,lastMode,running=nil,"Infinite",false
+    local pending,lastUse,stockBefore=nil,-math.huge,nil
+    local useItem=RS:FindFirstChild("UseItem")
+    local tower=RS:FindFirstChild("TowerBattle")
+    local weather=RS:FindFirstChild("WeatherSync")
+    local currentWeather=player:GetAttribute("CurrentWeather")
+    local inventory
+    local function stock()
+        local ok,data=pcall(function() return HttpService:JSONDecode(player:GetAttribute("BackpackData") or "{}") end)
+        if not ok or type(data)~="table" then return nil end
+        return math.max(0,math.floor(tonumber(data["Weather Potion"]) or 0))
+    end
+    panelLabel(automationPane,"AUTO WEATHER POTION")
+    local row=panelRow(automationPane,44)
+    text(row,"Auto Weather Potion",UDim2.fromOffset(10,0),UDim2.new(1,-130,1,0),13)
+    local toggle=button(row,"OFF",UDim2.new(1,-110,0,6),UDim2.fromOffset(100,32)) toggle.Name="AutoWeatherPotionToggle"
+    local countRow=panelRow(automationPane,44)
+    text(countRow,"Potions per use",UDim2.fromOffset(10,0),UDim2.new(1,-155,1,0),13)
+    local countBox=field(countRow,"WeatherPotionCount","1",UDim2.new(1,-144,0,6),UDim2.fromOffset(134,32))
+    local floorRow=panelRow(automationPane,44)
+    text(floorRow,"Start at Infinite floor",UDim2.fromOffset(10,0),UDim2.new(1,-155,1,0),13)
+    local floorBox=field(floorRow,"WeatherPotionFloor","500",UDim2.new(1,-144,0,6),UDim2.fromOffset(134,32))
+    local stopRow=panelRow(automationPane,44)
+    text(stopRow,"Stop on weather",UDim2.fromOffset(10,0),UDim2.new(1,-180,1,0),13)
+    local stopButton=button(stopRow,"None",UDim2.new(1,-164,0,6),UDim2.fromOffset(154,32)) stopButton.Name="WeatherPotionStopSelector"
+    dropdownChevron(stopButton)
+    local statusLabel=text(panelRow(automationPane,64),"Off. Select stop weather before enabling.",UDim2.fromOffset(10,0),UDim2.new(1,-20,1,0),12)
+    statusLabel.Name="WeatherPotionStatus"
+    panelLabel(automationPane,"Waits for each use to resolve. A matching weather turns Auto off.")
+    local function validInteger(value,fallback,minimum,maximum)
+        local number=tonumber(value)
+        if not number or number~=number or number==math.huge or number==-math.huge then return fallback end
+        return math.clamp(math.floor(number),minimum,maximum)
+    end
+    function manager.exportWeatherPotion()
+        local options=manager.weatherPotion
+        local selected={} for name,on in pairs(options.stop) do if on then selected[name]=true end end
+        return {enabled=options.enabled,count=options.count,floor=options.floor,stop=selected}
+    end
+    function manager.restoreWeatherPotion(raw)
+        raw=type(raw)=="table" and raw or {}
+        local selected={}
+        if type(raw.stop)=="table" then
+            for _,name in ipairs(manager.weatherCatalog or {}) do if raw.stop[name]==true then selected[name]=true end end
+        end
+        manager.weatherPotion={enabled=raw.enabled==true,count=validInteger(raw.count,1,1,10000),floor=validInteger(raw.floor,500,1,1000000),stop=selected}
+        manager.refreshWeatherPotion()
+    end
+    function manager.refreshWeatherPotion()
+        local options=manager.weatherPotion
+        toggle.Text=options.enabled and "ON" or "OFF" toggle:SetAttribute("ToggleState",options.enabled)
+        toggle.BackgroundColor3=options.enabled and C.selected or C.field
+        countBox.Text=tostring(options.count) floorBox.Text=tostring(options.floor)
+        local count=0 for _,selected in pairs(options.stop) do if selected then count=count+1 end end
+        stopButton.Text=count==0 and "None" or count.." selected"
+    end
+    countBox.FocusLost:Connect(function()
+        manager.weatherPotion.count=validInteger(countBox.Text,manager.weatherPotion.count,1,10000)
+        manager.refreshWeatherPotion() remember()
+    end)
+    floorBox.FocusLost:Connect(function()
+        manager.weatherPotion.floor=validInteger(floorBox.Text,manager.weatherPotion.floor,1,1000000)
+        manager.refreshWeatherPotion() remember()
+    end)
+    toggle.Activated:Connect(function()
+        local options=manager.weatherPotion
+        options.enabled=not options.enabled
+        manager.refreshWeatherPotion() remember()
+    end)
+    stopButton.Activated:Connect(function()
+        local choices={}
+        for _,name in ipairs(manager.weatherCatalog or {}) do choices[#choices+1]={Id=name,Label=name} end
+        manager.openChoice("Stop on weather",choices,function() return manager.weatherPotion.stop end,function(values)
+            local selected={} for _,name in ipairs(values) do selected[name]=true end
+            manager.weatherPotion.stop=selected manager.refreshWeatherPotion() remember()
+        end,stopButton,"WeatherPotionStopOption_",true)
+    end)
+    local function stopOnTarget()
+        local options=manager.weatherPotion
+        if options.enabled and currentWeather and options.stop[currentWeather] then
+            options.enabled=false
+            statusLabel.Text="Stopped on "..currentWeather.."."
+            manager.refreshWeatherPotion() remember()
+            return true
+        end
+        return false
+    end
+    if tower and tower:IsA("RemoteEvent") then
+        connections[#connections+1]=tower.OnClientEvent:Connect(function(packet)
+            if type(packet)~="table" then return end
+            if type(packet.Mode)=="string" then lastMode=packet.Mode end
+            if lastMode~="Infinite" or packet.BT or packet.Trial or packet.FightNum then return end
+            if packet.Phase=="lost" or packet.Phase=="giveup" or packet.Phase=="paused" or packet.Phase=="fled" or packet.Phase=="ended" then
+                running=false currentFloor=nil
+            elseif type(packet.Floor)=="number" then
+                running=true currentFloor=packet.Floor
+            end
+        end)
+    end
+    if weather and weather:IsA("RemoteEvent") then
+        connections[#connections+1]=weather.OnClientEvent:Connect(function(packet)
+            if type(packet)~="table" then return end
+            currentWeather=packet.Active and packet.Name or "Clear"
+            if pending then pending.weather=true end
+            stopOnTarget()
+        end)
+    end
+    connections[#connections+1]=player:GetAttributeChangedSignal("CurrentWeather"):Connect(function()
+        currentWeather=player:GetAttribute("CurrentWeather")
+        if pending then pending.weather=true end
+        stopOnTarget()
+    end)
+    local function pulse()
+        if stopped or not alive then return end
+        local options=manager.weatherPotion
+        if options.enabled and not stopOnTarget() then
+            local now=os.clock()
+            if pending then
+                local remaining=stock()
+                if now-lastUse>=2 and pending.weather and remaining and remaining<stockBefore then pending=nil
+                elseif now-lastUse>=10 then
+                    options.enabled=false statusLabel.Text="No confirmed potion result. Auto stopped; check inventory."
+                    manager.refreshWeatherPotion() remember()
+                end
+            elseif not next(options.stop) then statusLabel.Text="Select at least one stop weather."
+            elseif not running or not currentFloor then statusLabel.Text="Waiting for a live Infinite floor update."
+            elseif currentFloor<options.floor then statusLabel.Text="Infinite floor "..currentFloor.." / "..options.floor..". Waiting."
+            elseif not useItem or not useItem:IsA("RemoteEvent") then statusLabel.Text="UseItem remote unavailable."
+            elseif now-lastUse>=3 then
+                inventory=stock()
+                if not inventory then statusLabel.Text="Waiting for inventory data."
+                elseif inventory==0 then statusLabel.Text="No Weather Potions left."
+                else
+                    local count=math.min(options.count,inventory)
+                    pending={weather=false} stockBefore=inventory lastUse=now
+                    statusLabel.Text="Using "..count.." Weather Potion(s) at floor "..currentFloor.."."
+                    local ok,err=pcall(function() useItem:FireServer("Weather Potion",count) end)
+                    if not ok then options.enabled=false statusLabel.Text="Potion request failed: "..tostring(err) manager.refreshWeatherPotion() remember() end
+                end
+            end
+        end
+        task.delay(.5,pulse)
+    end
+    manager.refreshWeatherPotion()
+    if type(task.delay)=="function" then task.delay(.5,pulse) end
+    gui.Destroying:Connect(function() stopped=true for _,connection in ipairs(connections) do connection:Disconnect() end end)
 end
 
 for _,control in ipairs({manager.ui.BossMapSelector,manager.ui.bossTargets,manager.ui.themeSelector,manager.ui.scaleSelector,manager.ui.loadoutSelector,manager.ui.profileSelector,manager.ui.eggSelector,title}) do dropdownChevron(control) end
