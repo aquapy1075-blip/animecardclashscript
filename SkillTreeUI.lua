@@ -30,7 +30,7 @@ if type(gethui)=="function" then
     if ok and typeof(host)=="Instance" then uiHost=host end
 end
 local old=uiHost:FindFirstChild("SkillTreeBuildUI") or (uiHost~=playerGui and playerGui:FindFirstChild("SkillTreeBuildUI"))
-if old and old:GetAttribute("BuildVersion") == 13 then
+if old and old:GetAttribute("BuildVersion") == 14 then
     old.Enabled = true
     old.DisplayOrder=2147483647
     local window = old:FindFirstChild("Window")
@@ -217,7 +217,7 @@ local window = make("Frame", gui, {
     Position = UDim2.fromScale(0.5, 0.5), AnchorPoint = Vector2.new(0.5, 0.5),
     BackgroundColor3 = C.bg, BorderSizePixel = 0,
 })
-gui:SetAttribute("BuildVersion", 13)
+gui:SetAttribute("BuildVersion", 14)
 round(window, 18)
 make("UIStroke", window, {Thickness=1, Transparency=0.38, Color=C.accent})
 make("Frame", window, {Name="AccentLine", Position=UDim2.fromOffset(18, 0), Size=UDim2.new(1, -36, 0, 2), BackgroundColor3=C.accent, BorderSizePixel=0})
@@ -479,6 +479,19 @@ manager.ui.eggNote=text(panelRow(eggPane,44),"",UDim2.fromOffset(10,0),UDim2.new
 manager.ui.eggList=listHost(eggPane)
 
 local bossPane=scrollPage("AutoBoss")
+do
+    local row=make("Frame",bossPane,{Name="BossSubNavigation",Size=UDim2.new(1,-4,0,34),BackgroundTransparency=1}) row.LayoutOrder=-10
+    manager.ui.bossKindButtons={}
+    for i,spec in ipairs({{"Bosses","Main Boss"},{"Mini Bosses","Mini Boss"}}) do
+        local kind,label=spec[1],spec[2]
+        local b=button(row,label,UDim2.new((i-1)/2,(i-1)*3,0,0),UDim2.new(.5,-3,1,0))
+        b.Name="BossKindTab_"..kind manager.ui.bossKindButtons[kind]=b
+        b.Activated:Connect(function()
+            manager.bossView=manager.bossViews[kind]
+            bossPane.CanvasPosition=Vector2.new(0,0) refreshBoss()
+        end)
+    end
+end
 panelLabel(bossPane,"AUTOMATION")
 manager.ui.bossStatus=text(panelRow(bossPane,52),"Stopped.",UDim2.fromOffset(10,0),UDim2.new(1,-20,1,0),13)
 manager.ui.bossStatus.Parent.LayoutOrder=100000
@@ -825,6 +838,10 @@ do
         end
         if not bossPane.Visible or not window.Visible then return end
         manager.ui.bossStatus.Text=(manager.bossAvailable and boss.status or "Boss remotes unavailable.")..("  |  %d wins / %d retries"):format(boss.wins,boss.losses)
+        for kind,b in pairs(manager.ui.bossKindButtons) do
+            local selected=kind==manager.bossView.kind
+            b.BackgroundColor3=selected and C.selected or C.field b.TextColor3=selected and C.selectedText or C.text
+        end
         manager.ui.BossMapSelector.Text=manager.bossView.map.."  v"
         local selectedCount,visibleCount=0,0
         for name,row in pairs(manager.ui.bossRows) do
@@ -871,7 +888,6 @@ do
     end
     function manager.startBoss(kind)
         kind=kind or manager.bossView.kind
-        if busy then boss.status="Finish the skill-tree run first." refreshBoss() return end
         if not manager.bossAvailable then refreshBoss() return end
         if type(task.delay)~="function" then boss.status="Task scheduling unavailable." refreshBoss() return end
         local selected=false
@@ -1314,8 +1330,9 @@ do
         manager.ui.loadoutStatus.Text=value
         refreshManagers()
     end
-    local function idle()
-        if busy or boss.running or boss.active then message("Stop active runs and finish the battle first.") return false end
+    local function idle(requireStoppedBoss)
+        if busy then message("Finish the current skill-tree request first.") return false end
+        if requireStoppedBoss and (boss.running or boss.active) then message("Stop Auto Boss before loading a full config.") return false end
         return true
     end
     local function restore(raw)
@@ -1402,7 +1419,7 @@ do
         return true
     end
     function manager.loadProfile()
-        if not idle() then return false end
+        if not idle(true) then return false end
         local name=profileName()
         if not name then message("Enter a valid profile name.") return false end
         local value
@@ -1556,14 +1573,13 @@ local function updateSummary()
 end
 
 render = function()
-    selected=(nav.page=="Auto Boss" or nav.page=="Mini Boss") and -3 or nav.page=="Misc" and -4 or nav.page=="Config" and -2 or nav.page=="Settings" and 0 or nav.skill=="Loadouts" and -1 or nav.core
+    selected=nav.page=="Auto Boss" and -3 or nav.page=="Misc" and -4 or nav.page=="Config" and -2 or nav.page=="Settings" and 0 or nav.skill=="Loadouts" and -1 or nav.core
     local isSkill=nav.page=="Skill Tree"
     local isBuild=isSkill and nav.skill=="Build"
     miscRoot.Visible=nav.page=="Misc"
     miscPane.Visible=nav.page=="Misc" and nav.misc=="NPCs"
     eggPane.Visible=nav.page=="Misc" and nav.misc=="Easter Eggs"
-    bossPane.Visible=nav.page=="Auto Boss" or nav.page=="Mini Boss"
-    manager.bossView=manager.bossViews[nav.page=="Mini Boss" and "Mini Bosses" or "Bosses"]
+    bossPane.Visible=nav.page=="Auto Boss"
     configPane.Visible=nav.page=="Config"
     appearancePane.Visible=nav.page=="Settings"
     skillRoot.Visible=isSkill
@@ -1660,7 +1676,7 @@ title.Activated:Connect(function()
         nav.page="Skill Tree" nav.skill="Build" nav.core=tonumber(value) selected=nav.core render()
     end,title,"TreeOption_")
 end)
-for index,name in ipairs({"Auto Boss","Mini Boss","Skill Tree","Misc","Config","Settings"}) do
+for index,name in ipairs({"Auto Boss","Skill Tree","Misc","Config","Settings"}) do
     local pageName=name
     local b=button(tabs,name=="Auto Boss" and "Boss" or name,UDim2.new(),UDim2.fromOffset(name=="Skill Tree" and 118 or 104,32))
     b.Name="MainNav_"..name b.LayoutOrder=index
@@ -1714,7 +1730,6 @@ end)
 
 local function run(withReset)
     if busy or nav.page~="Skill Tree" or nav.skill~="Build" then return end
-    if boss.running or boss.active then status.Text="Stop Auto Boss and finish the battle first." return end
     local plan, _, err = getPlan()
     if not plan then status.Text = err return end
     if #plan == 0 then status.Text = "Select a tree or path first." return end
@@ -1766,8 +1781,8 @@ local function run(withReset)
         local ok, problem = pcall(execute)
         busy = false
         if alive then
-            badge.Text = "READY"
-            badge.TextColor3 = C.green
+            badge.Text = boss.running and "AUTO BOSS" or "READY"
+            badge.TextColor3 = boss.running and C.gold or C.green
             apply.Text, resetApply.Text = "APPLY BUILD", "RESET + APPLY"
             if not ok then status.Text = "Error: " .. tostring(problem) end
         end
@@ -2167,7 +2182,7 @@ do
         if state~=Enum.TeleportState.Started and state~=Enum.TeleportState.InProgress then return end
         local queue=queue_on_teleport or queueonteleport or (type(syn)=="table" and syn.queue_on_teleport)
         if type(queue)~="function" then show("Auto execute unavailable: no teleport queue API.") return end
-        local success=pcall(queue,"if not game:IsLoaded() then game.Loaded:Wait() end; loadstring(game:HttpGet('https://raw.githubusercontent.com/aquapy1075-blip/animecardclashscript/main/SkillTreeUI.lua?v=13'))()")
+        local success=pcall(queue,"if not game:IsLoaded() then game.Loaded:Wait() end; loadstring(game:HttpGet('https://raw.githubusercontent.com/aquapy1075-blip/animecardclashscript/main/SkillTreeUI.lua?v=14'))()")
         queued=success show(success and "Script queued for the next server. Save Config to restore preferences." or "Teleport queue failed.")
     end) end
     if teleports and teleports.TeleportInitFailed then connections[#connections+1]=teleports.TeleportInitFailed:Connect(function(who,_,message)
