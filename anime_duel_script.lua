@@ -259,6 +259,7 @@ function app.loadProfile(name)
         and divinityFloor>=1 and divinityFloor<=100000 and divinityFloor or nil
     app.config.DivinityAutoEnd=app.config.DivinityEndFloor~=nil and incoming.DivinityAutoEnd==true
     app.config.DivinityRestartAfterEnd=incoming.DivinityRestartAfterEnd==true
+    app.config.DivinityAutoStartIdle=incoming.DivinityAutoStartIdle==true
     app.divinityAutoEndUsed=false
     app.config.exSelection=type(incoming.exSelection)=='string'and cleanExSelection(incoming.exSelection)or nil
     if type(incoming.exStage)=='string'and incoming.exStage:match('^[%w_]+$')then app.config.exStage=incoming.exStage end
@@ -4748,6 +4749,8 @@ do
     local endStatus
     local restartPending
     local restartingFromFloor
+    local lastEndedFloor
+    local idleSince
     local sawBattleLabelDisappear=false
     local ending=false
     local function updateAutoEnd(floor)
@@ -4811,7 +4814,15 @@ do
         end
     end
 
+    addToggle('Divinity Tower','Auto Start after 60s idle','DivinityAutoStartIdle',function(enabled)
+        divinityConfig.DivinityAutoStartIdle=enabled
+        flags.DivinityAutoStartIdle=enabled
+        idleSince=nil
+        repaintControls()
+    end)
+
     local function endDivinityRun(floor)
+        lastEndedFloor=floor
         ctx.app.divinityAutoEndUsed=true
         local remotes=game:GetService('ReplicatedStorage'):FindFirstChild('Remotes')
         local remote=remotes and remotes:FindFirstChild('TowerAction')
@@ -4859,21 +4870,20 @@ do
         end)
     end
 
-    local function restartDivinityRun()
-        local pending=restartPending
-        restartPending=nil
+    local function startDivinityRun(remote,previousFloor)
+        idleSince=nil
         ending=true
         endStatus.Text='Requesting a new Divinity run'
         task.spawn(function()
             local sent,result=pcall(function()
-                return pending.remote:InvokeServer('Start','Divinity',{},nil)
+                return remote:InvokeServer('Start','Divinity',{},nil)
             end)
             ending=false
             if not lifecycle.alive then return end
             if not sent or result==false or (type(result)=='table' and result.ok==false) then
                 endStatus.Text='Restart failed · check the tower window'
             else
-                restartingFromFloor=pending.floor
+                restartingFromFloor=previousFloor
                 sawBattleLabelDisappear=false
                 endStatus.Text='Restart sent · waiting for the new run floor'
                 if flags.DivinityHideBattle then setHideBattle(true) end
@@ -5028,6 +5038,7 @@ do
         local titleFound=false
         local floor, clearedFloor, currentFloor, duration
         local terminal=false
+        local pausedOrRunning=false
         local restartVisible=false
         for _,label in ipairs(window:GetDescendants()) do
             if label:IsA('TextLabel') or label:IsA('TextButton') then
@@ -5039,6 +5050,8 @@ do
                     if line then duration=line:match('^Total Elapsed Battle Time:%s*(.+)$') end
                 elseif text=='restart' then
                     restartVisible=visibleText(label)~=nil or restartVisible
+                elseif text=='resume' or text=='resume run' or text=='continue run' or text=='pause' then
+                    pausedOrRunning=visibleText(label)~=nil or pausedOrRunning
                 elseif text:match('^floors cleared%s*:') and visibleText(label) then
                     local digits=text:match('^floors cleared%s*:%s*([%d,]+)')
                     floor=digits and tonumber((digits:gsub(',','')))
@@ -5053,6 +5066,7 @@ do
                         or text:match('^defeated on floor%s+([%d,]+)')
                     if currentDigits then currentFloor=tonumber((currentDigits:gsub(',',''))) end
                     if pausedDigits then
+                        pausedOrRunning=true
                         clearedFloor=tonumber((pausedDigits:gsub(',','')))
                     end
                     if text:match('^defeated on floor') then terminal=true end
@@ -5078,7 +5092,9 @@ do
             lastFloorText=floorText
         end
         if restartPending and divinityConfig.DivinityRestartAfterEnd and restartVisible and duration then
-            restartDivinityRun()
+            local pending=restartPending
+            restartPending=nil
+            startDivinityRun(pending.remote,pending.floor)
             return true,floorText~=nil
         end
         floor=completed
@@ -5089,7 +5105,7 @@ do
                 endStatus.Text=('Read floor %d · waiting for a clear at or above %d'):format(floor,armedFloor)
             end
         end
-        return true,floorText~=nil
+        return true,floorText~=nil,not terminal and not restartVisible and (pausedOrRunning or currentFloor~=nil)
     end
 
     local function readShowBattleFloor(screenName,buttonName)
@@ -5105,11 +5121,12 @@ do
     local towerWindows={}
     local function inspectVisibleTowers()
         if not lifecycle.alive then return end
-        local foundWindow, foundFloor
+        local foundWindow, foundFloor, runVisible
         for window in pairs(towerWindows) do
             if (window:IsA('LayerCollector') and window.Enabled)
                 or (window:IsA('GuiObject') and window.Visible) then
-                local visible,readFloor=inspectTowerWindow(window)
+                local visible,readFloor,runActive=inspectTowerWindow(window)
+                runVisible=runVisible or runActive
                 foundWindow=foundWindow or visible
                 foundFloor=foundFloor or readFloor
             end
@@ -5134,6 +5151,21 @@ do
             if not ending and not restartPending and not ctx.app.divinityAutoEndUsed
                 and divinityConfig.DivinityAutoEnd and target and battleFloor>=target then
                 endDivinityRun(battleFloor)
+            end
+        end
+        if not divinityConfig.DivinityAutoStartIdle or battleFloor or runVisible or ending or restartPending then
+            idleSince=nil
+        else
+            local now=os.clock()
+            idleSince=idleSince or now
+            if now-idleSince>=60 then
+                idleSince=now
+                local remote=findRemote('TowerAction')
+                if remote and remote:IsA('RemoteFunction') then
+                    startDivinityRun(remote,lastEndedFloor)
+                else
+                    endStatus.Text='Auto Start · TowerAction unavailable'
+                end
             end
         end
         if foundFloor then
@@ -5666,6 +5698,7 @@ local function syncUI()
     uiFlags.DivinityEndFloor=app.config.DivinityEndFloor or ''
     uiFlags.DivinityAutoEnd=app.config.DivinityAutoEnd==true
     uiFlags.DivinityRestartAfterEnd=app.config.DivinityRestartAfterEnd==true
+    uiFlags.DivinityAutoStartIdle=app.config.DivinityAutoStartIdle==true
     for key,configKey in pairs(flagKeys) do uiFlags[key]=app.config[configKey] end
     for _,key in ipairs({'exSelection','exStage','exAutoEquip','exStopAtCap','boostFps','noRender','frenzyMovement','frenzyTiming','autoFrenzy','rushBoons','dungeonMovement','dungeonWalk','autoRealm','realmPotion','huntCashOut','farm','bossFarm','delay','timeout','autoRealm','antiAfk','autoExecuteOnHop','pauseForRift','sequenceBossDungeon','storyDifficulty','dungeonDifficulty','dungeonPath','dungeonCashOut','dungeonTeam','dungeonReserves'}) do uiFlags[key]=app.config[key] end
     uiFlags.DungeonCollectionRevision=app.dungeon.collection.revision..'/'..app.dungeon.collection.status
