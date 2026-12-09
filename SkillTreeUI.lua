@@ -30,7 +30,7 @@ if type(gethui)=="function" then
     if ok and typeof(host)=="Instance" then uiHost=host end
 end
 local old=uiHost:FindFirstChild("SkillTreeBuildUI") or (uiHost~=playerGui and playerGui:FindFirstChild("SkillTreeBuildUI"))
-if old and old:GetAttribute("BuildVersion") == 17 then
+if old and old:GetAttribute("BuildVersion") == 18 then
     old.Enabled = true
     old.DisplayOrder=2147483647
     local window = old:FindFirstChild("Window")
@@ -217,7 +217,7 @@ local window = make("Frame", gui, {
     Position = UDim2.fromScale(0.5, 0.5), AnchorPoint = Vector2.new(0.5, 0.5),
     BackgroundColor3 = C.bg, BorderSizePixel = 0,
 })
-gui:SetAttribute("BuildVersion", 17)
+gui:SetAttribute("BuildVersion", 18)
 round(window, 18)
 make("UIStroke", window, {Thickness=1, Transparency=0.38, Color=C.accent})
 make("Frame", window, {Name="AccentLine", Position=UDim2.fromOffset(18, 0), Size=UDim2.new(1, -36, 0, 2), BackgroundColor3=C.accent, BorderSizePixel=0})
@@ -2325,7 +2325,7 @@ do
         if state~=Enum.TeleportState.Started and state~=Enum.TeleportState.InProgress then return end
         local queue=queue_on_teleport or queueonteleport or (type(syn)=="table" and syn.queue_on_teleport)
         if type(queue)~="function" then show("Auto execute unavailable: no teleport queue API.") return end
-        local success=pcall(queue,"if not game:IsLoaded() then game.Loaded:Wait() end; loadstring(game:HttpGet('https://raw.githubusercontent.com/aquapy1075-blip/animecardclashscript/main/SkillTreeUI.lua?v=17'))()")
+        local success=pcall(queue,"if not game:IsLoaded() then game.Loaded:Wait() end; loadstring(game:HttpGet('https://raw.githubusercontent.com/aquapy1075-blip/animecardclashscript/main/SkillTreeUI.lua?v=18'))()")
         queued=success show(success and "Script queued for the next server. Save Config to restore preferences." or "Teleport queue failed.")
     end) end
     if teleports and teleports.TeleportInitFailed then connections[#connections+1]=teleports.TeleportInitFailed:Connect(function(who,_,message)
@@ -2404,6 +2404,97 @@ do
     local tracked={}
     local connections={}
     local stopped=false
+    local peers,battleWindows={},{}
+    local baseline={}
+    local pending=false
+    local nativeMode
+    local wasHidden=false
+    local view
+    do
+        local module=RS:FindFirstChild("BattleView")
+        local loaded,value=pcall(function() return module and require(module) end)
+        if loaded and type(value)=="table" then view=value end
+    end
+    local function isBattleGui(object)
+        return object:IsA("ScreenGui") and (object.Name=="BattleViewGui" or object.Name=="BattlesDockGui" or object.Name=="RaidBossGui")
+    end
+    local function hasBattleWindow()
+        for object in pairs(battleWindows) do if object.Parent then return true end end
+        return false
+    end
+    local function captureBackground()
+        for _,object in ipairs(playerGui:GetChildren()) do
+            if object:IsA("ScreenGui") and not isBattleGui(object) and baseline[object]==nil then baseline[object]=object.Enabled end
+        end
+    end
+    local function restoreBackground()
+        if not manager.hideBattleUI then return end
+        for object,enabled in pairs(baseline) do
+            if enabled and object.Parent and object.Enabled==false and not (object.Name=="FightUIGui" and manager.hideBossSyncUI) then
+                local peer=peers[object]
+                if peer then peer.restored=true peer.writing=true end
+                object.Enabled=true
+                if peer then peer.writing=false end
+            end
+        end
+    end
+    local function hideNatively()
+        if not view or type(view.isOpen)~="function" or type(view.show)~="function" then return false end
+        local frame=playerGui:FindFirstChild("BattleViewGui")
+        local button=frame and frame:FindFirstChild("HideButton",true)
+        if not button then return false end
+        local mode
+        for _,candidate in ipairs({"Story","Roaming"}) do
+            local ok,open=pcall(view.isOpen,candidate)
+            if ok and open then mode=candidate break end
+        end
+        if not mode then return false end
+        if type(firesignal)=="function" then pcall(firesignal,button.Activated) end
+        local ok,open=pcall(view.isOpen,mode)
+        if ok and open and type(getconnections)=="function" then
+            local got,handlers=pcall(getconnections,button.Activated)
+            if got and type(handlers)=="table" then
+                for _,connection in ipairs(handlers) do
+                    if type(connection.Fire)=="function" then pcall(function() connection:Fire() end)
+                    elseif type(connection.Function)=="function" then pcall(connection.Function) end
+                    local checked,stillOpen=pcall(view.isOpen,mode)
+                    if checked and not stillOpen then break end
+                end
+            end
+        end
+        ok,open=pcall(view.isOpen,mode)
+        if ok and not open then nativeMode=mode return true end
+        return false
+    end
+    local function scheduleRestore()
+        if stopped or pending or not manager.hideBattleUI then return end
+        pending=true
+        local function finish()
+            pending=false
+            if stopped or not alive or not manager.hideBattleUI then return end
+            -- Run after native open() finishes wiring HideButton and hiding its peers.
+            hideNatively()
+            restoreBackground()
+        end
+        if type(task.defer)=="function" then task.defer(finish)
+        elseif type(task.delay)=="function" then task.delay(0,finish)
+        else pending=false restoreBackground() end
+    end
+    local function watchPeer(object)
+        if peers[object] or not object:IsA("ScreenGui") or isBattleGui(object) then return end
+        local peer={writing=false,restored=false} peers[object]=peer
+        if hasBattleWindow() and baseline[object]==nil then baseline[object]=object.Enabled end
+        peer.change=object:GetPropertyChangedSignal("Enabled"):Connect(function()
+            if stopped or peer.writing then return end
+            if manager.hideBattleUI and hasBattleWindow() and baseline[object]==true and object.Enabled==false and not (object.Name=="FightUIGui" and manager.hideBossSyncUI) then
+                peer.restored=true peer.writing=true object.Enabled=true peer.writing=false
+                scheduleRestore()
+            end
+        end)
+        peer.destroy=object.Destroying:Connect(function()
+            peer.change:Disconnect() peer.destroy:Disconnect() peers[object]=nil baseline[object]=nil
+        end)
+    end
     local ok,lighting=pcall(function() return game:GetService("Lighting") end)
     local function suppress(record)
         if stopped or record.changing or not record.object.Parent then return end
@@ -2416,7 +2507,12 @@ do
         record.changing=false
     end
     local function watch(object)
+        watchPeer(object)
         if tracked[object] then return end
+        if object:IsA("ScreenGui") and (object.Name=="BattleViewGui" or object.Name=="RaidBossGui") then
+            if not hasBattleWindow() then baseline={} captureBackground() end
+            battleWindows[object]=true
+        end
         local battleGui=object:IsA("ScreenGui") and (object.Name=="BattleViewGui" or object.Name=="BattlesDockGui" or object.Name=="RaidBossGui") and object:IsDescendantOf(playerGui)
         local battleBlur=object:IsA("BlurEffect") and (object.Name=="BattleViewBlur" or object.Name=="RaidBossBlur") and lighting and object:IsDescendantOf(lighting)
         if not battleGui and not battleBlur then return end
@@ -2430,9 +2526,10 @@ do
             else record.desired=object.Enabled end
         end)
         record.destroy=object.Destroying:Connect(function()
-            record.change:Disconnect() record.destroy:Disconnect() tracked[object]=nil
+            record.change:Disconnect() record.destroy:Disconnect() tracked[object]=nil battleWindows[object]=nil
         end)
         suppress(record)
+        if battleGui and object.Name~="BattlesDockGui" then scheduleRestore() end
     end
     function manager.refreshBattleVisibility()
         local b=manager.ui.hideBattleUI
@@ -2444,6 +2541,17 @@ do
         b:SetAttribute("ToggleState",manager.hideBattleUI)
         b.BackgroundColor3=manager.hideBattleUI and C.accent or C.line
         b.TextColor3=manager.hideBattleUI and C.accent or C.text
+        if manager.hideBattleUI then
+            if hasBattleWindow() then captureBackground() restoreBackground() scheduleRestore() end
+        elseif wasHidden then
+            if nativeMode and view then local mode=nativeMode nativeMode=nil pcall(view.show,mode) end
+            if hasBattleWindow() then
+                for object,peer in pairs(peers) do
+                    if peer.restored and object.Parent then peer.writing=true object.Enabled=false peer.writing=false peer.restored=false end
+                end
+            end
+        end
+        wasHidden=manager.hideBattleUI
         for _,record in pairs(tracked) do suppress(record) end
         -- Native BattleView hides other ScreenGuis, including executor UIs parented to PlayerGui.
         if manager.hideBattleUI and gui.Enabled==false then gui.Enabled=true end
@@ -2459,12 +2567,15 @@ do
     end)
     gui.Destroying:Connect(function()
         stopped=true
+        for _,peer in pairs(peers) do peer.change:Disconnect() peer.destroy:Disconnect() end
         for _,connection in ipairs(connections) do connection:Disconnect() end
         for object,record in pairs(tracked) do
             record.change:Disconnect() record.destroy:Disconnect()
             if object.Parent then object.Enabled=record.desired end
         end
-        tracked={}
+        if manager.hideBattleUI and hasBattleWindow() then restoreBackground() end
+        if nativeMode and view then local mode=nativeMode nativeMode=nil pcall(view.show,mode) end
+        peers={} tracked={}
     end)
 end
 
