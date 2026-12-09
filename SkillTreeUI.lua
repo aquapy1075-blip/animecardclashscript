@@ -11,7 +11,7 @@ local session = type(env.SkillTreeBuildSession)=="table" and env.SkillTreeBuildS
 session.profiles = type(session.profiles)=="table" and session.profiles or {}
 env.SkillTreeBuildSession = session
 local manager = {ui={}}
-local nav={page="Auto Boss",skill="Build",core=1,buttons={},subButtons={}}
+local nav={page="Auto Boss",skill="Build",misc="NPCs",core=1,buttons={},subButtons={},miscButtons={}}
 local selected=-3
 local navigate=function() end
 local layoutPages=function() end
@@ -24,9 +24,15 @@ local remember = function() end
 local player = Players.LocalPlayer
 assert(player, "Run SkillTreeUI on the client.")
 local playerGui = player:WaitForChild("PlayerGui")
-local old = playerGui:FindFirstChild("SkillTreeBuildUI")
-if old and old:GetAttribute("BuildVersion") == 5 then
+local uiHost=playerGui
+if type(gethui)=="function" then
+    local ok,host=pcall(gethui)
+    if ok and typeof(host)=="Instance" then uiHost=host end
+end
+local old=uiHost:FindFirstChild("SkillTreeBuildUI") or (uiHost~=playerGui and playerGui:FindFirstChild("SkillTreeBuildUI"))
+if old and old:GetAttribute("BuildVersion") == 6 then
     old.Enabled = true
+    old.DisplayOrder=2147483647
     local window = old:FindFirstChild("Window")
     local restore = old:FindFirstChild("Restore")
     if window then window.Visible = true end
@@ -137,16 +143,52 @@ local function button(parent, value, pos, size, color)
     return b
 end
 
-local gui = make("ScreenGui", playerGui, {
-    Name = "SkillTreeBuildUI", ResetOnSpawn = false, DisplayOrder = 9900, IgnoreGuiInset = true,
+local gui = make("ScreenGui", uiHost, {
+    Name = "SkillTreeBuildUI", ResetOnSpawn = false, DisplayOrder = 2147483647, IgnoreGuiInset = true,
     ZIndexBehavior = Enum.ZIndexBehavior.Sibling,
 })
+-- Own GUI only: keep it above game ScreenGuis without editing their properties.
+do
+    local TOP=2147483647
+    local stopped=false
+    local listeners,peerListeners={},{}
+    local raisedFor=setmetatable({},{__mode="k"})
+    local function raise(peer)
+        if stopped or not gui.Parent then return end
+        if gui.DisplayOrder~=TOP then gui.DisplayOrder=TOP end
+        if peer and peer~=gui and peer.DisplayOrder>=TOP and not raisedFor[peer] then
+            raisedFor[peer]=true
+            -- Resolve a tie once per peer, preserving the existing UI state.
+            local parent=gui.Parent
+            gui.Parent=nil gui.Parent=parent
+        end
+    end
+    local function watch(peer)
+        if stopped or peer==gui or not peer:IsA("ScreenGui") or peerListeners[peer] then return end
+        peerListeners[peer]=peer:GetPropertyChangedSignal("DisplayOrder"):Connect(function() raise(peer) end)
+        raise(peer)
+    end
+    local roots={uiHost}
+    if uiHost~=playerGui then roots[#roots+1]=playerGui end
+    for _,root in ipairs(roots) do
+        for _,peer in ipairs(root:GetDescendants()) do watch(peer) end
+        listeners[#listeners+1]=root.DescendantAdded:Connect(watch)
+    end
+    listeners[#listeners+1]=gui:GetPropertyChangedSignal("DisplayOrder"):Connect(function() raise() end)
+    gui.Destroying:Connect(function()
+        stopped=true
+        for _,connection in ipairs(listeners) do connection:Disconnect() end
+        for _,connection in pairs(peerListeners) do connection:Disconnect() end
+    end)
+    raise()
+end
+
 local window = make("Frame", gui, {
     Name = "Window", Size = UDim2.fromOffset(805, 565),
     Position = UDim2.fromScale(0.5, 0.5), AnchorPoint = Vector2.new(0.5, 0.5),
     BackgroundColor3 = C.bg, BorderSizePixel = 0,
 })
-gui:SetAttribute("BuildVersion", 5)
+gui:SetAttribute("BuildVersion", 6)
 round(window, 18)
 make("UIStroke", window, {Thickness=1, Transparency=0.38, Color=C.accent})
 make("Frame", window, {Name="AccentLine", Position=UDim2.fromOffset(18, 0), Size=UDim2.new(1, -36, 0, 2), BackgroundColor3=C.accent, BorderSizePixel=0})
@@ -348,7 +390,10 @@ actions(configPane, {{"SET AUTO LOAD",function() manager.setAutoProfile() end}, 
 manager.ui.storage=text(panelRow(configPane,56),"",UDim2.fromOffset(10,0),UDim2.new(1,-20,1,0),13)
 panelLabel(configPane, "Profiles include builds, boss choices and appearance.")
 
-local miscPane=scrollPage("Misc")
+local miscRoot=make("Frame",body,{Name="Misc",Size=UDim2.fromScale(1,1),BackgroundTransparency=1,Visible=false})
+local miscTabs=make("Frame",miscRoot,{Name="MiscSections",Size=UDim2.new(1,0,0,40),BackgroundTransparency=1})
+local miscPane=scrollPage("NPCServices",miscRoot)
+miscPane.Position=UDim2.fromOffset(0,44) miscPane.Size=UDim2.new(1,0,1,-44)
 panelLabel(miscPane,"TELEPORT / NPC SERVICES")
 manager.ui.npcStatus=text(panelRow(miscPane,46),"Click Refresh to find NPC services.",UDim2.fromOffset(10,0),UDim2.new(1,-20,1,0),13)
 do
@@ -359,6 +404,24 @@ do
     manager.ui.npcSearch:GetPropertyChangedSignal("Text"):Connect(function() manager.refreshNpcs() end)
 end
 manager.ui.npcList=listHost(miscPane)
+
+local coinPane=scrollPage("HiddenCoins",miscRoot)
+coinPane.Position=UDim2.fromOffset(0,44) coinPane.Size=UDim2.new(1,0,1,-44)
+panelLabel(coinPane,"HIDDEN COINS")
+manager.ui.coinStatus=text(panelRow(coinPane,54),"Teleport to a coin, then use its prompt.",UDim2.fromOffset(10,0),UDim2.new(1,-20,1,0),13)
+manager.ui.coinRows={}
+for index=1,3 do
+    local coinName="Coin"..index
+    local row=panelRow(coinPane,58)
+    text(row,"Hidden Coin "..index,UDim2.fromOffset(10,2),UDim2.new(1,-120,0,28),14).Font=Enum.Font.BuilderSansBold
+    local hint=text(row,"Saved map location",UDim2.fromOffset(10,30),UDim2.new(1,-120,0,20),11)
+    hint.TextColor3=C.muted
+    local b=button(row,"TELEPORT",UDim2.new(1,-108,0,13),UDim2.fromOffset(98,32))
+    b.Name="TeleportCoin_"..coinName
+    b.Activated:Connect(function() manager.teleportCoin(coinName) end)
+    manager.ui.coinRows[coinName]={hint=hint}
+end
+panelLabel(coinPane,"Completion reward shown in Profile: +2 Luck.")
 
 local bossPane=scrollPage("AutoBoss")
 panelLabel(bossPane,"AUTO BOSS")
@@ -377,14 +440,14 @@ for _,name in ipairs({"Galactic Tyrant","War Sovereign","Lightning God","Illusio
     local choose=button(row,"Difficulty",UDim2.new(.43,4,0,38),UDim2.new(.57,-14,0,30))
     choose.Name="BossDifficulty_"..name
     choose.Activated:Connect(function()
-        manager.openChoice("Difficulty / "..target,manager.bossDifficulties,boss.config[target].difficulty,function(value)
+        manager.openChoice("Max difficulty / "..target,manager.bossDifficulties,boss.config[target].difficulty,function(value)
             manager.editBoss(target,nil,value)
         end,choose)
     end)
     toggle.Activated:Connect(function() manager.editBoss(target,not boss.config[target].enabled,nil) end)
     manager.ui.bossRows[name]={toggle=toggle,timer=timer,choose=choose}
 end
-panelLabel(bossPane,"One difficulty per boss. Losses retry automatically.")
+panelLabel(bossPane,"Easy to selected max. Win to advance; lose to retry.")
 
 local state, tabButtons = {}, {}
 
@@ -399,29 +462,38 @@ for index, core in ipairs(data.CORES) do
 end
 
 local newBossController=(function()
--- Event-driven controller. Server NPCCooldown is authoritative for each boss.
+-- Event-driven Easy-to-cap ladders. A result is required before advancing.
 return function(io)
-    local app={running=false,active=nil,external=nil,cursor=1,cooldowns={},retryAt={},wins=0,losses=0,status="Stopped.",priority=nil}
+    local app={running=false,active=nil,external=nil,cursor=1,cooldowns={},tierCooldowns={},retryAt={},resultGrace={},progress={},lastResult={},wins=0,losses=0,status="Stopped.",priority=nil}
     app.names={"Galactic Tyrant","War Sovereign","Lightning God","Illusion King"}
     app.difficulties=io.difficulties or {
         {Id="Easy",Label="Sealed (Easy)"},{Id="Normal",Label="Gold (Normal)"},
         {Id="Hard",Label="Prismatic (Hard)"},{Id="Extreme",Label="Stellar (Extreme)"},
         {Id="Nightmare",Label="Paragon (Nightmare)"},{Id="Death",Label="Zenith (Death)"},
     }
-    local allowed={}
-    for _,item in ipairs(app.difficulties) do allowed[item.Id]=true end
-    app.config={}
+    local rank,aliases={},{}
+    for index,item in ipairs(app.difficulties) do
+        rank[item.Id]=index aliases[item.Id]=item.Id
+        local alias=type(item.Label)=="string" and item.Label:match("^(.-)%s*%(")
+        if alias then aliases[(alias:gsub("%s+$",""))]=item.Id end
+    end
     local defaults={"Extreme","Normal","Normal","Easy"}
-    for i,value in ipairs(defaults) do if not allowed[value] then defaults[i]=app.difficulties[1].Id end end
-    for i,name in ipairs(app.names) do app.config[name]={enabled=false,difficulty=defaults[i]} end
+    for i,value in ipairs(defaults) do if not rank[value] then defaults[i]=app.difficulties[1].Id end end
+    app.config={}
+    for i,name in ipairs(app.names) do app.config[name]={enabled=false,difficulty=defaults[i]} app.progress[name]=1 end
     local function finite(n) return type(n)=="number" and n==n and math.abs(n)<math.huge end
-    local function validDifficulty(value)
-        return type(value)=="string" and allowed[value]==true
+    local function validDifficulty(value) return type(value)=="string" and rank[value]~=nil end
+    function app:nextDifficulty(name)
+        local item=self.config[name]
+        if not item then return nil end
+        local index=math.min(self.progress[name] or 1,rank[item.difficulty] or 1)
+        return self.difficulties[index].Id
     end
     function app:exportConfig()
         local out={}
         for _,name in ipairs(self.names) do
             local item=self.config[name]
+            -- Existing profile field now means maximum difficulty.
             out[name]={enabled=item.enabled,difficulty=item.difficulty}
         end
         return out
@@ -432,30 +504,57 @@ return function(io)
             local item=type(raw)=="table" and raw[name]
             item=type(item)=="table" and item or {}
             self.config[name]={enabled=item.enabled==true,difficulty=validDifficulty(item.difficulty) and item.difficulty or defaults[i]}
+            self.progress[name]=1
         end
+        self.retryAt={} self.resultGrace={} self.lastResult={} self.priority=nil
         return true
     end
     function app:setConfig(name,enabled,difficulty)
         if self.running or self.active then self.status="Stop Auto Boss and finish the battle first." return false end
-        if not self.config[name] or not validDifficulty(difficulty) then self.status="Enter a valid difficulty." return false end
+        if not self.config[name] or not validDifficulty(difficulty) then self.status="Choose a valid maximum difficulty." return false end
+        local previous=self.config[name]
+        if previous.difficulty~=difficulty or previous.enabled~=(enabled==true) then
+            self.progress[name]=1 self.retryAt[name]=nil self.resultGrace[name]=nil
+            if self.priority==name then self.priority=nil end
+        end
         self.config[name]={enabled=enabled==true,difficulty=difficulty}
         return true
     end
-    function app:remaining(name)
-        local untilTime=self.cooldowns[name]
-        if untilTime==nil then return nil end
-        return math.max(0,untilTime-io.clock())
+    function app:remaining(name,difficulty)
+        difficulty=difficulty or self:nextDifficulty(name)
+        local general=self.cooldowns[name]
+        local specific=self.tierCooldowns[name] and self.tierCooldowns[name][difficulty]
+        if general==nil and specific==nil then return nil end
+        return math.max(0,(general or 0)-io.clock(),(specific or 0)-io.clock())
     end
-    function app:onCooldown(name,seconds)
+    function app:hasKnownCooldown(name)
+        return self.cooldowns[name]~=nil or self.tierCooldowns[name]~=nil
+    end
+    function app:onCooldown(name,seconds,difficulty,bossOnly)
         if not self.config[name] or not finite(seconds) or seconds<0 then return end
-        self.cooldowns[name]=io.clock()+seconds
+        local now=io.clock()
+        if self.external and self.external.name==name and not validDifficulty(difficulty) then bossOnly=true end
+        if not bossOnly and not validDifficulty(difficulty) then
+            local pending=self.active
+            local recent=self.lastResult[name]
+            if pending and pending.name==name and pending.phase~="syncing" then difficulty=pending.difficulty
+            elseif recent and now-recent.at<=5 then difficulty=recent.difficulty
+            else difficulty=nil end
+        end
+        if not bossOnly and validDifficulty(difficulty) then
+            self.tierCooldowns[name]=self.tierCooldowns[name] or {}
+            self.tierCooldowns[name][difficulty]=now+seconds
+        else
+            -- Unattributed events / existing NPC billboards remain boss-wide guards.
+            self.cooldowns[name]=now+seconds
+        end
     end
     function app:start()
         local any=false
         for _,item in pairs(self.config) do if item.enabled then any=true break end end
         if not any then self.status="Select a boss first." return false end
         self.running=true
-        self.status=self.active and "Waiting for the current battle." or "Checking bosses."
+        self.status=self.active and "Waiting for the current battle." or "Checking boss ladders."
         return true
     end
     function app:stop()
@@ -469,11 +568,11 @@ return function(io)
         if not name and type(packet.EnemyTeam)=="table" and type(packet.EnemyTeam[1])=="table" then name=packet.EnemyTeam[1].BaseName end
         local phase=packet.Phase
         local pending=self.active
-        local matches=pending and name==pending.name and (packet.Difficulty==nil or packet.Difficulty==pending.difficulty)
+        local incomingDifficulty=aliases[packet.Difficulty] or packet.Difficulty
+        local matches=pending and name==pending.name and (packet.Difficulty==nil or incomingDifficulty==pending.difficulty)
         if phase=="error" then
-            -- Only attribute unnamed errors while our one start request is pending.
             if pending and pending.phase=="starting" and (matches or name==nil) then
-                self.retryAt[pending.name]=io.clock()+15
+                self.retryAt[pending.name]=io.clock()+15 self.resultGrace[pending.name]=nil
                 self.status="Battle rejected: "..tostring(packet.Message or "check the game panel")
                 self.active=nil
             end
@@ -482,26 +581,29 @@ return function(io)
         if not matches or pending.phase=="syncing" then
             if phase=="ended" then
                 if self.external and self.external.name==name then self.external=nil end
-            elseif type(name)=="string" then
-                self.external={name=name,lastSeen=io.clock()}
-            end
+            elseif type(name)=="string" then self.external={name=name,lastSeen=io.clock()} end
             return
         end
         if phase=="ended" then
             self.active=nil
+            self.lastResult[name]={difficulty=pending.difficulty,at=io.clock()}
             if packet.Winner=="player" then
                 self.wins=self.wins+1
-                self.retryAt[name]=io.clock()+3 -- allow the cooldown event to arrive
-                self.priority=nil
-                self.status="Won: "..name..". Checking cooldowns."
+                local index=rank[pending.difficulty]
+                if index<(rank[self.config[name].difficulty] or 1) then
+                    self.progress[name]=index+1 self.priority=name
+                    self.status="Won "..name.." / "..pending.difficulty..". Next: "..self:nextDifficulty(name)
+                else
+                    self.progress[name]=1 self.priority=nil
+                    self.status="Ladder complete: "..name..". Next round starts at Easy."
+                end
+                self.retryAt[name]=io.clock()+1 self.resultGrace[name]=io.clock()+1
             elseif type(packet.Winner)=="string" and packet.Winner~="" then
-                self.losses=self.losses+1
-                self.retryAt[name]=io.clock()+2
-                self.priority=name
-                self.status="Lost: "..name..". Retry queued."
+                self.losses=self.losses+1 self.priority=name
+                self.retryAt[name]=io.clock()+2 self.resultGrace[name]=io.clock()+2
+                self.status="Lost "..name.." / "..pending.difficulty..". Retry queued."
             else
-                self.running=false
-                self.status="Result missing. Check the battle before restarting."
+                self.running=false self.status="Result missing. Check the battle before restarting."
             end
         else
             pending.phase="fighting" pending.lastSeen=io.clock()
@@ -511,26 +613,16 @@ return function(io)
     function app:tick()
         if not self.running then return end
         local now=io.clock()
-        if self.external then
-            self.status="Waiting for the manual battle to end."
-            return
-        end
+        if self.external then self.status="Waiting for the manual battle to end." return end
         local active=self.active
         if active then
             if active.phase=="syncing" and now>=active.at+1 then
-                local cd=self:remaining(active.name)
-                if cd and cd>0 then
-                    self.active=nil self.status="Cooldown: "..active.name
-                    return
-                end
+                local cd=self:remaining(active.name,active.difficulty)
+                if cd and cd>0 then self.active=nil self.status="Cooldown: "..active.name.." / "..active.difficulty return end
                 active.phase="starting" active.at=now active.lastSeen=now
                 self.status="Starting "..active.name.." / "..active.difficulty
                 local ok,err=pcall(io.start,active.name,active.difficulty)
-                if not ok then
-                    self.running=false
-                    -- Delivery may have succeeded: retain the lock until a result arrives.
-                    self.status="Start request uncertain: "..tostring(err)
-                end
+                if not ok then self.running=false self.status="Start request uncertain: "..tostring(err) end
             elseif active.phase=="starting" and now>=active.at+15 then
                 self.running=false self.status="No start response. Check the current battle, then restart."
             elseif active.phase=="fighting" and now>=active.lastSeen+180 then
@@ -539,12 +631,18 @@ return function(io)
             return
         end
         local function available(name)
-            local config=self.config[name]
             local cd=self:remaining(name)
-            return config.enabled and (not cd or cd<=0) and now>=(self.retryAt[name] or 0)
+            return self.config[name].enabled and (not cd or cd<=0) and now>=(self.retryAt[name] or 0)
         end
         local pick
-        if self.priority and available(self.priority) then pick=self.priority end
+        if self.priority and self.config[self.priority].enabled then
+            local cd=self:remaining(self.priority)
+            if (not cd or cd<=0) and now<(self.resultGrace[self.priority] or 0) then
+                self.status="Preparing "..self.priority.." / "..self:nextDifficulty(self.priority)
+                return
+            end
+            if available(self.priority) then pick=self.priority end
+        end
         if not pick then
             for offset=0,#self.names-1 do
                 local index=(self.cursor+offset-1)%#self.names+1
@@ -552,8 +650,8 @@ return function(io)
             end
         end
         if not pick then self.status="Waiting for cooldowns." return end
-        self.active={name=pick,difficulty=self.config[pick].difficulty,phase="syncing",at=now}
-        self.status="Syncing "..pick
+        self.active={name=pick,difficulty=self:nextDifficulty(pick),phase="syncing",at=now}
+        self.status="Syncing "..pick.." / "..self.active.difficulty
         local ok,err=pcall(io.sync,pick)
         if not ok then self.active=nil self.running=false self.status="Sync failed: "..tostring(err) end
     end
@@ -588,13 +686,13 @@ do
             row.toggle.TextColor3=config.enabled and C.accent or C.muted
             local label=config.difficulty
             for _,choice in ipairs(manager.bossDifficulties) do if choice.Id==config.difficulty then label=choice.Label break end end
-            row.choose.Text=label.."  v"
+            row.choose.Text="Up to "..label.."  v"
             local remaining=boss:remaining(name)
             local description=remaining==nil and "Not synced" or remaining>0 and ("Cooldown: "..math.ceil(remaining).."s") or "Ready"
             if boss.active and boss.active.name==name then
                 description=({syncing="Syncing",starting="Starting",fighting="In battle"})[boss.active.phase] or "Waiting"
             end
-            row.timer.Text=description
+            row.timer.Text="Next: "..boss:nextDifficulty(name).."\n"..description
             row.timer.TextColor3=remaining and remaining>0 and C.gold or C.muted
             row.choose.BackgroundColor3=C.field
             row.choose.TextColor3=C.text
@@ -617,7 +715,7 @@ do
             local label=timer and timer:FindFirstChild("TextLabel")
             if label and label:IsA("TextLabel") then
                 local seconds=tonumber(label.Text:match("^%s*(%d+)%s*s%s*$"))
-                if seconds and seconds>0 then boss:onCooldown(name,seconds) end
+                if seconds and seconds>0 and not boss:hasKnownCooldown(name) then boss:onCooldown(name,seconds,nil,true) end
             end
         end
     end
@@ -642,9 +740,9 @@ do
         generation=generation+1 boss:stop() refreshBoss()
     end
     if ports.NPCCooldown then
-        signalConnections[#signalConnections+1]=ports.NPCCooldown.OnClientEvent:Connect(function(name,seconds)
+        signalConnections[#signalConnections+1]=ports.NPCCooldown.OnClientEvent:Connect(function(name,seconds,difficulty)
             if not alive then return end
-            boss:onCooldown(name,seconds) refreshBoss()
+            boss:onCooldown(name,seconds,difficulty) refreshBoss()
         end)
     end
     if ports.BattleUpdate then
@@ -791,15 +889,13 @@ manager.npcCatalog={
 }
 do
     local ok,collection=pcall(function() return game:GetService("CollectionService") end)
-    local npcApp=newServiceTeleporter({root=workspace,player=player,players=Players,collection=ok and collection or nil,catalog=manager.npcCatalog,
-        blocked=function() return busy or boss.running or boss.active~=nil end,
-        move=function(point,target)
+    manager.moveToPoint=function(point,target)
             local character=player.Character
             local root=character and (character:FindFirstChild("HumanoidRootPart") or character.PrimaryPart)
             assert(character and root,"Character not ready")
             local direction=Vector3.new(0,0,1)
             if target then
-                local look=target:GetPivot().LookVector
+                local look=(target:IsA("Model") and target:GetPivot() or target.CFrame).LookVector
                 local flat=Vector3.new(look.X,0,look.Z)
                 if flat.Magnitude>.01 then direction=flat.Unit end
             end
@@ -808,7 +904,10 @@ do
             root.AssemblyLinearVelocity=Vector3.new(0,0,0)
             root.AssemblyAngularVelocity=Vector3.new(0,0,0)
             character:PivotTo(CFrame.lookAt(destination,Vector3.new(origin.X,destination.Y,origin.Z)))
-        end})
+    end
+    local npcApp=newServiceTeleporter({root=workspace,player=player,players=Players,collection=ok and collection or nil,catalog=manager.npcCatalog,
+        blocked=function() return busy or boss.running or boss.active~=nil end,
+        move=manager.moveToPoint})
     manager.refreshNpcs=function()
         if not alive then return end
         manager.ui.npcStatus.Text=npcApp.status
@@ -839,6 +938,52 @@ do
         manager.miscScanned=true
         manager.refreshNpcs()
     end
+end
+
+manager.coinCatalog={
+    {Name="Coin1",Position={-352.388,1.963,36.871},Path={"EE's","Coin1"}},
+    {Name="Coin2",Position={119.683,11.052,128.913},Path={"EE's","Coin2"}},
+    {Name="Coin3",Position={88.181,10.468,-41.677},Path={"EE's","Coin3"}},
+}
+do
+    local function liveCoin(item)
+        local current=workspace
+        for _,name in ipairs(item.Path) do current=current and current:FindFirstChild(name) end
+        return current
+    end
+    local function completed()
+        local ok,value=pcall(function() return HttpService:JSONDecode(player:GetAttribute("EasterEggs") or "") end)
+        return ok and type(value)=="table" and value.Coins==true
+    end
+    manager.refreshCoins=function()
+        if not alive then return end
+        manager.ui.coinStatus.Text=completed() and "Hidden Coins complete (+2 Luck)." or "Teleport to a coin, then use its prompt."
+        for _,item in ipairs(manager.coinCatalog) do
+            local target=liveCoin(item)
+            manager.ui.coinRows[item.Name].hint.Text=target and "Live coin location" or "Saved map location"
+        end
+    end
+    manager.teleportCoin=function(name)
+        if busy or boss.running or boss.active then manager.ui.coinStatus.Text="Stop active runs before teleporting." return end
+        local item
+        for _,entry in ipairs(manager.coinCatalog) do if entry.Name==name then item=entry break end end
+        if not item then return end
+        local target=liveCoin(item)
+        local point=item.Position
+        if target then
+            local ok,position=pcall(function()
+                local p=target:IsA("Model") and target:GetPivot().Position or target.Position
+                return {p.X,p.Y,p.Z}
+            end)
+            if ok then point=position else target=nil end
+        end
+        local ok,err=pcall(manager.moveToPoint,point,target)
+        manager.ui.coinStatus.Text=ok and ("Teleported to "..name..". Use its prompt to collect.") or ("Teleport failed: "..tostring(err))
+    end
+    local connection=player:GetAttributeChangedSignal("EasterEggs"):Connect(function()
+        if alive and coinPane.Visible then manager.refreshCoins() end
+    end)
+    gui.Destroying:Connect(function() connection:Disconnect() end)
 end
 
 -- Loadouts keep independent builds. Profiles also include appearance/geometry.
@@ -1156,13 +1301,19 @@ local function updateSummary()
         b.BackgroundColor3=nav.skill==name and C.selected or C.field
         b.TextColor3=nav.skill==name and C.accent or C.muted
     end
+    for name,b in pairs(nav.miscButtons) do
+        b.BackgroundColor3=nav.misc==name and C.selected or C.field
+        b.TextColor3=nav.misc==name and C.accent or C.muted
+    end
 end
 
 render = function()
     selected=nav.page=="Auto Boss" and -3 or nav.page=="Misc" and -4 or nav.page=="Config" and -2 or nav.page=="Settings" and 0 or nav.skill=="Loadouts" and -1 or nav.core
     local isSkill=nav.page=="Skill Tree"
     local isBuild=isSkill and nav.skill=="Build"
-    miscPane.Visible=nav.page=="Misc"
+    miscRoot.Visible=nav.page=="Misc"
+    miscPane.Visible=nav.page=="Misc" and nav.misc=="NPCs"
+    coinPane.Visible=nav.page=="Misc" and nav.misc=="Hidden Coins"
     bossPane.Visible=nav.page=="Auto Boss"
     configPane.Visible=nav.page=="Config"
     appearancePane.Visible=nav.page=="Settings"
@@ -1178,9 +1329,10 @@ render = function()
     remember()
     refreshManagers()
     refreshBoss()
-    if nav.page=="Misc" and not manager.miscScanned then manager.scanNpcs() end
+    if nav.page=="Misc" and nav.misc=="NPCs" and not manager.miscScanned then manager.scanNpcs() end
+    if nav.page=="Misc" and nav.misc=="Hidden Coins" then manager.refreshCoins() end
     activeLoadout.Text="Loadout: "..manager.active
-    footer.Text=nav.page..(isSkill and (" / "..nav.skill.." / "..manager.active) or "").."  |  Right Shift: show/hide"
+    footer.Text=nav.page..(isSkill and (" / "..nav.skill.." / "..manager.active) or nav.page=="Misc" and (" / "..nav.misc) or "").."  |  Right Shift: show/hide"
     if not isBuild then return end
     for _, child in ipairs(paths:GetChildren()) do
         if child:IsA("Frame") then child:Destroy() end
@@ -1277,6 +1429,12 @@ for index,name in ipairs({"Build","Loadouts"}) do
     b.Name="SkillNav_"..name
     nav.subButtons[name]=b
     b.Activated:Connect(function() nav.page="Skill Tree" nav.skill=section render() end)
+end
+for index,name in ipairs({"NPCs","Hidden Coins"}) do
+    local section=name
+    local b=button(miscTabs,name,UDim2.fromOffset(10+(index-1)*132,4),UDim2.fromOffset(124,30))
+    b.Name="MiscNav_"..name nav.miscButtons[name]=b
+    b.Activated:Connect(function() nav.page="Misc" nav.misc=section render() end)
 end
 navigate=function(page)
     if not nav.buttons[page] then return end
