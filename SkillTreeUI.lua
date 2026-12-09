@@ -10,7 +10,7 @@ local env = getgenv and getgenv() or _G
 local session = type(env.SkillTreeBuildSession)=="table" and env.SkillTreeBuildSession or {}
 session.profiles = type(session.profiles)=="table" and session.profiles or {}
 env.SkillTreeBuildSession = session
-local manager = {ui={},hideBattleUI=false,serverOptions={["Anti-AFK"]=false,["Auto Execute After Hop"]=false,["Auto Reconnect"]=false}}
+local manager = {ui={},hideBossSyncUI=false,serverOptions={["Anti-AFK"]=false,["Auto Execute After Hop"]=false,["Auto Reconnect"]=false}}
 local nav={page="Auto Boss",skill="Build",misc="NPCs",core=1,buttons={},subButtons={},miscButtons={}}
 local selected=-3
 local navigate=function() end
@@ -30,7 +30,7 @@ if type(gethui)=="function" then
     if ok and typeof(host)=="Instance" then uiHost=host end
 end
 local old=uiHost:FindFirstChild("SkillTreeBuildUI") or (uiHost~=playerGui and playerGui:FindFirstChild("SkillTreeBuildUI"))
-if old and old:GetAttribute("BuildVersion") == 12 then
+if old and old:GetAttribute("BuildVersion") == 13 then
     old.Enabled = true
     old.DisplayOrder=2147483647
     local window = old:FindFirstChild("Window")
@@ -100,18 +100,18 @@ manager.bossCatalog={
 }
 
 local themes={
-    Midnight={bg='071522',side='091D2B',panel='0C2634',row='102F3E',text='EAFBFF',muted='88A8B8',accent='42DDEB',line='2D6274',selected='104B59',selectedText='D8FFFF',mint='53E1B0',gold='FFD47A',rose='FFA4BE',violet='C1AAFF'},
-    Ocean={bg='08182B',side='0B2036',panel='0E2B42',row='12364D',text='EAF8FF',muted='8DADC6',accent='65C9FF',line='315A7A',selected='17465F',selectedText='DEF6FF',mint='53E1B0',gold='FFD47A',rose='FFA4BE',violet='C1AAFF'},
-    Emerald={bg='071C23',side='09252D',panel='0B3036',row='103B3F',text='EAFFF8',muted='8AB7AE',accent='35DCB2',line='2C6663',selected='104F4A',selectedText='D5FFF1',mint='68E9B6',gold='FFD47A',rose='FFA4BE',violet='C1AAFF'},
-    Violet={bg='151224',side='1D1931',panel='26203D',row='30294A',text='F5EFFF',muted='AAA0C4',accent='B49CFF',line='574B7C',selected='443364',selectedText='F4EAFF',mint='68E9B6',gold='FFD47A',rose='FFA4BE',violet='CBB5FF'},
-    Rose={bg='211421',side='2B1C2B',panel='352236',row='402B42',text='FFF0F7',muted='BEA0B4',accent='F19EC3',line='735068',selected='58364F',selectedText='FFF0F8',mint='68E9B6',gold='FFD47A',rose='FFB3CC',violet='CBB5FF'},
+    Midnight={bg='0D111B',side='121927',panel='192333',row='2B3A50',text='F4F8FF',muted='B8C7DD',accent='7DD3FC',line='536D8D',selected='244F7D',selectedText='FFFFFF',mint='53E1B0',gold='FFD47A',rose='FFA4BE',violet='C1AAFF'},
+    Ocean={bg='08182B',side='0B2036',panel='0E2B42',row='12364D',text='EAF8FF',muted='B8CEE2',accent='65C9FF',line='315A7A',selected='17465F',selectedText='DEF6FF',mint='53E1B0',gold='FFD47A',rose='FFA4BE',violet='C1AAFF'},
+    Emerald={bg='071C23',side='09252D',panel='0B3036',row='103B3F',text='EAFFF8',muted='B2D6CC',accent='35DCB2',line='2C6663',selected='104F4A',selectedText='D5FFF1',mint='68E9B6',gold='FFD47A',rose='FFA4BE',violet='C1AAFF'},
+    Violet={bg='151224',side='1D1931',panel='26203D',row='30294A',text='F5EFFF',muted='C6BCDD',accent='B49CFF',line='574B7C',selected='443364',selectedText='F4EAFF',mint='68E9B6',gold='FFD47A',rose='FFA4BE',violet='CBB5FF'},
+    Rose={bg='211421',side='2B1C2B',panel='352236',row='402B42',text='FFF0F7',muted='DFC0D3',accent='F19EC3',line='735068',selected='58364F',selectedText='FFF0F8',mint='68E9B6',gold='FFD47A',rose='FFB3CC',violet='CBB5FF'},
     Light={bg='EDF5F7',side='E4EFF2',panel='F9FDFF',row='DDECF0',text='17333E',muted='526F7A',accent='0B7B8D',line='A3C4CE',selected='C9E8EA',selectedText='14566A',mint='197C61',gold='8D650B',rose='A74570',violet='7753A7'},
 }
 local function rgb(hex)
     return Color3.fromRGB(tonumber(hex:sub(1, 2), 16), tonumber(hex:sub(3, 4), 16), tonumber(hex:sub(5, 6), 16))
 end
 local C, themeName, opacity = {}, "Midnight", 15
-local roles = {bg="bg", side="side", panel="panel", field="row", text="text", muted="muted", accent="accent", selected="selected", green="mint", red="rose", gold="gold"}
+local roles = {bg="bg", side="side", panel="panel", field="row", text="text", muted="muted", accent="accent", selected="selected", line="line", selectedText="selectedText", green="mint", red="rose", gold="gold"}
 for key, role in pairs(roles) do C[key] = rgb(themes.Midnight[role]) end
 local styled, surfaces = setmetatable({}, {__mode="k"}), setmetatable({}, {__mode="k"})
 local refreshAppearance = function() end
@@ -135,7 +135,7 @@ local function make(className, parent, properties)
         local base = obj.BackgroundTransparency
         if base < 1 then
             surfaces[obj] = base
-            obj.BackgroundTransparency = base + (1 - base) * opacity / 100 * 0.3
+            obj.BackgroundTransparency = base + (1 - base) * opacity / 100 * (obj.Name=="Window" and .3 or 0)
         end
     end
     return obj
@@ -146,7 +146,7 @@ local function applyAppearance()
         if obj.Parent then for key, role in pairs(properties) do obj[key] = C[role] end end
     end
     for obj, base in pairs(surfaces) do
-        if obj.Parent then obj.BackgroundTransparency = base + (1 - base) * opacity / 100 * 0.3 end
+        if obj.Parent then obj.BackgroundTransparency = base + (1 - base) * opacity / 100 * (obj.Name=="Window" and .3 or 0) end
     end
     refreshAppearance()
 end
@@ -168,7 +168,7 @@ local function button(parent, value, pos, size, color)
         BorderSizePixel = 0, AutoButtonColor = true,
     })
     round(b)
-    make("UIStroke", b, {Name="ButtonOutline", Thickness=1, Transparency=0.74, Color=C.accent})
+    make("UIStroke", b, {Name="ButtonOutline", Thickness=1, Transparency=0.42, Color=C.line})
     return b
 end
 
@@ -217,7 +217,7 @@ local window = make("Frame", gui, {
     Position = UDim2.fromScale(0.5, 0.5), AnchorPoint = Vector2.new(0.5, 0.5),
     BackgroundColor3 = C.bg, BorderSizePixel = 0,
 })
-gui:SetAttribute("BuildVersion", 12)
+gui:SetAttribute("BuildVersion", 13)
 round(window, 18)
 make("UIStroke", window, {Thickness=1, Transparency=0.38, Color=C.accent})
 make("Frame", window, {Name="AccentLine", Position=UDim2.fromOffset(18, 0), Size=UDim2.new(1, -36, 0, 2), BackgroundColor3=C.accent, BorderSizePixel=0})
@@ -305,15 +305,19 @@ local function scrollPage(name,parent)
     return page
 end
 local function panelRow(page, height)
-    local row = make("Frame", page, {Size=UDim2.new(1, -4, 0, height or 44), BackgroundColor3=C.field, BorderSizePixel=0})
+    local row = make("Frame", page, {Size=UDim2.new(1, -4, 0, height or 44), BackgroundColor3=C.panel, BorderSizePixel=0})
+    make("UIStroke",row,{Name="RowOutline",Thickness=1,Transparency=.62,Color=C.line})
     row.LayoutOrder = #page:GetChildren()
     round(row)
     return row
 end
 local function panelLabel(page, caption)
-    local row = panelRow(page, 28)
-    text(row, caption, UDim2.fromOffset(10, 0), UDim2.new(1, -20, 1, 0), 14).Font = Enum.Font.BuilderSansBold
+    local row=make("Frame",page,{Size=UDim2.new(1,-4,0,26),BackgroundTransparency=1})
+    row.LayoutOrder=#page:GetChildren()
+    local label=text(row,caption,UDim2.fromOffset(2,0),UDim2.new(1,-4,1,0),13)
+    label.Font=Enum.Font.BuilderSansBold label.TextColor3=C.accent styled[label].TextColor3="accent"
 end
+
 local function field(parent, name, value, position, size)
     local box = make("TextBox", parent, {Name=name, Text=value, ClearTextOnFocus=false,
         Position=position, Size=size, Font=Enum.Font.BuilderSans, TextSize=13,
@@ -341,13 +345,16 @@ local appearancePane = scrollPage("Appearance")
 panelLabel(appearancePane,"SERVER")
 manager.ui.serverStatus=text(panelRow(appearancePane,54),"Ready. Hop selects a different public server.",UDim2.fromOffset(10,0),UDim2.new(1,-20,1,0),13)
 actions(appearancePane,{{"HOP SERVER",function() manager.hopServer() end},{"REJOIN",function() manager.rejoinServer() end},{"COPY SERVER ID",function() manager.copyServerId() end}})
-manager.ui.serverToggles={}
+manager.ui.serverToggles={} manager.ui.serverToggleParts={}
 for _,key in ipairs({"Anti-AFK","Auto Execute After Hop","Auto Reconnect"}) do
- local option=key
- local row=panelRow(appearancePane,40)
- local b=button(row,key..": OFF",UDim2.fromOffset(6,4),UDim2.new(1,-12,0,32))
- b.Name="ServerToggle_"..key manager.ui.serverToggles[key]=b
- b.Activated:Connect(function() manager.serverOptions[option]=not manager.serverOptions[option] manager.refreshServerServices() remember() end)
+    local option=key
+    local row=panelRow(appearancePane,44)
+    text(row,key,UDim2.fromOffset(10,0),UDim2.new(1,-125,1,0),13).Font=Enum.Font.BuilderSansBold
+    local value=text(row,"OFF",UDim2.new(1,-114,0,0),UDim2.fromOffset(46,44),11) value.TextXAlignment=Enum.TextXAlignment.Right
+    local b=button(row,"",UDim2.new(1,-62,.5,-14),UDim2.fromOffset(48,28)) round(b,14)
+    local thumb=make("Frame",b,{Name="ToggleThumb",Position=UDim2.fromOffset(4,4),Size=UDim2.fromOffset(20,20),BackgroundColor3=C.text,BorderSizePixel=0}) round(thumb,10)
+    b.Name="ServerToggle_"..key manager.ui.serverToggles[key]=b manager.ui.serverToggleParts[key]={value=value,thumb=thumb}
+    b.Activated:Connect(function() manager.serverOptions[option]=not manager.serverOptions[option] manager.refreshServerServices() remember() end)
 end
 
 panelLabel(appearancePane, "THEME")
@@ -355,7 +362,7 @@ local themeButtons = {}
 do
     local row=panelRow(appearancePane,44)
     text(row,"Theme",UDim2.fromOffset(10,0),UDim2.new(.4,0,1,0),13)
-    manager.ui.themeSelector=button(row,"Midnight  v",UDim2.new(.4,0,0,6),UDim2.new(.6,-10,0,32))
+    manager.ui.themeSelector=button(row,"Midnight  v",UDim2.new(1,-164,0,7),UDim2.fromOffset(154,30))
     manager.ui.themeSelector.Name="ThemeSelector"
     manager.ui.themeSelector.Activated:Connect(function()
         local choices={} for _,name in ipairs({"Midnight","Ocean","Emerald","Violet","Rose","Light"}) do choices[#choices+1]={Id=name,Label=name} end
@@ -374,7 +381,7 @@ do
     local presets={{"Auto",0},{"Small",65},{"Medium",80},{"Large",100},{"Extra large",115}}
     manager.ui.presets={}
     text(row,"Window scale",UDim2.fromOffset(10,0),UDim2.new(.4,0,1,0),13)
-    manager.ui.scaleSelector=button(row,"Auto  v",UDim2.new(.4,0,0,6),UDim2.new(.6,-10,0,32))
+    manager.ui.scaleSelector=button(row,"Auto  v",UDim2.new(1,-164,0,7),UDim2.fromOffset(154,30))
     manager.ui.scaleSelector.Name="ScaleSelector"
     manager.ui.scaleSelector.Activated:Connect(function()
         local choices={} for _,preset in ipairs(presets) do choices[#choices+1]={Id=tostring(preset[2]),Label=preset[1]} end
@@ -472,32 +479,30 @@ manager.ui.eggNote=text(panelRow(eggPane,44),"",UDim2.fromOffset(10,0),UDim2.new
 manager.ui.eggList=listHost(eggPane)
 
 local bossPane=scrollPage("AutoBoss")
-panelLabel(bossPane,"AUTO BOSS")
-manager.ui.bossStatus=text(panelRow(bossPane,54),"Stopped.",UDim2.fromOffset(10,0),UDim2.new(1,-20,1,0),13)
-do
-    local row=panelRow(bossPane,50)
-    text(row,"Auto Boss",UDim2.fromOffset(10,2),UDim2.new(1,-90,0,25),14).Font=Enum.Font.BuilderSansBold
-    manager.ui.bossToggleState=text(row,"OFF",UDim2.fromOffset(10,27),UDim2.new(1,-90,0,18),11)
-    local toggle=button(row,"",UDim2.new(1,-62,.5,-14),UDim2.fromOffset(48,28))
-    toggle.Name="AutoBossMasterToggle"
-    round(toggle,14)
-    local thumb=make("Frame",toggle,{Name="ToggleThumb",Position=UDim2.fromOffset(4,4),Size=UDim2.fromOffset(20,20),BackgroundColor3=C.muted,BorderSizePixel=0})
-    round(thumb,10)
-    manager.ui.bossToggle=toggle manager.ui.bossToggleThumb=thumb
-    toggle.Activated:Connect(function()
-        if boss.running then manager.stopBoss() else manager.startBoss() end
-    end)
-end
-do
+panelLabel(bossPane,"AUTOMATION")
+manager.ui.bossStatus=text(panelRow(bossPane,52),"Stopped.",UDim2.fromOffset(10,0),UDim2.new(1,-20,1,0),13)
+manager.ui.bossStatus.Parent.LayoutOrder=100000
+for _,spec in ipairs({{"Auto Boss","AutoBossMasterToggle","master"},{"Hide Boss Sync UI","HideBossSyncUIToggle","hide"}}) do
+    local label,key,kind=spec[1],spec[2],spec[3]
     local row=panelRow(bossPane,44)
-    local toggle=button(row,"Hide Game Battle UI: OFF",UDim2.fromOffset(6,6),UDim2.new(1,-12,0,32))
-    toggle.Name="HideGameBattleUIToggle" manager.ui.hideBattleUI=toggle
-    toggle.Activated:Connect(function()
-        manager.hideBattleUI=not manager.hideBattleUI
-        manager.refreshBattleVisibility() remember()
-    end)
+    local labelText=text(row,label,UDim2.fromOffset(10,0),UDim2.new(1,-125,1,0),13) labelText.Font=Enum.Font.BuilderSansBold
+    if kind=="master" then manager.ui.bossAutoLabel=labelText end
+    local value=text(row,"OFF",UDim2.new(1,-114,0,0),UDim2.fromOffset(46,44),11)
+    value.TextXAlignment=Enum.TextXAlignment.Right
+    local toggle=button(row,"",UDim2.new(1,-62,.5,-14),UDim2.fromOffset(48,28))
+    toggle.Name=key round(toggle,14)
+    local thumb=make("Frame",toggle,{Name="ToggleThumb",Position=UDim2.fromOffset(4,4),Size=UDim2.fromOffset(20,20),BackgroundColor3=C.text,BorderSizePixel=0}) round(thumb,10)
+    if kind=="master" then
+        manager.ui.bossToggleState=value manager.ui.bossToggle=toggle manager.ui.bossToggleThumb=thumb
+        toggle.Activated:Connect(function() local kind=manager.bossView.kind if boss.running and manager.bossKindsEnabled[kind] then manager.stopBoss(kind) else manager.startBoss(kind) end end)
+    else
+        manager.ui.hideBossSyncUI=toggle manager.ui.hideBossSyncState=value manager.ui.hideBossSyncThumb=thumb
+        toggle.Activated:Connect(function() manager.hideBossSyncUI=not manager.hideBossSyncUI manager.refreshBossSyncVisibility() remember() end)
+    end
 end
-manager.bossView={kind="Bosses",map="All maps"}
+manager.bossViews={Bosses={kind="Bosses",map="All maps"},["Mini Bosses"]={kind="Mini Bosses",map="All maps"}}
+manager.bossView=manager.bossViews.Bosses
+manager.bossKindsEnabled={Bosses=false,["Mini Bosses"]=false}
 manager.ui.bossRows={}
 manager.bossViewChoices=function()
     local choices={}
@@ -508,21 +513,23 @@ manager.bossViewChoices=function()
     end
     return choices
 end
-for _,spec in ipairs({{"Type","BossKindSelector","kind",{{Id="Bosses",Label="Bosses"},{Id="Mini Bosses",Label="Mini Bosses"}}},
-    {"Map","BossMapSelector","map",{{Id="All maps",Label="All maps"},{Id="Namek",Label="Namek"},{Id="Forbidden Valley",Label="Forbidden Valley"},{Id="Cloud Town",Label="Cloud Town"},{Id="Hueco Mundo",Label="Hueco Mundo"},{Id="Shibuya",Label="Shibuya"},{Id="Liberio",Label="Liberio"}}}}) do
-    local label,key,property,choices=spec[1],spec[2],spec[3],spec[4]
+panelLabel(bossPane,"TARGETS")
+
+do
+    local choices={{Id="All maps",Label="All maps"},{Id="Namek",Label="Namek"},{Id="Forbidden Valley",Label="Forbidden Valley"},{Id="Cloud Town",Label="Cloud Town"},{Id="Hueco Mundo",Label="Hueco Mundo"},{Id="Shibuya",Label="Shibuya"},{Id="Liberio",Label="Liberio"}}
     local row=panelRow(bossPane,44)
-    text(row,label,UDim2.fromOffset(10,0),UDim2.new(.34,0,1,0),13)
-    local choose=button(row,"",UDim2.new(.34,0,0,6),UDim2.new(.66,-10,0,32))
-    choose.Name=key manager.ui[key]=choose
+    text(row,"Map",UDim2.fromOffset(10,0),UDim2.new(1,-178,1,0),13).Font=Enum.Font.BuilderSansBold
+    local choose=button(row,"All maps",UDim2.new(1,-164,0,7),UDim2.fromOffset(154,30))
+    choose.Name="BossMapSelector" manager.ui.BossMapSelector=choose
     choose.Activated:Connect(function()
-        manager.openChoice(label,choices,manager.bossView[property],function(value) manager.bossView[property]=value refreshBoss() end,choose,key.."Option_")
+        manager.openChoice("Map",choices,manager.bossView.map,function(value) manager.bossView.map=value refreshBoss() end,choose,"BossMapSelectorOption_")
     end)
 end
+
 do
     local row=panelRow(bossPane,44)
-    text(row,"Targets",UDim2.fromOffset(10,0),UDim2.new(.34,0,1,0),13)
-    local choose=button(row,"Select bosses  v",UDim2.new(.34,0,0,6),UDim2.new(.66,-10,0,32))
+    text(row,"Selected targets",UDim2.fromOffset(10,0),UDim2.new(1,-178,1,0),13).Font=Enum.Font.BuilderSansBold
+    local choose=button(row,"Select bosses  v",UDim2.new(1,-164,0,7),UDim2.fromOffset(154,30))
     choose.Name="BossTargetsSelector" manager.ui.bossTargets=choose
     choose.Activated:Connect(function()
         manager.openChoice("Targets",manager.bossViewChoices(),function()
@@ -533,13 +540,13 @@ do
         end,choose,"BossTargetOption_",true)
     end)
 end
-panelLabel(bossPane,"Selected targets / difficulties")
+panelLabel(bossPane,"DIFFICULTY PER TARGET")
 for _,item in ipairs(manager.bossCatalog) do
     local name=item.Name
-    local row=panelRow(bossPane,84) row.Name="BossOptions_"..name
-    text(row,name,UDim2.fromOffset(10,2),UDim2.new(1,-20,0,27),14).Font=Enum.Font.BuilderSansBold
-    local timer=text(row,"Not synced",UDim2.fromOffset(10,35),UDim2.new(.36,-14,0,44),11)
-    local choose=button(row,"Difficulties",UDim2.new(.36,0,0,39),UDim2.new(.64,-10,0,32))
+    local row=panelRow(bossPane,64) row.Name="BossOptions_"..name
+    text(row,name,UDim2.fromOffset(10,4),UDim2.new(1,-190,0,30),13).Font=Enum.Font.BuilderSansBold
+    local timer=text(row,"Not synced",UDim2.fromOffset(10,35),UDim2.new(1,-190,0,24),11)
+    local choose=button(row,"Difficulties",UDim2.new(1,-178,0,17),UDim2.fromOffset(168,30))
     choose.Name="BossDifficulty_"..name choose.TextTruncate=Enum.TextTruncate.AtEnd
     choose.Activated:Connect(function()
         manager.openChoice(name.." / difficulties",manager.bossDifficulties,function()
@@ -549,7 +556,7 @@ for _,item in ipairs(manager.bossCatalog) do
     manager.ui.bossRows[name]={frame=row,timer=timer,choose=choose,kind=item.Kind,map=item.Map}
 end
 manager.ui.bossEmpty=text(panelRow(bossPane,36),"Select targets above. Only selected difficulties are fought.",UDim2.fromOffset(10,0),UDim2.new(1,-20,1,0),12)
-panelLabel(bossPane,"All selected maps run. Stop to edit; losses retry the same tier.")
+
 
 local state, tabButtons = {}, {}
 
@@ -677,7 +684,7 @@ return function(io)
     end
     function app:start()
         local any=false
-        for _,item in pairs(self.config) do if item.enabled and #item.difficulties>0 then any=true break end end
+        for name,item in pairs(self.config) do if item.enabled and #item.difficulties>0 and (not io.enabled or io.enabled(name)) then any=true break end end
         if not any then self.status="Select a target and at least one difficulty first." return false end
         self.running=true
         self.status=self.active and "Waiting for the current battle." or "Checking selected difficulties."
@@ -743,6 +750,7 @@ return function(io)
         if self.external then self.status="Waiting for the manual battle to end." return end
         local active=self.active
         if active then
+            if active.phase=="syncing" and io.enabled and not io.enabled(active.name) then self.active=nil return end
             if active.phase=="syncing" and now>=active.at+1 then
                 local cd=self:remaining(active.name,active.difficulty)
                 if cd and cd>0 then self.active=nil self.status="Cooldown: "..active.name.." / "..active.difficulty return end
@@ -758,10 +766,10 @@ return function(io)
             return
         end
         local function available(name)
-            return self.config[name].enabled and self:nextDifficulty(name,true)~=nil and now>=(self.retryAt[name] or 0)
+            return self.config[name].enabled and (not io.enabled or io.enabled(name)) and self:nextDifficulty(name,true)~=nil and now>=(self.retryAt[name] or 0)
         end
         local pick
-        if self.priority and self.config[self.priority].enabled then
+        if self.priority and self.config[self.priority].enabled and (not io.enabled or io.enabled(self.priority)) then
             local cd=self:remaining(self.priority)
             if (not cd or cd<=0) and now<(self.resultGrace[self.priority] or 0) then
                 self.status="Preparing "..self.priority.." / "..self:nextDifficulty(self.priority)
@@ -793,26 +801,30 @@ do
         if remoteEvent and remoteEvent:IsA("RemoteEvent") then ports[key]=remoteEvent end
     end
     manager.bossAvailable=ports.FightUISync and ports.StartBattle and ports.NPCCooldown and ports.BattleUpdate
-    local names={} for _,item in ipairs(manager.bossCatalog) do names[#names+1]=item.Name end
+    local names,kinds={},{} for _,item in ipairs(manager.bossCatalog) do names[#names+1]=item.Name kinds[item.Name]=item.Kind end
     boss=newBossController({clock=os.clock,difficulties=manager.bossDifficulties,names=names,
+        enabled=function(name) return manager.bossKindsEnabled[kinds[name]]==true end,
         sync=function(name) assert(ports.FightUISync,"FightUISync unavailable"):FireServer(name) end,
         start=function(name,difficulty) assert(ports.StartBattle,"StartBattle unavailable"):FireServer(name,true,difficulty) end})
     local generation=0
     refreshBoss=function()
         if not alive then return end
-        manager.ui.bossToggle:SetAttribute("ToggleState",boss.running)
-        manager.ui.bossToggle.BackgroundColor3=boss.running and C.selected or C.field
-        manager.ui.bossToggleThumb.Position=UDim2.fromOffset(boss.running and 24 or 4,4)
-        manager.ui.bossToggleThumb.BackgroundColor3=boss.running and C.accent or C.muted
-        manager.ui.bossToggleState.Text=boss.running and "ON" or "OFF"
-        manager.ui.bossToggleState.TextColor3=boss.running and C.accent or C.muted
+        if not boss.running then manager.bossKindsEnabled.Bosses=false manager.bossKindsEnabled["Mini Bosses"]=false end
+        local groupOn=boss.running and manager.bossKindsEnabled[manager.bossView.kind]
+        manager.ui.bossAutoLabel.Text=manager.bossView.kind=="Mini Bosses" and "Auto Mini Boss" or "Auto Boss"
+        manager.ui.bossToggle:SetAttribute("ToggleState",groupOn)
+        manager.ui.bossToggle.BackgroundColor3=groupOn and C.accent or C.line
+        manager.ui.bossToggleThumb.Position=UDim2.fromOffset(groupOn and 24 or 4,4)
+        manager.ui.bossToggleThumb.BackgroundColor3=groupOn and C.bg or C.text
+        if manager.refreshBossSyncVisibility then manager.refreshBossSyncVisibility() end
+        manager.ui.bossToggleState.Text=groupOn and "ON" or "OFF"
+        manager.ui.bossToggleState.TextColor3=groupOn and C.accent or C.muted
         if not busy then
             badge.Text=boss.running and "AUTO BOSS" or "READY"
             badge.TextColor3=boss.running and C.gold or C.green
         end
         if not bossPane.Visible or not window.Visible then return end
         manager.ui.bossStatus.Text=(manager.bossAvailable and boss.status or "Boss remotes unavailable.")..("  |  %d wins / %d retries"):format(boss.wins,boss.losses)
-        manager.ui.BossKindSelector.Text=manager.bossView.kind.."  v"
         manager.ui.BossMapSelector.Text=manager.bossView.map.."  v"
         local selectedCount,visibleCount=0,0
         for name,row in pairs(manager.ui.bossRows) do
@@ -825,12 +837,12 @@ do
             for _,id in ipairs(config.difficulties) do
                 for _,choice in ipairs(manager.bossDifficulties) do if choice.Id==id then labels[#labels+1]=choice.Label break end end
             end
-            row.choose.Text=(#labels>0 and table.concat(labels,", ") or "None").."  v"
+            row.choose.Text=(#config.difficulties>2 and (#config.difficulties.." selected") or #config.difficulties>0 and table.concat(config.difficulties,", ") or "None").."  v"
             local nextDiff=boss:nextDifficulty(name,true) or boss:nextDifficulty(name)
             local remaining=nextDiff and boss:remaining(name,nextDiff)
             local description=remaining==nil and "Not synced" or remaining>0 and ("Cooldown: "..math.ceil(remaining).."s") or "Ready"
             if boss.active and boss.active.name==name then description=({syncing="Syncing",starting="Starting",fighting="In battle"})[boss.active.phase] or "Waiting" end
-            row.timer.Text="Next: "..(nextDiff or "None").."\n"..description
+            row.timer.Text=description..(nextDiff and (" / "..nextDiff) or "")
             row.timer.TextColor3=remaining and remaining>0 and C.gold or C.muted
         end
         manager.ui.bossTargets.Text=selectedCount.." selected  v"
@@ -857,12 +869,20 @@ do
             end
         end
     end
-    function manager.startBoss()
+    function manager.startBoss(kind)
+        kind=kind or manager.bossView.kind
         if busy then boss.status="Finish the skill-tree run first." refreshBoss() return end
         if not manager.bossAvailable then refreshBoss() return end
         if type(task.delay)~="function" then boss.status="Task scheduling unavailable." refreshBoss() return end
+        local selected=false
+        for _,item in ipairs(manager.bossCatalog) do
+            local config=boss.config[item.Name]
+            if item.Kind==kind and config.enabled and #config.difficulties>0 then selected=true break end
+        end
+        if not selected then boss.status="Select a target and at least one difficulty in this tab first." refreshBoss() return end
         manager.seedBossCooldowns()
-        if not boss:start() then refreshBoss() return end
+        manager.bossKindsEnabled[kind]=true
+        if not boss:start() then manager.bossKindsEnabled[kind]=false refreshBoss() return end
         generation=generation+1
         local token=generation
         local function pulse()
@@ -874,8 +894,11 @@ do
         end
         pulse()
     end
-    function manager.stopBoss()
-        generation=generation+1 boss:stop() refreshBoss()
+    function manager.stopBoss(kind)
+        if kind then manager.bossKindsEnabled[kind]=false
+        else manager.bossKindsEnabled.Bosses=false manager.bossKindsEnabled["Mini Bosses"]=false end
+        if not manager.bossKindsEnabled.Bosses and not manager.bossKindsEnabled["Mini Bosses"] then generation=generation+1 boss:stop() end
+        refreshBoss()
     end
     if ports.NPCCooldown then
         signalConnections[#signalConnections+1]=ports.NPCCooldown.OnClientEvent:Connect(function(name,seconds,difficulty)
@@ -1282,7 +1305,7 @@ do
         stash()
         local builds={}
         for name,build in pairs(manager.loadouts) do builds[name]=pack(unpackBuild(build)) end
-        return {version=1,hideBattleUI=manager.hideBattleUI,loadouts=builds,active=manager.active,theme=themeName,opacity=opacity,geometry=copyGeometry(geometry),boss=boss:exportConfig(),server={antiAfk=manager.serverOptions["Anti-AFK"],autoExecute=manager.serverOptions["Auto Execute After Hop"],autoReconnect=manager.serverOptions["Auto Reconnect"]}}
+        return {version=1,hideBossSyncUI=manager.hideBossSyncUI,loadouts=builds,active=manager.active,theme=themeName,opacity=opacity,geometry=copyGeometry(geometry),boss=boss:exportConfig(),server={antiAfk=manager.serverOptions["Anti-AFK"],autoExecute=manager.serverOptions["Auto Execute After Hop"],autoReconnect=manager.serverOptions["Auto Reconnect"]}}
     end
     remember=function() session.current=snapshot() end
     local function message(value)
@@ -1313,8 +1336,8 @@ do
         opacity=finite(raw.opacity,15,0,65)
         geometry=copyGeometry(raw.geometry)
         boss:importConfig(raw.boss)
-        manager.hideBattleUI=raw.hideBattleUI==true
-        if manager.refreshBattleVisibility then manager.refreshBattleVisibility() end
+        manager.hideBossSyncUI=raw.hideBossSyncUI==true or (raw.hideBossSyncUI==nil and raw.hideBattleUI==true)
+        if manager.refreshBossSyncVisibility then manager.refreshBossSyncVisibility() end
         local incoming=type(raw.server)=="table" and raw.server or {}
         manager.serverOptions["Anti-AFK"]=incoming.antiAfk==true
         manager.serverOptions["Auto Execute After Hop"]=incoming.autoExecute==true
@@ -1533,13 +1556,14 @@ local function updateSummary()
 end
 
 render = function()
-    selected=nav.page=="Auto Boss" and -3 or nav.page=="Misc" and -4 or nav.page=="Config" and -2 or nav.page=="Settings" and 0 or nav.skill=="Loadouts" and -1 or nav.core
+    selected=(nav.page=="Auto Boss" or nav.page=="Mini Boss") and -3 or nav.page=="Misc" and -4 or nav.page=="Config" and -2 or nav.page=="Settings" and 0 or nav.skill=="Loadouts" and -1 or nav.core
     local isSkill=nav.page=="Skill Tree"
     local isBuild=isSkill and nav.skill=="Build"
     miscRoot.Visible=nav.page=="Misc"
     miscPane.Visible=nav.page=="Misc" and nav.misc=="NPCs"
     eggPane.Visible=nav.page=="Misc" and nav.misc=="Easter Eggs"
-    bossPane.Visible=nav.page=="Auto Boss"
+    bossPane.Visible=nav.page=="Auto Boss" or nav.page=="Mini Boss"
+    manager.bossView=manager.bossViews[nav.page=="Mini Boss" and "Mini Bosses" or "Bosses"]
     configPane.Visible=nav.page=="Config"
     appearancePane.Visible=nav.page=="Settings"
     skillRoot.Visible=isSkill
@@ -1557,7 +1581,7 @@ render = function()
     if nav.page=="Misc" and nav.misc=="NPCs" and not manager.miscScanned then manager.scanNpcs() end
     if nav.page=="Misc" and nav.misc=="Easter Eggs" then manager.refreshEggs() end
     activeLoadout.Text="Loadout: "..manager.active
-    footer.Text=nav.page..(isSkill and (" / "..nav.skill.." / "..manager.active) or nav.page=="Misc" and (" / "..nav.misc) or "").."  |  Right Shift: show/hide"
+    footer.Text=(nav.page=="Auto Boss" and "Boss" or nav.page)..(isSkill and (" / "..nav.skill.." / "..manager.active) or nav.page=="Misc" and (" / "..nav.misc) or "").."  |  Right Shift: show/hide"
     if not isBuild then return end
     for _, child in ipairs(paths:GetChildren()) do
         if child:IsA("Frame") then child:Destroy() end
@@ -1636,9 +1660,9 @@ title.Activated:Connect(function()
         nav.page="Skill Tree" nav.skill="Build" nav.core=tonumber(value) selected=nav.core render()
     end,title,"TreeOption_")
 end)
-for index,name in ipairs({"Auto Boss","Skill Tree","Misc","Config","Settings"}) do
+for index,name in ipairs({"Auto Boss","Mini Boss","Skill Tree","Misc","Config","Settings"}) do
     local pageName=name
-    local b=button(tabs,name,UDim2.new(),UDim2.fromOffset(name=="Skill Tree" and 118 or 104,32))
+    local b=button(tabs,name=="Auto Boss" and "Boss" or name,UDim2.new(),UDim2.fromOffset(name=="Skill Tree" and 118 or 104,32))
     b.Name="MainNav_"..name b.LayoutOrder=index
     nav.buttons[name]=b
     b.Activated:Connect(function() navigate(pageName) end)
@@ -1659,6 +1683,7 @@ end
 navigate=function(page)
     if not nav.buttons[page] then return end
     nav.page=page
+    bossPane.CanvasPosition=Vector2.new(0,0)
     render()
 end
 
@@ -1667,6 +1692,7 @@ refreshAppearance = function()
         b.BackgroundColor3 = name == themeName and C.selected or C.field
         b.TextColor3 = name == themeName and C.accent or C.text
     end
+    if manager.refreshServerServices then manager.refreshServerServices() end
     manager.ui.themeSelector.Text=themeName.."  v"
     opacityValue.Text = tostring(opacity) .. "%"
     badge.TextColor3 = busy and C.gold or C.green
@@ -2110,7 +2136,12 @@ do
         end)
     end
     function manager.refreshServerServices()
-        for key,b in pairs(manager.ui.serverToggles) do b.Text=key..": "..(manager.serverOptions[key] and "ON" or "OFF") end
+        for key,b in pairs(manager.ui.serverToggles) do
+            local on=manager.serverOptions[key]==true local parts=manager.ui.serverToggleParts[key]
+            b.Text="" b:SetAttribute("ToggleState",on) b.BackgroundColor3=on and C.accent or C.line
+            parts.value.Text=on and "ON" or "OFF" parts.value.TextColor3=on and C.accent or C.muted
+            parts.thumb.Position=UDim2.fromOffset(on and 24 or 4,4) parts.thumb.BackgroundColor3=on and C.bg or C.text
+        end
         monitorToken=monitorToken+1
         local token=monitorToken
         local function monitor()
@@ -2136,7 +2167,7 @@ do
         if state~=Enum.TeleportState.Started and state~=Enum.TeleportState.InProgress then return end
         local queue=queue_on_teleport or queueonteleport or (type(syn)=="table" and syn.queue_on_teleport)
         if type(queue)~="function" then show("Auto execute unavailable: no teleport queue API.") return end
-        local success=pcall(queue,"if not game:IsLoaded() then game.Loaded:Wait() end; loadstring(game:HttpGet('https://raw.githubusercontent.com/aquapy1075-blip/animecardclashscript/main/SkillTreeUI.lua?v=12'))()")
+        local success=pcall(queue,"if not game:IsLoaded() then game.Loaded:Wait() end; loadstring(game:HttpGet('https://raw.githubusercontent.com/aquapy1075-blip/animecardclashscript/main/SkillTreeUI.lua?v=13'))()")
         queued=success show(success and "Script queued for the next server. Save Config to restore preferences." or "Teleport queue failed.")
     end) end
     if teleports and teleports.TeleportInitFailed then connections[#connections+1]=teleports.TeleportInitFailed:Connect(function(who,_,message)
@@ -2149,15 +2180,14 @@ do
 end
 
 do
-    -- Suppress presentation only; BattleUpdate and the native battle controller stay connected.
+    -- FightUISync opens FightUIGui. Hide only this pre-fight selection popup.
     local tracked={}
     local connections={}
     local stopped=false
-    local ok,lighting=pcall(function() return game:GetService("Lighting") end)
     local function suppress(record)
         if stopped or record.changing or not record.object.Parent then return end
         record.changing=true
-        if manager.hideBattleUI then
+        if manager.hideBossSyncUI then
             record.object.Enabled=false
         else
             record.object.Enabled=record.desired
@@ -2166,14 +2196,12 @@ do
     end
     local function watch(object)
         if tracked[object] then return end
-        local battleGui=object:IsA("ScreenGui") and (object.Name=="BattleViewGui" or object.Name=="BattlesDockGui" or object.Name=="RaidBossGui") and object:IsDescendantOf(playerGui)
-        local battleBlur=object:IsA("BlurEffect") and (object.Name=="BattleViewBlur" or object.Name=="RaidBossBlur") and lighting and object:IsDescendantOf(lighting)
-        if not battleGui and not battleBlur then return end
+        if not object:IsA("ScreenGui") or object.Name~="FightUIGui" or not object:IsDescendantOf(playerGui) then return end
         local record={object=object,desired=object.Enabled~=false,changing=false}
         tracked[object]=record
         record.change=object:GetPropertyChangedSignal("Enabled"):Connect(function()
             if stopped or record.changing then return end
-            if manager.hideBattleUI then
+            if manager.hideBossSyncUI then
                 -- Ignore our own false write, including deferred property signals.
                 if object.Enabled then record.desired=true suppress(record) end
             else record.desired=object.Enabled end
@@ -2183,24 +2211,24 @@ do
         end)
         suppress(record)
     end
-    function manager.refreshBattleVisibility()
-        local b=manager.ui.hideBattleUI
-        b.Text="Hide Game Battle UI: "..(manager.hideBattleUI and "ON" or "OFF")
-        b:SetAttribute("ToggleState",manager.hideBattleUI)
-        b.BackgroundColor3=manager.hideBattleUI and C.selected or C.field
-        b.TextColor3=manager.hideBattleUI and C.accent or C.text
+    function manager.refreshBossSyncVisibility()
+        local b=manager.ui.hideBossSyncUI
+        b.Text=""
+        manager.ui.hideBossSyncState.Text=manager.hideBossSyncUI and "ON" or "OFF"
+        manager.ui.hideBossSyncState.TextColor3=manager.hideBossSyncUI and C.accent or C.muted
+        manager.ui.hideBossSyncThumb.Position=UDim2.fromOffset(manager.hideBossSyncUI and 24 or 4,4)
+        manager.ui.hideBossSyncThumb.BackgroundColor3=manager.hideBossSyncUI and C.bg or C.text
+        b:SetAttribute("ToggleState",manager.hideBossSyncUI)
+        b.BackgroundColor3=manager.hideBossSyncUI and C.accent or C.line
+        b.TextColor3=manager.hideBossSyncUI and C.accent or C.text
         for _,record in pairs(tracked) do suppress(record) end
-        -- Native BattleView hides other ScreenGuis, including executor UIs parented to PlayerGui.
-        if manager.hideBattleUI and gui.Enabled==false then gui.Enabled=true end
+        -- Keep the script accessible if a native dialog hides other ScreenGuis.
+        if manager.hideBossSyncUI and gui.Enabled==false then gui.Enabled=true end
     end
     for _,object in ipairs(playerGui:GetDescendants()) do watch(object) end
     connections[#connections+1]=playerGui.DescendantAdded:Connect(watch)
-    if ok and lighting then
-        for _,object in ipairs(lighting:GetDescendants()) do watch(object) end
-        connections[#connections+1]=lighting.DescendantAdded:Connect(watch)
-    end
     connections[#connections+1]=gui:GetPropertyChangedSignal("Enabled"):Connect(function()
-        if not stopped and manager.hideBattleUI and gui.Enabled==false then gui.Enabled=true end
+        if not stopped and manager.hideBossSyncUI and gui.Enabled==false then gui.Enabled=true end
     end)
     gui.Destroying:Connect(function()
         stopped=true
