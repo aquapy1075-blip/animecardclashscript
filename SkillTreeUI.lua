@@ -30,7 +30,7 @@ if type(gethui)=="function" then
     if ok and typeof(host)=="Instance" then uiHost=host end
 end
 local old=uiHost:FindFirstChild("SkillTreeBuildUI") or (uiHost~=playerGui and playerGui:FindFirstChild("SkillTreeBuildUI"))
-if old and old:GetAttribute("BuildVersion") == 30 then
+if old and old:GetAttribute("BuildVersion") == 31 then
     old.Enabled = true
     old.DisplayOrder=2147483647
     local window = old:FindFirstChild("Window")
@@ -272,7 +272,7 @@ local window = make("Frame", gui, {
     Position = UDim2.fromScale(0.5, 0.5), AnchorPoint = Vector2.new(0.5, 0.5),
     BackgroundColor3 = C.bg, BorderSizePixel = 0,
 })
-gui:SetAttribute("BuildVersion", 30)
+gui:SetAttribute("BuildVersion", 31)
 round(window, 18)
 make("UIStroke", window, {Thickness=1, Transparency=0.38, Color=C.accent})
 make("Frame", window, {Name="AccentLine", Position=UDim2.fromOffset(18, 0), Size=UDim2.new(1, -36, 0, 2), BackgroundColor3=C.accent, BorderSizePixel=0})
@@ -288,7 +288,7 @@ round(iconTile, 10)
 local icon = make("ImageLabel", iconTile, {BackgroundTransparency=1, Size=UDim2.fromScale(1, 1), Image="rbxthumb://type=GameIcon&id=" .. tostring(game.GameId or game.PlaceId) .. "&w=150&h=150", ScaleType=Enum.ScaleType.Crop})
 round(icon, 10)
 text(header, "ZENITH", UDim2.fromOffset(54, 6), UDim2.new(1, -62, 0, 19), 16).Font = Enum.Font.BuilderSansBold
-local versionTag=text(header,"V30",UDim2.fromOffset(54,27),UDim2.fromOffset(32,14),10)
+local versionTag=text(header,"V31",UDim2.fromOffset(54,27),UDim2.fromOffset(32,14),10)
 versionTag.TextXAlignment=Enum.TextXAlignment.Center versionTag.BackgroundTransparency=.08 round(versionTag,4)
 skin(versionTag,"BackgroundColor3","selected") skin(versionTag,"TextColor3","accent")
 do
@@ -2632,7 +2632,7 @@ do
         if state~=Enum.TeleportState.Started and state~=Enum.TeleportState.InProgress then return end
         local queue=queue_on_teleport or queueonteleport or (type(syn)=="table" and syn.queue_on_teleport)
         if type(queue)~="function" then show("Auto execute unavailable: no teleport queue API.") return end
-        local success=pcall(queue,"if not game:IsLoaded() then game.Loaded:Wait() end; loadstring(game:HttpGet('https://raw.githubusercontent.com/aquapy1075-blip/animecardclashscript/main/SkillTreeUI.lua?v=30'))()")
+        local success=pcall(queue,"if not game:IsLoaded() then game.Loaded:Wait() end; loadstring(game:HttpGet('https://raw.githubusercontent.com/aquapy1075-blip/animecardclashscript/main/SkillTreeUI.lua?v=31'))()")
         queued=success show(success and "Script queued for the next server. Save Config to restore preferences." or "Teleport queue failed.")
     end) end
     if teleports and teleports.TeleportInitFailed then connections[#connections+1]=teleports.TeleportInitFailed:Connect(function(who,_,message)
@@ -3187,6 +3187,11 @@ do
     local floorRow=panelRow(automationPane,44)
     text(floorRow,"Start at Infinite floor",UDim2.fromOffset(10,0),UDim2.new(1,-155,1,0),13)
     local floorBox=field(floorRow,"WeatherPotionFloor","500",UDim2.new(1,-144,0,6),UDim2.fromOffset(134,32))
+    local floorReadout=text(panelRow(automationPane,44),"Infinite floor: Unknown | Waiting for TowerBattle data",UDim2.fromOffset(10,0),UDim2.new(1,-20,1,0),12)
+    floorReadout.Name="InfiniteFloorStatus"
+    local function refreshFloorReadout()
+        floorReadout.Text="Infinite floor: "..(currentFloor and tostring(currentFloor) or "Unknown").." | "..(running and "Running" or "Waiting for live Infinite data")
+    end
     local stopRow=panelRow(automationPane,44)
     text(stopRow,"Stop on weather",UDim2.fromOffset(10,0),UDim2.new(1,-180,1,0),13)
     local stopButton=button(stopRow,"None",UDim2.new(1,-164,0,6),UDim2.fromOffset(154,32)) stopButton.Name="WeatherPotionStopSelector"
@@ -3257,8 +3262,10 @@ do
             if lastMode~="Infinite" or packet.BT or packet.Trial or packet.FightNum then return end
             if packet.Phase=="lost" or packet.Phase=="giveup" or packet.Phase=="paused" or packet.Phase=="fled" or packet.Phase=="ended" then
                 running=false currentFloor=nil
+                floorReadout.Text="Infinite floor: "..tostring(packet.Floor or "Unknown").." | "..tostring(packet.Phase).." (potions paused)"
             elseif type(packet.Floor)=="number" then
                 running=true currentFloor=packet.Floor
+                refreshFloorReadout()
             end
         end)
     end
