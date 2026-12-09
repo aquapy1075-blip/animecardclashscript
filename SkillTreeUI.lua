@@ -30,7 +30,7 @@ if type(gethui)=="function" then
     if ok and typeof(host)=="Instance" then uiHost=host end
 end
 local old=uiHost:FindFirstChild("SkillTreeBuildUI") or (uiHost~=playerGui and playerGui:FindFirstChild("SkillTreeBuildUI"))
-if old and old:GetAttribute("BuildVersion") == 6 then
+if old and old:GetAttribute("BuildVersion") == 7 then
     old.Enabled = true
     old.DisplayOrder=2147483647
     local window = old:FindFirstChild("Window")
@@ -188,7 +188,7 @@ local window = make("Frame", gui, {
     Position = UDim2.fromScale(0.5, 0.5), AnchorPoint = Vector2.new(0.5, 0.5),
     BackgroundColor3 = C.bg, BorderSizePixel = 0,
 })
-gui:SetAttribute("BuildVersion", 6)
+gui:SetAttribute("BuildVersion", 7)
 round(window, 18)
 make("UIStroke", window, {Thickness=1, Transparency=0.38, Color=C.accent})
 make("Frame", window, {Name="AccentLine", Position=UDim2.fromOffset(18, 0), Size=UDim2.new(1, -36, 0, 2), BackgroundColor3=C.accent, BorderSizePixel=0})
@@ -405,23 +405,18 @@ do
 end
 manager.ui.npcList=listHost(miscPane)
 
-local coinPane=scrollPage("HiddenCoins",miscRoot)
-coinPane.Position=UDim2.fromOffset(0,44) coinPane.Size=UDim2.new(1,0,1,-44)
-panelLabel(coinPane,"HIDDEN COINS")
-manager.ui.coinStatus=text(panelRow(coinPane,54),"Teleport to a coin, then use its prompt.",UDim2.fromOffset(10,0),UDim2.new(1,-20,1,0),13)
-manager.ui.coinRows={}
-for index=1,3 do
-    local coinName="Coin"..index
-    local row=panelRow(coinPane,58)
-    text(row,"Hidden Coin "..index,UDim2.fromOffset(10,2),UDim2.new(1,-120,0,28),14).Font=Enum.Font.BuilderSansBold
-    local hint=text(row,"Saved map location",UDim2.fromOffset(10,30),UDim2.new(1,-120,0,20),11)
-    hint.TextColor3=C.muted
-    local b=button(row,"TELEPORT",UDim2.new(1,-108,0,13),UDim2.fromOffset(98,32))
-    b.Name="TeleportCoin_"..coinName
-    b.Activated:Connect(function() manager.teleportCoin(coinName) end)
-    manager.ui.coinRows[coinName]={hint=hint}
+local eggPane=scrollPage("EasterEggs",miscRoot)
+eggPane.Position=UDim2.fromOffset(0,44) eggPane.Size=UDim2.new(1,0,1,-44)
+panelLabel(eggPane,"EASTER EGGS")
+do
+    local row=panelRow(eggPane,44)
+    manager.ui.eggSelector=button(row,"Hidden Coins  v",UDim2.fromOffset(6,6),UDim2.new(1,-12,0,32))
+    manager.ui.eggSelector.Name="EasterEggSelector"
+    manager.ui.eggSelector.Activated:Connect(function() manager.openEggChoice() end)
 end
-panelLabel(coinPane,"Completion reward shown in Profile: +2 Luck.")
+manager.ui.eggStatus=text(panelRow(eggPane,76),"",UDim2.fromOffset(10,0),UDim2.new(1,-20,1,0),13)
+manager.ui.eggNote=text(panelRow(eggPane,44),"",UDim2.fromOffset(10,0),UDim2.new(1,-20,1,0),12)
+manager.ui.eggList=listHost(eggPane)
 
 local bossPane=scrollPage("AutoBoss")
 panelLabel(bossPane,"AUTO BOSS")
@@ -940,48 +935,129 @@ do
     end
 end
 
-manager.coinCatalog={
-    {Name="Coin1",Position={-352.388,1.963,36.871},Path={"EE's","Coin1"}},
-    {Name="Coin2",Position={119.683,11.052,128.913},Path={"EE's","Coin2"}},
-    {Name="Coin3",Position={88.181,10.468,-41.677},Path={"EE's","Coin3"}},
+manager.eggGroups={
+    {Key="Coins",Label="Hidden Coins",Reward="+2 Luck",Note="Use each coin's prompt after teleporting.",Points={
+        {Id="Coin1",Label="Hidden Coin 1",Kind="Item",Path={"EE's","Coin1"},AnchorPath={"EE's","Coin1"},Position={-352.388,1.963,36.871}},
+        {Id="Coin2",Label="Hidden Coin 2",Kind="Item",Path={"EE's","Coin2"},AnchorPath={"EE's","Coin2"},Position={119.683,11.052,128.913}},
+        {Id="Coin3",Label="Hidden Coin 3",Kind="Item",Path={"EE's","Coin3"},AnchorPath={"EE's","Coin3"},Position={88.181,10.468,-41.677}},
+    }},
+    {Key="Pages",Label="Pages",Reward="+2 Luck, +5% Border",Note="Interact with each page after teleporting.",Points={
+        {Id="Page1",Label="Page 1",Kind="Item",Path={"EE's","Page 1"},AnchorPath={"EE's","Page 1"},Position={-237.166,9.973,-187.13}},
+        {Id="Page2",Label="Page 2",Kind="Item",Path={"EE's","Page 2"},AnchorPath={"EE's","Page 2"},Position={-197.774,8.267,-26.31}},
+        {Id="Page3",Label="Page 3",Kind="Item",Path={"EE's","Page 3"},AnchorPath={"EE's","Page 3"},Position={180.968,6.621,-83.3}},
+        {Id="Page4",Label="Page 4",Kind="Item",Path={"EE's","Page 4"},AnchorPath={"EE's","Page 4"},Position={25.509,8.093,133.788}},
+        {Id="Page5",Label="Page 5",Kind="Item",Path={"EE's","Page 5"},AnchorPath={"EE's","Page 5"},Position={-99.42,42.687,99.011}},
+        {Id="Page6",Label="Page 6",Kind="Item",Path={"EE's","Page 6"},AnchorPath={"EE's","Page 6"},Position={-356.174,5.705,-177.834}},
+        {Id="Page7",Label="Page 7",Kind="Item",Path={"EE's","Page 7"},AnchorPath={"EE's","Page 7"},Position={-127.516,3.457,73.758}},
+        {Id="Page8",Label="Page 8",Kind="Item",Path={"EE's","Page 8"},AnchorPath={"EE's","Page 8"},Position={-19.175,9.641,-186.234}},
+    }},
+    {Key="SukunaHunt",Label="Cursed Chants",Reward="+2 Luck",Note="Collect the five shrine objects in game.",Points={
+        {Id="Chant1",Label="Cursed Chant 1",Kind="Item",Path={"SukunaShrineCollectable1"},AnchorPath={"SukunaShrineCollectable1","Sketchfab_model","Malevolent Shrine.fbx","RootNode","MS_shrine","MS_shrine_GTA_Mtl_0_Node","MS_shrine_GTA_Mtl_0"},Position={-88.423,53.149,-905.023}},
+        {Id="Chant2",Label="Cursed Chant 2",Kind="Item",Path={"SukunaShrineCollectable2"},AnchorPath={"SukunaShrineCollectable2","Sketchfab_model","Malevolent Shrine.fbx","RootNode","MS_shrine","MS_shrine_GTA_Mtl_0_Node","MS_shrine_GTA_Mtl_0"},Position={7.211,1.336,-98.529}},
+        {Id="Chant3",Label="Cursed Chant 3",Kind="Item",Path={"SukunaShrineCollectable3"},AnchorPath={"SukunaShrineCollectable3","Sketchfab_model","Malevolent Shrine.fbx","RootNode","MS_shrine","MS_shrine_GTA_Mtl_0_Node","MS_shrine_GTA_Mtl_0"},Position={127.923,13.369,77.602}},
+        {Id="Chant4",Label="Cursed Chant 4",Kind="Item",Path={"SukunaShrineCollectable4"},AnchorPath={"SukunaShrineCollectable4","Sketchfab_model","Malevolent Shrine.fbx","RootNode","MS_shrine","MS_shrine_GTA_Mtl_0_Node","MS_shrine_GTA_Mtl_0"},Position={-140.733,4.196,262.446}},
+        {Id="Chant5",Label="Cursed Chant 5",Kind="Item",Path={"SukunaShrineCollectable5"},AnchorPath={"SukunaShrineCollectable5","Sketchfab_model","Malevolent Shrine.fbx","RootNode","MS_shrine","MS_shrine_GTA_Mtl_0_Node","MS_shrine_GTA_Mtl_0"},Position={-348.838,25.089,64.174}},
+    }},
+    {Key="EEHunt",Label="Void Stalkers",Reward="+2 Luck, +10% Border",Note="EE1 / EE2 / EE3 Cleanse NPC locations.",Points={
+        {Id="Void1",Label="Cleanse NPC 1",Kind="NPC",Path={"LANDSHARK1246EE1"},AnchorPath={"LANDSHARK1246EE1","HumanoidRootPart"},Position={-2789.799,3.94,-650.438}},
+        {Id="Void2",Label="Cleanse NPC 2",Kind="NPC",Path={"LANDSHARK1246EE2"},AnchorPath={"LANDSHARK1246EE2","HumanoidRootPart"},Position={6819.502,-166.505,8562.192}},
+        {Id="Void3",Label="Cleanse NPC 3",Kind="NPC",Path={"LANDSHARK1246EE3"},AnchorPath={"LANDSHARK1246EE3","HumanoidRootPart"},Position={-393.857,22.303,-6.107}},
+    }},
+    {Key="DialLock",Label="The Vault",Reward="+2 Luck",Note="Code-lock NPC location. Complete the puzzle in game.",Points={
+        {Id="CodeLockNPC",Label="Code-lock NPC",Kind="NPC",Path={"LANDSHARK1246CodeLock"},AnchorPath={"LANDSHARK1246CodeLock","HumanoidRootPart"},Position={171.391,4.17,76.627}},
+    }},
+    {Key="IshtarFlags",Label="Ishtar's Flags",Reward="+5 Luck",Note="Use Claim on each flag after teleporting.",Points={
+        {Id="Flag1",Label="Ishtar's Flag 1",Kind="Item",Path={"IshtarFlagOne"},AnchorPath={"IshtarFlagOne","Part"},Position={-3156.829,-332.97,3132.426}},
+        {Id="Flag2",Label="Ishtar's Flag 2",Kind="Item",Path={"IshtarFlagTwo"},AnchorPath={"IshtarFlagTwo","Part"},Position={-38563.238,439.188,3530.409}},
+        {Id="Flag3",Label="Ishtar's Flag 3",Kind="Item",Path={"IshtarFlagThree"},AnchorPath={"IshtarFlagThree","Part"},Position={5434.416,-362.006,-19220.174}},
+    }},
 }
 do
-    local function liveCoin(item)
+    manager.eggKey="Coins"
+    local rows,lastGroup={},nil
+    local function groupOf(key)
+        for _,group in ipairs(manager.eggGroups) do if group.Key==key then return group end end
+    end
+    local function resolve(path)
         local current=workspace
-        for _,name in ipairs(item.Path) do current=current and current:FindFirstChild(name) end
+        for _,name in ipairs(path or {}) do current=current and current:FindFirstChild(name) end
         return current
     end
-    local function completed()
-        local ok,value=pcall(function() return HttpService:JSONDecode(player:GetAttribute("EasterEggs") or "") end)
-        return ok and type(value)=="table" and value.Coins==true
+    local function liveTarget(item)
+        local anchor=resolve(item.AnchorPath)
+        if anchor and anchor:IsA("BasePart") then return anchor end
+        local root=resolve(item.Path)
+        if not root then return nil end
+        if root:IsA("BasePart") then return root end
+        local prompt=root:FindFirstChildWhichIsA("ProximityPrompt",true)
+        local ancestor=prompt and prompt.Parent
+        while ancestor and ancestor~=root do
+            if ancestor:IsA("BasePart") then return ancestor end
+            ancestor=ancestor.Parent
+        end
+        local part=root:FindFirstChild("HumanoidRootPart") or root.PrimaryPart
+        if part and part:IsA("BasePart") then return part end
+        return nil
     end
-    manager.refreshCoins=function()
+    local function readStates()
+        local ok,value=pcall(function() return HttpService:JSONDecode(player:GetAttribute("EasterEggs") or "") end)
+        return ok and type(value)=="table" and value or {}
+    end
+    manager.refreshEggs=function()
         if not alive then return end
-        manager.ui.coinStatus.Text=completed() and "Hidden Coins complete (+2 Luck)." or "Teleport to a coin, then use its prompt."
-        for _,item in ipairs(manager.coinCatalog) do
-            local target=liveCoin(item)
-            manager.ui.coinRows[item.Name].hint.Text=target and "Live coin location" or "Saved map location"
+        local group=groupOf(manager.eggKey)
+        local states=readStates()
+        local done=0
+        for _,item in ipairs(manager.eggGroups) do if states[item.Key]==true then done=done+1 end end
+        manager.ui.eggSelector.Text=group.Label.."  v"
+        local summary=states[group.Key]==true and (group.Label.." complete ("..group.Reward..").") or ("Reward: "..group.Reward..".")
+        manager.ui.eggStatus.Text=(manager.eggMessage and (manager.eggMessage.."\n") or "")..summary..("\n%d teleport locations | Easter Eggs: %d / %d"):format(#group.Points,done,#manager.eggGroups)
+        manager.ui.eggNote.Text=group.Note
+        if lastGroup~=group.Key then
+            for _,child in ipairs(manager.ui.eggList:GetChildren()) do if child:IsA("Frame") then child:Destroy() end end
+            rows={} lastGroup=group.Key
+            for index,item in ipairs(group.Points) do
+                local pointId=item.Id
+                local row=make("Frame",manager.ui.eggList,{Name="EggPointRow_"..group.Key.."_"..item.Id,Size=UDim2.new(1,0,0,58),BackgroundColor3=C.field,BorderSizePixel=0,LayoutOrder=index})
+                round(row)
+                text(row,item.Label,UDim2.fromOffset(10,2),UDim2.new(1,-120,0,28),14).Font=Enum.Font.BuilderSansBold
+                local hint=text(row,"",UDim2.fromOffset(10,30),UDim2.new(1,-120,0,20),11)
+                hint.TextColor3=C.muted
+                local b=button(row,"TELEPORT",UDim2.new(1,-108,0,13),UDim2.fromOffset(98,32))
+                b.Name=group.Key=="Coins" and ("TeleportCoin_"..item.Id) or ("TeleportEgg_"..group.Key.."_"..item.Id)
+                b.Activated:Connect(function() manager.teleportEgg(pointId) end)
+                rows[item.Id]=hint
+            end
+        end
+        for _,item in ipairs(group.Points) do
+            rows[item.Id].Text=liveTarget(item) and (item.Kind=="NPC" and "Live NPC location" or "Live item location") or "Saved map location"
         end
     end
-    manager.teleportCoin=function(name)
-        if busy or boss.running or boss.active then manager.ui.coinStatus.Text="Stop active runs before teleporting." return end
+    manager.openEggChoice=function()
+        local choices={}
+        for _,group in ipairs(manager.eggGroups) do choices[#choices+1]={Id=group.Key,Label=group.Label.." | "..group.Reward} end
+        manager.openChoice("Easter Eggs",choices,manager.eggKey,function(key)
+            if not groupOf(key) then return end
+            manager.eggKey=key manager.eggMessage=nil manager.refreshEggs()
+        end,manager.ui.eggSelector,"EasterEggOption_")
+    end
+    manager.teleportEgg=function(id)
+        if busy or boss.running or boss.active then manager.eggMessage="Stop active runs before teleporting." manager.refreshEggs() return end
         local item
-        for _,entry in ipairs(manager.coinCatalog) do if entry.Name==name then item=entry break end end
+        for _,point in ipairs(groupOf(manager.eggKey).Points) do if point.Id==id then item=point break end end
         if not item then return end
-        local target=liveCoin(item)
+        local target=liveTarget(item)
         local point=item.Position
         if target then
-            local ok,position=pcall(function()
-                local p=target:IsA("Model") and target:GetPivot().Position or target.Position
-                return {p.X,p.Y,p.Z}
-            end)
-            if ok then point=position else target=nil end
+            local ok,value=pcall(function() local p=target.Position return {p.X,p.Y,p.Z} end)
+            if ok then point=value else target=nil end
         end
         local ok,err=pcall(manager.moveToPoint,point,target)
-        manager.ui.coinStatus.Text=ok and ("Teleported to "..name..". Use its prompt to collect.") or ("Teleport failed: "..tostring(err))
+        manager.eggMessage=ok and ("Teleported to "..item.Label..".") or ("Teleport failed: "..tostring(err))
+        manager.refreshEggs()
     end
     local connection=player:GetAttributeChangedSignal("EasterEggs"):Connect(function()
-        if alive and coinPane.Visible then manager.refreshCoins() end
+        if alive and eggPane.Visible then manager.eggMessage=nil manager.refreshEggs() end
     end)
     gui.Destroying:Connect(function() connection:Disconnect() end)
 end
@@ -1313,7 +1389,7 @@ render = function()
     local isBuild=isSkill and nav.skill=="Build"
     miscRoot.Visible=nav.page=="Misc"
     miscPane.Visible=nav.page=="Misc" and nav.misc=="NPCs"
-    coinPane.Visible=nav.page=="Misc" and nav.misc=="Hidden Coins"
+    eggPane.Visible=nav.page=="Misc" and nav.misc=="Easter Eggs"
     bossPane.Visible=nav.page=="Auto Boss"
     configPane.Visible=nav.page=="Config"
     appearancePane.Visible=nav.page=="Settings"
@@ -1330,7 +1406,7 @@ render = function()
     refreshManagers()
     refreshBoss()
     if nav.page=="Misc" and nav.misc=="NPCs" and not manager.miscScanned then manager.scanNpcs() end
-    if nav.page=="Misc" and nav.misc=="Hidden Coins" then manager.refreshCoins() end
+    if nav.page=="Misc" and nav.misc=="Easter Eggs" then manager.refreshEggs() end
     activeLoadout.Text="Loadout: "..manager.active
     footer.Text=nav.page..(isSkill and (" / "..nav.skill.." / "..manager.active) or nav.page=="Misc" and (" / "..nav.misc) or "").."  |  Right Shift: show/hide"
     if not isBuild then return end
@@ -1430,7 +1506,7 @@ for index,name in ipairs({"Build","Loadouts"}) do
     nav.subButtons[name]=b
     b.Activated:Connect(function() nav.page="Skill Tree" nav.skill=section render() end)
 end
-for index,name in ipairs({"NPCs","Hidden Coins"}) do
+for index,name in ipairs({"NPCs","Easter Eggs"}) do
     local section=name
     local b=button(miscTabs,name,UDim2.fromOffset(10+(index-1)*132,4),UDim2.fromOffset(124,30))
     b.Name="MiscNav_"..name nav.miscButtons[name]=b
@@ -1553,7 +1629,7 @@ do
     manager.closeChoice=function() popup.Visible=false dismiss.Visible=false end
     dismiss.Activated:Connect(manager.closeChoice)
     closeMenu.Activated:Connect(manager.closeChoice)
-    manager.openChoice=function(caption,choices,current,callback,anchor)
+    manager.openChoice=function(caption,choices,current,callback,anchor,optionPrefix)
         for _,child in ipairs(options:GetChildren()) do if child:IsA("TextButton") then child:Destroy() end end
         heading.Text=caption
         local w=math.min(350,window.Size.X.Offset-24)
@@ -1570,7 +1646,7 @@ do
         for index,option in ipairs(choices) do
             local choice=option.Id
             local b=button(options,option.Label,UDim2.new(),UDim2.new(1,-6,0,32),choice==current and C.selected or C.field)
-            b.Name="DifficultyOption_"..choice b.LayoutOrder=index b.ZIndex=93
+            b.Name=(optionPrefix or "DifficultyOption_")..choice b.LayoutOrder=index b.ZIndex=93
             b.TextColor3=choice==current and C.accent or C.text
             b.Activated:Connect(function() manager.closeChoice() callback(choice) end)
         end
