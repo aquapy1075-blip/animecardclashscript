@@ -30,7 +30,7 @@ if type(gethui)=="function" then
     if ok and typeof(host)=="Instance" then uiHost=host end
 end
 local old=uiHost:FindFirstChild("SkillTreeBuildUI") or (uiHost~=playerGui and playerGui:FindFirstChild("SkillTreeBuildUI"))
-if old and old:GetAttribute("BuildVersion") == 22 then
+if old and old:GetAttribute("BuildVersion") == 23 then
     old.Enabled = true
     old.DisplayOrder=2147483647
     local window = old:FindFirstChild("Window")
@@ -272,7 +272,7 @@ local window = make("Frame", gui, {
     Position = UDim2.fromScale(0.5, 0.5), AnchorPoint = Vector2.new(0.5, 0.5),
     BackgroundColor3 = C.bg, BorderSizePixel = 0,
 })
-gui:SetAttribute("BuildVersion", 22)
+gui:SetAttribute("BuildVersion", 23)
 round(window, 18)
 make("UIStroke", window, {Thickness=1, Transparency=0.38, Color=C.accent})
 make("Frame", window, {Name="AccentLine", Position=UDim2.fromOffset(18, 0), Size=UDim2.new(1, -36, 0, 2), BackgroundColor3=C.accent, BorderSizePixel=0})
@@ -288,7 +288,7 @@ round(iconTile, 10)
 local icon = make("ImageLabel", iconTile, {BackgroundTransparency=1, Size=UDim2.fromScale(1, 1), Image="rbxthumb://type=GameIcon&id=" .. tostring(game.GameId or game.PlaceId) .. "&w=150&h=150", ScaleType=Enum.ScaleType.Crop})
 round(icon, 10)
 text(header, "ZENITH", UDim2.fromOffset(54, 6), UDim2.new(1, -62, 0, 19), 16).Font = Enum.Font.BuilderSansBold
-local versionTag=text(header,"V22",UDim2.fromOffset(54,27),UDim2.fromOffset(32,14),10)
+local versionTag=text(header,"V23",UDim2.fromOffset(54,27),UDim2.fromOffset(32,14),10)
 versionTag.TextXAlignment=Enum.TextXAlignment.Center versionTag.BackgroundTransparency=.08 round(versionTag,4)
 skin(versionTag,"BackgroundColor3","selected") skin(versionTag,"TextColor3","accent")
 do
@@ -1043,7 +1043,11 @@ do
             if not alive or token~=generation or not boss.running then return end
             local ok,err=pcall(function() boss:tick() end)
             if not ok then boss.running=false boss.status="Auto Boss error: "..tostring(err) end
-            refreshBoss()
+            local rendered,renderError=pcall(refreshBoss)
+            if not rendered and not manager.lastBossRenderError then
+                manager.lastBossRenderError=tostring(renderError)
+                warn("[SkillTreeUI] Boss UI refresh failed; scheduler continues: ",renderError)
+            end
             if boss.running then task.delay(.25,pulse) end
         end
         pulse()
@@ -1057,13 +1061,13 @@ do
     if ports.NPCCooldown then
         signalConnections[#signalConnections+1]=ports.NPCCooldown.OnClientEvent:Connect(function(name,seconds,difficulty)
             if not alive then return end
-            boss:onCooldown(name,seconds,difficulty) refreshBoss()
+            boss:onCooldown(name,seconds,difficulty) pcall(refreshBoss)
         end)
     end
     if ports.BattleUpdate then
         signalConnections[#signalConnections+1]=ports.BattleUpdate.OnClientEvent:Connect(function(packet)
             if not alive then return end
-            boss:onBattle(packet) refreshBoss()
+            boss:onBattle(packet) pcall(refreshBoss)
         end)
     end
     gui.Destroying:Connect(function()
@@ -2448,7 +2452,7 @@ do
         if state~=Enum.TeleportState.Started and state~=Enum.TeleportState.InProgress then return end
         local queue=queue_on_teleport or queueonteleport or (type(syn)=="table" and syn.queue_on_teleport)
         if type(queue)~="function" then show("Auto execute unavailable: no teleport queue API.") return end
-        local success=pcall(queue,"if not game:IsLoaded() then game.Loaded:Wait() end; loadstring(game:HttpGet('https://raw.githubusercontent.com/aquapy1075-blip/animecardclashscript/main/SkillTreeUI.lua?v=22'))()")
+        local success=pcall(queue,"if not game:IsLoaded() then game.Loaded:Wait() end; loadstring(game:HttpGet('https://raw.githubusercontent.com/aquapy1075-blip/animecardclashscript/main/SkillTreeUI.lua?v=23'))()")
         queued=success show(success and "Script queued for the next server. Save Config to restore preferences." or "Teleport queue failed.")
     end) end
     if teleports and teleports.TeleportInitFailed then connections[#connections+1]=teleports.TeleportInitFailed:Connect(function(who,_,message)
@@ -2504,12 +2508,12 @@ do
         b.TextColor3=manager.hideBossSyncUI and C.accent or C.text
         for _,record in pairs(tracked) do suppress(record) end
         -- Keep the script accessible if a native dialog hides other ScreenGuis.
-        if manager.hideBossSyncUI and gui.Enabled==false then gui.Enabled=true end
+        if manager.hideBossSyncUI then pcall(function() if gui.Enabled==false then gui.Enabled=true end end) end
     end
     for _,object in ipairs(playerGui:GetDescendants()) do watch(object) end
     connections[#connections+1]=playerGui.DescendantAdded:Connect(watch)
     connections[#connections+1]=gui:GetPropertyChangedSignal("Enabled"):Connect(function()
-        if not stopped and manager.hideBossSyncUI and gui.Enabled==false then gui.Enabled=true end
+        if not stopped and manager.hideBossSyncUI then pcall(function() if gui.Enabled==false then gui.Enabled=true end end) end
     end)
     gui.Destroying:Connect(function()
         stopped=true
@@ -2698,7 +2702,7 @@ do
         wasHidden=manager.hideBattleUI
         for _,record in pairs(tracked) do suppress(record) end
         -- Native BattleView hides other ScreenGuis, including executor UIs parented to PlayerGui.
-        if shouldHide() and gui.Enabled==false then gui.Enabled=true end
+        if shouldHide() then pcall(function() if gui.Enabled==false then gui.Enabled=true end end) end
     end
     for _,object in ipairs(playerGui:GetDescendants()) do watch(object) end
     connections[#connections+1]=playerGui.DescendantAdded:Connect(watch)
@@ -2707,7 +2711,7 @@ do
         connections[#connections+1]=lighting.DescendantAdded:Connect(watch)
     end
     connections[#connections+1]=gui:GetPropertyChangedSignal("Enabled"):Connect(function()
-        if not stopped and shouldHide() and gui.Enabled==false then gui.Enabled=true end
+        if not stopped and shouldHide() then pcall(function() if gui.Enabled==false then gui.Enabled=true end end) end
     end)
     gui.Destroying:Connect(function()
         stopped=true
