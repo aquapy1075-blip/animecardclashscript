@@ -10,7 +10,7 @@ local env = getgenv and getgenv() or _G
 local session = type(env.SkillTreeBuildSession)=="table" and env.SkillTreeBuildSession or {}
 session.profiles = type(session.profiles)=="table" and session.profiles or {}
 env.SkillTreeBuildSession = session
-local manager = {ui={},autoYamato=false,hideBattleUI=false,hideBossSyncUI=false,serverOptions={["Anti-AFK"]=false,["Auto Execute After Hop"]=false,["Auto Reconnect"]=false}}
+local manager = {ui={},autoYamato=false,autoGateway=false,gatewayChoice="Any",gatewayWebhook="",hideBattleUI=false,hideBossSyncUI=false,serverOptions={["Anti-AFK"]=false,["Auto Execute After Hop"]=false,["Auto Reconnect"]=false}}
 local nav={page="Auto Boss",skill="Build",misc="NPCs",core=1,buttons={},subButtons={},miscButtons={}}
 local selected=-3
 local navigate=function() end
@@ -30,7 +30,7 @@ if type(gethui)=="function" then
     if ok and typeof(host)=="Instance" then uiHost=host end
 end
 local old=uiHost:FindFirstChild("SkillTreeBuildUI") or (uiHost~=playerGui and playerGui:FindFirstChild("SkillTreeBuildUI"))
-if old and old:GetAttribute("BuildVersion") == 19 then
+if old and old:GetAttribute("BuildVersion") == 20 then
     old.Enabled = true
     old.DisplayOrder=2147483647
     local window = old:FindFirstChild("Window")
@@ -272,7 +272,7 @@ local window = make("Frame", gui, {
     Position = UDim2.fromScale(0.5, 0.5), AnchorPoint = Vector2.new(0.5, 0.5),
     BackgroundColor3 = C.bg, BorderSizePixel = 0,
 })
-gui:SetAttribute("BuildVersion", 19)
+gui:SetAttribute("BuildVersion", 20)
 round(window, 18)
 make("UIStroke", window, {Thickness=1, Transparency=0.38, Color=C.accent})
 make("Frame", window, {Name="AccentLine", Position=UDim2.fromOffset(18, 0), Size=UDim2.new(1, -36, 0, 2), BackgroundColor3=C.accent, BorderSizePixel=0})
@@ -288,7 +288,7 @@ round(iconTile, 10)
 local icon = make("ImageLabel", iconTile, {BackgroundTransparency=1, Size=UDim2.fromScale(1, 1), Image="rbxthumb://type=GameIcon&id=" .. tostring(game.GameId or game.PlaceId) .. "&w=150&h=150", ScaleType=Enum.ScaleType.Crop})
 round(icon, 10)
 text(header, "ZENITH", UDim2.fromOffset(54, 6), UDim2.new(1, -62, 0, 19), 16).Font = Enum.Font.BuilderSansBold
-local versionTag=text(header,"V19",UDim2.fromOffset(54,27),UDim2.fromOffset(32,14),10)
+local versionTag=text(header,"V20",UDim2.fromOffset(54,27),UDim2.fromOffset(32,14),10)
 versionTag.TextXAlignment=Enum.TextXAlignment.Center versionTag.BackgroundTransparency=.08 round(versionTag,4)
 skin(versionTag,"BackgroundColor3","selected") skin(versionTag,"TextColor3","accent")
 do
@@ -551,6 +551,38 @@ do
 end
 manager.ui.yamatoStatus=text(panelRow(automationPane,56),"Off.",UDim2.fromOffset(10,0),UDim2.new(1,-20,1,0),12)
 panelLabel(automationPane,"Visits the sword when ready, then returns to your position.")
+
+local gatewayPane=scrollPage("MiscGateway",miscRoot)
+gatewayPane.Position=UDim2.fromOffset(0,44) gatewayPane.Size=UDim2.new(1,0,1,-44)
+panelLabel(gatewayPane,"GATEWAY")
+manager.ui.gatewayStatus=text(panelRow(gatewayPane,58),"Watching for a gateway...",UDim2.fromOffset(10,0),UDim2.new(1,-20,1,0),12)
+do
+    local row=panelRow(gatewayPane,44)
+    text(row,"Gateway",UDim2.fromOffset(10,0),UDim2.new(1,-175,1,0),13)
+    manager.ui.gatewaySelector=button(row,"Any",UDim2.new(1,-164,0,6),UDim2.fromOffset(156,32))
+    manager.ui.gatewaySelector.Name="GatewaySelector"
+    manager.ui.gatewaySelector.Activated:Connect(function() manager.chooseGateway() end)
+end
+do
+    local row=panelRow(gatewayPane,44)
+    text(row,"Auto Join Gateway",UDim2.fromOffset(10,0),UDim2.new(1,-125,1,0),13)
+    manager.ui.gatewayToggle=button(row,"",UDim2.new(1,-62,.5,-14),UDim2.fromOffset(48,28))
+    manager.ui.gatewayToggle.Name="AutoJoinGatewayToggle"
+    manager.ui.gatewayThumb=make("Frame",manager.ui.gatewayToggle,{Position=UDim2.fromOffset(3,3),Size=UDim2.fromOffset(16,16),BackgroundColor3=C.panel,BorderSizePixel=0}) round(manager.ui.gatewayThumb,10)
+    manager.ui.gatewayToggle.Activated:Connect(function() manager.autoGateway=not manager.autoGateway manager.refreshGateway() remember() end)
+end
+actions(gatewayPane,{{"JOIN NOW",function() manager.joinGateway() end}})
+panelLabel(gatewayPane,"SPAWN WEBHOOK")
+do
+    local row=panelRow(gatewayPane,44)
+    manager.ui.gatewayWebhook=field(row,"GatewayWebhook","",UDim2.fromOffset(8,6),UDim2.new(1,-16,0,32))
+    manager.ui.gatewayWebhook.PlaceholderText="Discord webhook URL (optional)"
+    manager.ui.gatewayWebhook.FocusLost:Connect(function()
+        manager.gatewayWebhook=manager.ui.gatewayWebhook.Text
+        remember()
+    end)
+end
+panelLabel(gatewayPane,"Sends one notification per gateway spawn. URL stays in your local profile.")
 
 local eggPane=scrollPage("EasterEggs",miscRoot)
 eggPane.Position=UDim2.fromOffset(0,44) eggPane.Size=UDim2.new(1,0,1,-44)
@@ -1434,7 +1466,7 @@ do
         stash()
         local builds={}
         for name,build in pairs(manager.loadouts) do builds[name]=pack(unpackBuild(build)) end
-        return {version=1,misc={eggESP=manager.eggESPEnabled==true,autoYamato=manager.autoYamato},selections={mainMap=manager.bossViews.Bosses.map,miniMap=manager.bossViews["Mini Bosses"].map,category=manager.bossView.kind,eggGroup=manager.eggKey},hideBossSyncUI=manager.hideBossSyncUI,hideBattleUI=manager.hideBattleUI,loadouts=builds,active=manager.active,theme=themeName,opacity=opacity,geometry=copyGeometry(geometry),boss=boss:exportConfig(),server={antiAfk=manager.serverOptions["Anti-AFK"],autoExecute=manager.serverOptions["Auto Execute After Hop"],autoReconnect=manager.serverOptions["Auto Reconnect"]}}
+        return {version=1,misc={eggESP=manager.eggESPEnabled==true,autoYamato=manager.autoYamato,autoGateway=manager.autoGateway,gatewayChoice=manager.gatewayChoice,gatewayWebhook=manager.gatewayWebhook},selections={mainMap=manager.bossViews.Bosses.map,miniMap=manager.bossViews["Mini Bosses"].map,category=manager.bossView.kind,eggGroup=manager.eggKey},hideBossSyncUI=manager.hideBossSyncUI,hideBattleUI=manager.hideBattleUI,loadouts=builds,active=manager.active,theme=themeName,opacity=opacity,geometry=copyGeometry(geometry),boss=boss:exportConfig(),server={antiAfk=manager.serverOptions["Anti-AFK"],autoExecute=manager.serverOptions["Auto Execute After Hop"],autoReconnect=manager.serverOptions["Auto Reconnect"]}}
     end
     remember=function() session.current=snapshot() end
     local function message(value)
@@ -1473,6 +1505,11 @@ do
         for _,group in ipairs(manager.eggGroups) do if group.Key==selections.eggGroup then manager.eggKey=group.Key break end end
         manager.autoYamato=type(raw.misc)=="table" and raw.misc.autoYamato==true
         if manager.refreshYamato then manager.refreshYamato() end
+        manager.autoGateway=type(raw.misc)=="table" and raw.misc.autoGateway==true
+        manager.gatewayChoice=type(raw.misc)=="table" and type(raw.misc.gatewayChoice)=="string" and raw.misc.gatewayChoice or "Any"
+        manager.gatewayWebhook=type(raw.misc)=="table" and type(raw.misc.gatewayWebhook)=="string" and raw.misc.gatewayWebhook or ""
+        manager.ui.gatewayWebhook.Text=manager.gatewayWebhook
+        if manager.refreshGateway then manager.refreshGateway() end
         local eggESP=type(raw.misc)=="table" and raw.misc.eggESP==true
         if manager.toggleEggESP and eggESP~=(manager.eggESPEnabled==true) then manager.toggleEggESP() end
         boss:importConfig(raw.boss)
@@ -1799,6 +1836,7 @@ render = function()
     miscPane.Visible=nav.page=="Misc" and nav.misc=="NPCs"
     eggPane.Visible=nav.page=="Misc" and nav.misc=="Easter Eggs"
     automationPane.Visible=nav.page=="Misc" and nav.misc=="Automation"
+    gatewayPane.Visible=nav.page=="Misc" and nav.misc=="Gateway"
     bossPane.Visible=nav.page=="Auto Boss"
     configPane.Visible=nav.page=="Config"
     appearancePane.Visible=nav.page=="Settings"
@@ -1915,9 +1953,9 @@ for index,name in ipairs({"Build","Loadouts"}) do
     nav.subButtons[name]=b
     b.Activated:Connect(function() nav.page="Skill Tree" nav.skill=section render() end)
 end
-for index,name in ipairs({"NPCs","Easter Eggs","Automation"}) do
+for index,name in ipairs({"NPCs","Easter Eggs","Automation","Gateway"}) do
     local section=name
-    local b=button(miscTabs,name,UDim2.new((index-1)/3,6,0,4),UDim2.new(1/3,-12,0,30))
+    local b=button(miscTabs,name,UDim2.new((index-1)/4,6,0,4),UDim2.new(1/4,-12,0,30))
     b.Name="MiscNav_"..name nav.miscButtons[name]=b
     b.Activated:Connect(function() nav.page="Misc" nav.misc=section render() end)
 end
@@ -1934,6 +1972,7 @@ refreshAppearance = function()
         b.TextColor3 = name == themeName and C.accent or C.text
     end
     if manager.refreshYamato then manager.refreshYamato() end
+    if manager.refreshGateway then manager.refreshGateway() end
     if manager.refreshServerServices then manager.refreshServerServices() end
     manager.ui.themeSelector.Text=themeName..""
     opacityValue.Text = tostring(opacity) .. "%"
@@ -2409,7 +2448,7 @@ do
         if state~=Enum.TeleportState.Started and state~=Enum.TeleportState.InProgress then return end
         local queue=queue_on_teleport or queueonteleport or (type(syn)=="table" and syn.queue_on_teleport)
         if type(queue)~="function" then show("Auto execute unavailable: no teleport queue API.") return end
-        local success=pcall(queue,"if not game:IsLoaded() then game.Loaded:Wait() end; loadstring(game:HttpGet('https://raw.githubusercontent.com/aquapy1075-blip/animecardclashscript/main/SkillTreeUI.lua?v=19'))()")
+        local success=pcall(queue,"if not game:IsLoaded() then game.Loaded:Wait() end; loadstring(game:HttpGet('https://raw.githubusercontent.com/aquapy1075-blip/animecardclashscript/main/SkillTreeUI.lua?v=20'))()")
         queued=success show(success and "Script queued for the next server. Save Config to restore preferences." or "Teleport queue failed.")
     end) end
     if teleports and teleports.TeleportInitFailed then connections[#connections+1]=teleports.TeleportInitFailed:Connect(function(who,_,message)
@@ -2761,10 +2800,153 @@ do
     end)
 end
 
+-- A gateway is a short-lived Workspace.ActiveGateway child. Use its live entrance,
+-- not fixed lobby coordinates: posters and floor doors can spawn in different spots.
+do
+    local stopped=false
+    local active=workspace:FindFirstChild("ActiveGateway")
+    local seen=setmetatable({},{__mode="k"})
+    local lastAttempt=setmetatable({},{__mode="k"})
+    local joining=false
+    local listeners={}
+    local names={Hallownest=true,InfinityCastle=true,Pizzaplex=true,DoubleDungeon=true,Hell=true}
+    local function current()
+        active=workspace:FindFirstChild("ActiveGateway") or active
+        if not active or not active.Parent then return nil end
+        for _,gate in ipairs(active:GetChildren()) do
+            if names[gate.Name] and (manager.gatewayChoice=="Any" or manager.gatewayChoice==gate.Name) then return gate end
+        end
+        return nil
+    end
+    local function show(value)
+        if alive and manager.ui.gatewayStatus then manager.ui.gatewayStatus.Text=value end
+    end
+    function manager.refreshGateway()
+        local on=manager.autoGateway
+        manager.ui.gatewayToggle:SetAttribute("ToggleState",on)
+        manager.ui.gatewayToggle.BackgroundColor3=on and C.accent or C.line
+        manager.ui.gatewayThumb.Position=UDim2.fromOffset(on and 23 or 3,3)
+        manager.ui.gatewayThumb.BackgroundColor3=C.panel
+        manager.ui.gatewaySelector.Text=manager.gatewayChoice
+        local gate=current()
+        if gate then show("Active: "..gate.Name..(on and " | Auto Join on" or " | Join Now to enter"))
+        else show("No selected gateway is active"..(on and "; watching for spawn." or ".")) end
+    end
+    function manager.chooseGateway()
+        local choices={{Id="Any",Label="Any gateway"}}
+        for _,name in ipairs({"Hallownest","InfinityCastle","Pizzaplex","DoubleDungeon","Hell"}) do
+            choices[#choices+1]={Id=name,Label=name}
+        end
+        manager.openChoice("Gateway",choices,manager.gatewayChoice,function(name)
+            if name~="Any" and not names[name] then return end
+            manager.gatewayChoice=name manager.refreshGateway() remember()
+        end,manager.ui.gatewaySelector,"GatewayOption_")
+    end
+    local function sendWebhook(gate)
+        local url=manager.gatewayWebhook
+        if type(url)~="string" or not (url:match("^https://discord%.com/api/webhooks/%d+/[%w_%-]+$") or url:match("^https://discordapp%.com/api/webhooks/%d+/[%w_%-]+$")) then
+            if url~="" then show("Gateway spawned; webhook URL is invalid.") end
+            return
+        end
+        local http=type(request)=="function" and request or type(http_request)=="function" and http_request
+        if not http then show("Gateway spawned; executor HTTP request unavailable.") return end
+        local name=gate.Name
+        task.spawn(function()
+            local payload={content="🚪 **"..name.."** gateway spawned in Zenith.\nPlace: "..tostring(game.PlaceId).." | Job: `"..tostring(game.JobId).."`"}
+            local ok,response=pcall(http,{Url=url,Method="POST",Headers={["Content-Type"]="application/json"},Body=HttpService:JSONEncode(payload)})
+            if not ok then show("Gateway spawned; webhook request failed.")
+            elseif type(response)=="table" and response.StatusCode and (response.StatusCode<200 or response.StatusCode>=300) then show("Gateway spawned; webhook HTTP "..tostring(response.StatusCode)..".") end
+        end)
+    end
+    local function join(gate)
+        if joining or stopped or not alive then return end
+        if not gate or not gate.Parent then show("No selected gateway is active.") return end
+        if player:GetAttribute("InGateway") then show("Already inside a gateway.") return end
+        local char=player.Character
+        local root=char and char:FindFirstChild("HumanoidRootPart")
+        if not root then show("Character is not ready.") return end
+        joining=true lastAttempt[gate]=os.clock()
+        task.spawn(function()
+            local ok,err=pcall(function()
+                local candidates={}
+                for _,model in ipairs(gate:GetChildren()) do
+                    if model.Name~="Area" then
+                        local prompt=model:FindFirstChildWhichIsA("ProximityPrompt",true)
+                        local part=prompt and prompt.Parent
+                        if part and part:IsA("BasePart") then candidates[#candidates+1]={part=part,prompt=prompt} end
+                    end
+                end
+                if #candidates==0 then
+                    local entrance=gate:FindFirstChild("Entrance",true)
+                    local part=entrance and (entrance:IsA("BasePart") and entrance or entrance:FindFirstChildWhichIsA("BasePart",true))
+                    if not part then
+                        for _,model in ipairs(gate:GetChildren()) do
+                            if model.Name~="Area" then part=model:IsA("BasePart") and model or model:FindFirstChildWhichIsA("BasePart",true) if part then break end end
+                        end
+                    end
+                    if part then candidates[1]={part=part} end
+                end
+                assert(#candidates>0,"entrance has not loaded")
+                table.sort(candidates,function(a,b) return (a.part.Position-root.Position).Magnitude<(b.part.Position-root.Position).Magnitude end)
+                local target=candidates[1]
+                assert(gate.Parent and target.part.Parent,"gateway expired")
+                if target.prompt then
+                    assert(type(fireproximityprompt)=="function","executor prompt support unavailable")
+                    manager.moveToPoint({target.part.Position.X,target.part.Position.Y,target.part.Position.Z},target.part)
+                    task.wait(.25)
+                    assert(gate.Parent and target.prompt.Parent,"gateway expired")
+                    fireproximityprompt(target.prompt)
+                else
+                    char:PivotTo(target.part.CFrame+Vector3.new(0,2,0))
+                end
+                show("Joining "..gate.Name.."; waiting for game confirmation...")
+            end)
+            if not ok then show("Join failed: "..tostring(err)) end
+            joining=false
+        end)
+    end
+    manager.joinGateway=function() join(current()) end
+    local function spawn(gate)
+        if stopped or not names[gate.Name] or seen[gate] then return end
+        seen[gate]=true
+        sendWebhook(gate)
+        manager.refreshGateway()
+        if manager.autoGateway and (manager.gatewayChoice=="Any" or manager.gatewayChoice==gate.Name) then
+            task.delay(.5,function() if not stopped and gate.Parent then join(gate) end end)
+        end
+    end
+    local function attach(folder)
+        if not folder or folder.Name~="ActiveGateway" then return end
+        active=folder
+        listeners[#listeners+1]=folder.ChildAdded:Connect(spawn)
+        listeners[#listeners+1]=folder.ChildRemoved:Connect(function() manager.refreshGateway() end)
+        for _,gate in ipairs(folder:GetChildren()) do spawn(gate) end
+        manager.refreshGateway()
+    end
+    if workspace.ChildAdded then listeners[#listeners+1]=workspace.ChildAdded:Connect(attach) end
+    if active then attach(active) end
+    listeners[#listeners+1]=player:GetAttributeChangedSignal("InGateway"):Connect(function()
+        if player:GetAttribute("InGateway") then show("Joined gateway.") end
+    end)
+    local function pulse()
+        if stopped or not alive then return end
+        local gate=current()
+        if gate and manager.autoGateway and not player:GetAttribute("InGateway") and not joining and os.clock()-(lastAttempt[gate] or -math.huge)>=8 then join(gate) end
+        task.delay(2,pulse)
+    end
+    if type(task.delay)=="function" then task.delay(2,pulse) end
+    gui.Destroying:Connect(function()
+        stopped=true
+        for _,connection in ipairs(listeners) do connection:Disconnect() end
+    end)
+end
+
 for _,control in ipairs({manager.ui.BossMapSelector,manager.ui.bossTargets,manager.ui.themeSelector,manager.ui.scaleSelector,manager.ui.loadoutSelector,manager.ui.profileSelector,manager.ui.eggSelector,title}) do dropdownChevron(control) end
 for _,row in pairs(manager.ui.bossRows) do dropdownChevron(row.choose) end
+dropdownChevron(manager.ui.gatewaySelector)
 manager.initialize()
 manager.refreshServerServices()
 manager.startAutoSave()
 watchCamera()
 applyAppearance()
+
