@@ -30,7 +30,7 @@ if type(gethui)=="function" then
     if ok and typeof(host)=="Instance" then uiHost=host end
 end
 local old=uiHost:FindFirstChild("SkillTreeBuildUI") or (uiHost~=playerGui and playerGui:FindFirstChild("SkillTreeBuildUI"))
-if old and old:GetAttribute("BuildVersion") == 18 then
+if old and old:GetAttribute("BuildVersion") == 19 then
     old.Enabled = true
     old.DisplayOrder=2147483647
     local window = old:FindFirstChild("Window")
@@ -100,11 +100,11 @@ manager.bossCatalog={
 }
 
 local themes={
-    Midnight={bg='0D111B',side='121927',panel='192333',row='2B3A50',text='F4F8FF',muted='B8C7DD',accent='7DD3FC',line='536D8D',selected='244F7D',selectedText='FFFFFF',mint='53E1B0',gold='FFD47A',rose='FFA4BE',violet='C1AAFF'},
-    Ocean={bg='08182B',side='0B2036',panel='0E2B42',row='12364D',text='EAF8FF',muted='B8CEE2',accent='65C9FF',line='315A7A',selected='17465F',selectedText='DEF6FF',mint='53E1B0',gold='FFD47A',rose='FFA4BE',violet='C1AAFF'},
-    Emerald={bg='071C23',side='09252D',panel='0B3036',row='103B3F',text='EAFFF8',muted='B2D6CC',accent='35DCB2',line='2C6663',selected='104F4A',selectedText='D5FFF1',mint='68E9B6',gold='FFD47A',rose='FFA4BE',violet='C1AAFF'},
-    Violet={bg='151224',side='1D1931',panel='26203D',row='30294A',text='F5EFFF',muted='C6BCDD',accent='B49CFF',line='574B7C',selected='443364',selectedText='F4EAFF',mint='68E9B6',gold='FFD47A',rose='FFA4BE',violet='CBB5FF'},
-    Rose={bg='211421',side='2B1C2B',panel='352236',row='402B42',text='FFF0F7',muted='DFC0D3',accent='F19EC3',line='735068',selected='58364F',selectedText='FFF0F8',mint='68E9B6',gold='FFD47A',rose='FFB3CC',violet='CBB5FF'},
+    Midnight={bg='071522',side='091D2B',panel='0C2634',row='102F3E',text='EAFBFF',muted='88A8B8',accent='42DDEB',line='2D6274',selected='104B59',selectedText='D8FFFF',mint='53E1B0',gold='FFD47A',rose='FFA4BE',violet='C1AAFF'},
+    Ocean={bg='08182B',side='0B2036',panel='0E2B42',row='12364D',text='EAF8FF',muted='8DADC6',accent='65C9FF',line='315A7A',selected='17465F',selectedText='DEF6FF',mint='53E1B0',gold='FFD47A',rose='FFA4BE',violet='C1AAFF'},
+    Emerald={bg='071C23',side='09252D',panel='0B3036',row='103B3F',text='EAFFF8',muted='8AB7AE',accent='35DCB2',line='2C6663',selected='104F4A',selectedText='D5FFF1',mint='68E9B6',gold='FFD47A',rose='FFA4BE',violet='C1AAFF'},
+    Violet={bg='151224',side='1D1931',panel='26203D',row='30294A',text='F5EFFF',muted='AAA0C4',accent='B49CFF',line='574B7C',selected='443364',selectedText='F4EAFF',mint='68E9B6',gold='FFD47A',rose='FFA4BE',violet='CBB5FF'},
+    Rose={bg='211421',side='2B1C2B',panel='352236',row='402B42',text='FFF0F7',muted='BEA0B4',accent='F19EC3',line='735068',selected='58364F',selectedText='FFF0F8',mint='68E9B6',gold='FFD47A',rose='FFB3CC',violet='CBB5FF'},
     Light={bg='EDF5F7',side='E4EFF2',panel='F9FDFF',row='DDECF0',text='17333E',muted='526F7A',accent='0B7B8D',line='A3C4CE',selected='C9E8EA',selectedText='14566A',mint='197C61',gold='8D650B',rose='A74570',violet='7753A7'},
 }
 local function rgb(hex)
@@ -135,9 +135,13 @@ local function make(className, parent, properties)
         local base = obj.BackgroundTransparency
         if base < 1 then
             surfaces[obj] = base
-            obj.BackgroundTransparency = base + (1 - base) * opacity / 100 * (obj.Name=="Window" and .3 or 0)
+            obj.BackgroundTransparency = base + (1 - base) * opacity / 100 * .3
         end
     end
+    return obj
+end
+local function skin(obj,property,role)
+    styled[obj]=styled[obj] or {} styled[obj][property]=role obj[property]=C[role]
     return obj
 end
 local function applyAppearance()
@@ -146,7 +150,7 @@ local function applyAppearance()
         if obj.Parent then for key, role in pairs(properties) do obj[key] = C[role] end end
     end
     for obj, base in pairs(surfaces) do
-        if obj.Parent then obj.BackgroundTransparency = base + (1 - base) * opacity / 100 * (obj.Name=="Window" and .3 or 0) end
+        if obj.Parent then obj.BackgroundTransparency = base + (1 - base) * opacity / 100 * .3 end
     end
     refreshAppearance()
 end
@@ -164,14 +168,65 @@ local function button(parent, value, pos, size, color)
     local b = make("TextButton", parent, {
         Text = value, Position = pos, Size = size, BackgroundColor3 = color or C.field,
         TextColor3 = (color == C.accent or color == C.green or color == C.red) and C.bg or C.text,
-        Font = Enum.Font.BuilderSansMedium, TextSize = 13,
+        Font = Enum.Font.BuilderSansMedium, TextSize = 12, TextTruncate=Enum.TextTruncate.AtEnd,
         BorderSizePixel = 0, AutoButtonColor = true,
     })
     round(b)
-    make("UIStroke", b, {Name="ButtonOutline", Thickness=1, Transparency=0.42, Color=C.line})
+    if value=="" and size.X.Offset==48 and size.Y.Offset==28 then
+        b.Size=UDim2.fromOffset(42,22)
+        b.Position=UDim2.new(pos.X.Scale,pos.X.Offset+3,pos.Y.Scale,pos.Y.Offset+3)
+        round(b,11)
+    end
+    local edge=make("UIStroke", b, {Name="ButtonOutline", Thickness=1, Transparency=.74, Color=C.accent})
+    b.MouseEnter:Connect(function() edge.Transparency=.45 end)
+    b.MouseLeave:Connect(function() edge.Transparency=.74 end)
+    b.MouseButton1Down:Connect(function() edge.Transparency=.1 end)
+    b.MouseButton1Up:Connect(function() edge.Transparency=.45 end)
     return b
 end
 
+local corner=round
+local function vortexIcon(parent,kind,size,role)
+    local edge=size or 18
+    local host=make('Frame',parent,{Name='NavIcon',BackgroundTransparency=1,
+        Size=UDim2.fromOffset(edge,edge),Active=false})
+    local paths={
+        Boss={{3,7,7,11,12,3,17,11,21,7,19,20,5,20,3,7},{5,16,19,16}},
+        Dungeon={{6,3,6,21,18,21,18,3,6,3},{10,21,10,15,14,15,14,21},{9,7,9,9},{15,7,15,9}},
+        EX={{14,2,4,14,11,14,9,22,20,9,13,9,14,2}},
+        ['Boss Rush']={{2,7,12,7,12,3,20,10,12,17,12,13,2,13},{19,16,22,16,22,20,16,20}},
+        ['Divinity Tower']={{6,3,18,3,16,8,8,8,6,3},{8,8,16,16,18,21,6,21,8,16,16,8}},
+        Frenzy={{3,8,3,20,21,20,21,8,3,8},{3,8,6,3,18,3,21,8},{3,12,21,12},{11,10,13,10,13,15,11,15,11,10}},
+        Hardcore={{12,2,21,6,19,16,12,22,5,16,3,6,12,2},{8,16,16,8},{8,8,16,16}},
+        Hunt={{12,4,20,12,12,20,4,12,12,4},{12,1,12,7},{12,17,12,23},{1,12,7,12},{17,12,23,12}},
+        Config={{3,6,10,6,12,9,21,9,21,21,3,21,3,6},{3,12,21,12}},
+        Settings={{9,3,15,3,21,9,21,15,15,21,9,21,3,15,3,9,9,3},{12,8,16,12,12,16,8,12,12,8}},
+    }
+    paths["Skill Tree"]=paths.EX paths.Misc=paths.Hunt
+    for _,path in ipairs(paths[kind]or paths.Config)do
+        for index=1,#path-2,2 do
+            local x1,y1,x2,y2=path[index],path[index+1],path[index+2],path[index+3]
+            local dx,dy=x2-x1,y2-y1
+            local line=make('Frame',host,{Name='VectorStroke',BorderSizePixel=0,Active=false,
+                AnchorPoint=Vector2.new(.5,.5),
+                Position=UDim2.fromOffset((x1+x2)*edge/48,(y1+y2)*edge/48),
+                Size=UDim2.fromOffset(math.sqrt(dx*dx+dy*dy)*edge/24,1.5),
+                Rotation=math.deg(math.atan2(dy,dx)),
+            })
+            skin(line,'BackgroundColor3',role or'muted')
+        end
+    end
+    return host
+end
+
+
+local function dropdownChevron(control)
+    make("UIPadding",control,{PaddingRight=UDim.new(0,25),PaddingLeft=UDim.new(0,10)})
+    for i,rotation in ipairs({45,-45}) do
+        local arm=make("Frame",control,{Name="DropdownChevron"..i,AnchorPoint=Vector2.new(.5,.5),Position=UDim2.new(1,-17+(i-1)*4,.5,0),Size=UDim2.fromOffset(6,2),Rotation=rotation,BorderSizePixel=0})
+        skin(arm,"BackgroundColor3","muted")
+    end
+end
 local gui = make("ScreenGui", uiHost, {
     Name = "SkillTreeBuildUI", ResetOnSpawn = false, DisplayOrder = 2147483647, IgnoreGuiInset = true,
     ZIndexBehavior = Enum.ZIndexBehavior.Sibling,
@@ -217,7 +272,7 @@ local window = make("Frame", gui, {
     Position = UDim2.fromScale(0.5, 0.5), AnchorPoint = Vector2.new(0.5, 0.5),
     BackgroundColor3 = C.bg, BorderSizePixel = 0,
 })
-gui:SetAttribute("BuildVersion", 18)
+gui:SetAttribute("BuildVersion", 19)
 round(window, 18)
 make("UIStroke", window, {Thickness=1, Transparency=0.38, Color=C.accent})
 make("Frame", window, {Name="AccentLine", Position=UDim2.fromOffset(18, 0), Size=UDim2.new(1, -36, 0, 2), BackgroundColor3=C.accent, BorderSizePixel=0})
@@ -232,14 +287,22 @@ local iconTile = make("Frame", header, {Position=UDim2.fromOffset(12, 8), Size=U
 round(iconTile, 10)
 local icon = make("ImageLabel", iconTile, {BackgroundTransparency=1, Size=UDim2.fromScale(1, 1), Image="rbxthumb://type=GameIcon&id=" .. tostring(game.GameId or game.PlaceId) .. "&w=150&h=150", ScaleType=Enum.ScaleType.Crop})
 round(icon, 10)
-text(header, "AUTO MANAGER", UDim2.fromOffset(54, 4), UDim2.new(1, -62, 0, 22), 17).Font = Enum.Font.BuilderSansBold
-text(header, "BOSSES / SKILL TREE", UDim2.fromOffset(54, 25), UDim2.new(1, -62, 0, 16), 10).TextColor3 = C.muted
+text(header, "ZENITH", UDim2.fromOffset(54, 6), UDim2.new(1, -62, 0, 19), 16).Font = Enum.Font.BuilderSansBold
+local versionTag=text(header,"V19",UDim2.fromOffset(54,27),UDim2.fromOffset(32,14),10)
+versionTag.TextXAlignment=Enum.TextXAlignment.Center versionTag.BackgroundTransparency=.08 round(versionTag,4)
+skin(versionTag,"BackgroundColor3","selected") skin(versionTag,"TextColor3","accent")
+do
+    local subtitle=text(header,"Boss / Skill Tree",UDim2.fromOffset(94,27),UDim2.new(1,-220,0,14),10)
+    subtitle.TextWrapped=false subtitle.TextTruncate=Enum.TextTruncate.AtEnd skin(subtitle,"TextColor3","muted")
+end
 local badge = text(window, "READY", UDim2.new(1, -240, 0, 13), UDim2.fromOffset(96, 22), 11)
 badge.TextXAlignment = Enum.TextXAlignment.Center
 badge.TextColor3 = C.green
+badge.BackgroundTransparency=.08 badge.BackgroundColor3=C.selected round(badge,7)
 local minimize = button(window, "-", UDim2.new(1, -88, 0, 10), UDim2.fromOffset(32, 28))
 button(window,"Size",UDim2.new(1,-136,0,10),UDim2.fromOffset(40,28)).Activated:Connect(function() navigate("Settings") end)
-local close = button(window, "X", UDim2.new(1, -48, 0, 10), UDim2.fromOffset(32, 28), C.red)
+local close = button(window, "X", UDim2.new(1, -48, 0, 10), UDim2.fromOffset(32, 28))
+skin(close,"TextColor3","red")
 local tabs = make("ScrollingFrame", window, {
     Name="Sidebar", Position = UDim2.fromOffset(0, 48), Size = UDim2.new(1, 0, 0, 40),
     BackgroundColor3 = C.side, BorderSizePixel = 0, ScrollBarThickness = 0,
@@ -269,7 +332,7 @@ round(treeMenu)
 text(pane, "Use this tree", UDim2.new(1, -178, 0, 10), UDim2.fromOffset(108, 28), 13).TextColor3 = C.muted
 local enabledButton = button(pane, "", UDim2.new(1, -60, 0, 10), UDim2.fromOffset(48, 28))
 round(enabledButton, 14)
-local enabledKnob = make("Frame", enabledButton, {Size=UDim2.fromOffset(20, 20), Position=UDim2.fromOffset(4, 4), BackgroundColor3=C.muted, BorderSizePixel=0})
+local enabledKnob = make("Frame", enabledButton, {Size=UDim2.fromOffset(16, 16), Position=UDim2.fromOffset(3, 3), BackgroundColor3=C.panel, BorderSizePixel=0})
 round(enabledKnob, 10)
 local description = text(pane, "", UDim2.fromOffset(12, 42), UDim2.new(1, -24, 0, 28), 12)
 description.TextColor3 = C.muted
@@ -296,26 +359,27 @@ footer.TextTruncate=Enum.TextTruncate.AtEnd
 local function scrollPage(name,parent)
     local page = make("ScrollingFrame", parent or body, {
         Name=name, Position=UDim2.new(), Size=UDim2.fromScale(1,1),
-        BackgroundColor3=C.panel, BorderSizePixel=0, Visible=false,
+        BackgroundTransparency=1, BorderSizePixel=0, Visible=false,
         CanvasSize=UDim2.new(), AutomaticCanvasSize=Enum.AutomaticSize.Y, ScrollBarThickness=4,
     })
     round(page)
-    make("UIPadding", page, {PaddingTop=UDim.new(0, 10), PaddingBottom=UDim.new(0, 12), PaddingLeft=UDim.new(0, 12), PaddingRight=UDim.new(0, 12)})
-    make("UIListLayout", page, {Padding=UDim.new(0, 8), SortOrder=Enum.SortOrder.LayoutOrder})
+    make("UIPadding", page, {PaddingTop=UDim.new(0, 8), PaddingBottom=UDim.new(0, 12), PaddingLeft=UDim.new(0, 10), PaddingRight=UDim.new(0, 10)})
+    make("UIListLayout", page, {Padding=UDim.new(0, 6), SortOrder=Enum.SortOrder.LayoutOrder})
     return page
 end
 local function panelRow(page, height)
-    local row = make("Frame", page, {Size=UDim2.new(1, -4, 0, height or 44), BackgroundColor3=C.panel, BorderSizePixel=0})
-    make("UIStroke",row,{Name="RowOutline",Thickness=1,Transparency=.62,Color=C.line})
+    local row = make("Frame", page, {Size=UDim2.new(1, -2, 0, height or 44), BackgroundColor3=C.panel, BorderSizePixel=0})
+    make("UIStroke",row,{Name="RowOutline",Thickness=1,Transparency=.38,Color=C.line})
     row.LayoutOrder = #page:GetChildren()
-    round(row)
+    round(row,10)
     return row
 end
 local function panelLabel(page, caption)
-    local row=make("Frame",page,{Size=UDim2.new(1,-4,0,26),BackgroundTransparency=1})
+    local row=make("Frame",page,{Size=UDim2.new(1,0,0,24),BackgroundTransparency=1})
     row.LayoutOrder=#page:GetChildren()
-    local label=text(row,caption,UDim2.fromOffset(2,0),UDim2.new(1,-4,1,0),13)
-    label.Font=Enum.Font.BuilderSansBold label.TextColor3=C.accent styled[label].TextColor3="accent"
+    local label=text(row,caption,UDim2.fromOffset(2,0),UDim2.new(1,-4,1,0),14)
+    label.Font=Enum.Font.BuilderSansBold skin(label,"TextColor3","accent")
+    return row
 end
 
 local function field(parent, name, value, position, size)
@@ -350,9 +414,9 @@ for _,key in ipairs({"Anti-AFK","Auto Execute After Hop","Auto Reconnect"}) do
     local option=key
     local row=panelRow(appearancePane,44)
     text(row,key,UDim2.fromOffset(10,0),UDim2.new(1,-125,1,0),13).Font=Enum.Font.BuilderSansBold
-    local value=text(row,"OFF",UDim2.new(1,-114,0,0),UDim2.fromOffset(46,44),11) value.TextXAlignment=Enum.TextXAlignment.Right
+    local value=text(row,"OFF",UDim2.new(1,-114,0,0),UDim2.fromOffset(46,44),11) value.TextXAlignment=Enum.TextXAlignment.Right value.Visible=false
     local b=button(row,"",UDim2.new(1,-62,.5,-14),UDim2.fromOffset(48,28)) round(b,14)
-    local thumb=make("Frame",b,{Name="ToggleThumb",Position=UDim2.fromOffset(4,4),Size=UDim2.fromOffset(20,20),BackgroundColor3=C.text,BorderSizePixel=0}) round(thumb,10)
+    local thumb=make("Frame",b,{Name="ToggleThumb",Position=UDim2.fromOffset(3,3),Size=UDim2.fromOffset(16,16),BackgroundColor3=C.panel,BorderSizePixel=0}) round(thumb,10)
     b.Name="ServerToggle_"..key manager.ui.serverToggles[key]=b manager.ui.serverToggleParts[key]={value=value,thumb=thumb}
     b.Activated:Connect(function() manager.serverOptions[option]=not manager.serverOptions[option] manager.refreshServerServices() remember() end)
 end
@@ -362,7 +426,7 @@ local themeButtons = {}
 do
     local row=panelRow(appearancePane,44)
     text(row,"Theme",UDim2.fromOffset(10,0),UDim2.new(.4,0,1,0),13)
-    manager.ui.themeSelector=button(row,"Midnight  v",UDim2.new(1,-164,0,7),UDim2.fromOffset(154,30))
+    manager.ui.themeSelector=button(row,"Midnight  v",UDim2.new(1,-154,.5,-14),UDim2.fromOffset(144,28))
     manager.ui.themeSelector.Name="ThemeSelector"
     manager.ui.themeSelector.Activated:Connect(function()
         local choices={} for _,name in ipairs({"Midnight","Ocean","Emerald","Violet","Rose","Light"}) do choices[#choices+1]={Id=name,Label=name} end
@@ -381,7 +445,7 @@ do
     local presets={{"Auto",0},{"Small",65},{"Medium",80},{"Large",100},{"Extra large",115}}
     manager.ui.presets={}
     text(row,"Window scale",UDim2.fromOffset(10,0),UDim2.new(.4,0,1,0),13)
-    manager.ui.scaleSelector=button(row,"Auto  v",UDim2.new(1,-164,0,7),UDim2.fromOffset(154,30))
+    manager.ui.scaleSelector=button(row,"Auto  v",UDim2.new(1,-154,.5,-14),UDim2.fromOffset(144,28))
     manager.ui.scaleSelector.Name="ScaleSelector"
     manager.ui.scaleSelector.Activated:Connect(function()
         local choices={} for _,preset in ipairs(presets) do choices[#choices+1]={Id=tostring(preset[2]),Label=preset[1]} end
@@ -434,9 +498,9 @@ panelLabel(configPane,"AUTO SAVE")
 do
     local row=panelRow(configPane,44)
     text(row,"Auto Save / 5 seconds",UDim2.fromOffset(10,0),UDim2.new(1,-125,1,0),13).Font=Enum.Font.BuilderSansBold
-    local stateLabel=text(row,"ON",UDim2.new(1,-114,0,0),UDim2.fromOffset(46,44),11) stateLabel.TextXAlignment=Enum.TextXAlignment.Right
+    local stateLabel=text(row,"ON",UDim2.new(1,-114,0,0),UDim2.fromOffset(46,44),11) stateLabel.TextXAlignment=Enum.TextXAlignment.Right stateLabel.Visible=false
     local toggle=button(row,"",UDim2.new(1,-62,.5,-14),UDim2.fromOffset(48,28)) toggle.Name="AutoSaveConfigToggle" round(toggle,14)
-    local thumb=make("Frame",toggle,{Name="ToggleThumb",Position=UDim2.fromOffset(24,4),Size=UDim2.fromOffset(20,20),BackgroundColor3=C.text,BorderSizePixel=0}) round(thumb,10)
+    local thumb=make("Frame",toggle,{Name="ToggleThumb",Position=UDim2.fromOffset(23,3),Size=UDim2.fromOffset(16,16),BackgroundColor3=C.panel,BorderSizePixel=0}) round(thumb,10)
     manager.ui.autoSaveToggle=toggle manager.ui.autoSaveState=stateLabel manager.ui.autoSaveThumb=thumb
     toggle.Activated:Connect(function() manager.toggleAutoSave() end)
 end
@@ -479,9 +543,9 @@ panelLabel(automationPane,"YAMATO")
 do
     local row=panelRow(automationPane,44)
     text(row,"Auto Claim Yamato",UDim2.fromOffset(10,0),UDim2.new(1,-125,1,0),13).Font=Enum.Font.BuilderSansBold
-    local value=text(row,"OFF",UDim2.new(1,-114,0,0),UDim2.fromOffset(46,44),11) value.TextXAlignment=Enum.TextXAlignment.Right
+    local value=text(row,"OFF",UDim2.new(1,-114,0,0),UDim2.fromOffset(46,44),11) value.TextXAlignment=Enum.TextXAlignment.Right value.Visible=false
     local toggle=button(row,"",UDim2.new(1,-62,.5,-14),UDim2.fromOffset(48,28)) toggle.Name="AutoClaimYamatoToggle" round(toggle,14)
-    local thumb=make("Frame",toggle,{Position=UDim2.fromOffset(4,4),Size=UDim2.fromOffset(20,20),BackgroundColor3=C.text,BorderSizePixel=0}) round(thumb,10)
+    local thumb=make("Frame",toggle,{Position=UDim2.fromOffset(3,3),Size=UDim2.fromOffset(16,16),BackgroundColor3=C.panel,BorderSizePixel=0}) round(thumb,10)
     manager.ui.yamatoToggle=toggle manager.ui.yamatoState=value manager.ui.yamatoThumb=thumb
     toggle.Activated:Connect(function() manager.autoYamato=not manager.autoYamato manager.refreshYamato() remember() end)
 end
@@ -518,19 +582,20 @@ do
         end)
     end
 end
-panelLabel(bossPane,"AUTOMATION")
-manager.ui.bossStatus=text(panelRow(bossPane,52),"Stopped.",UDim2.fromOffset(10,0),UDim2.new(1,-20,1,0),13)
+manager.ui.bossControlHeading=panelLabel(bossPane,"Boss control center")
+manager.ui.bossStatus=text(panelRow(bossPane,58),"Stopped.",UDim2.fromOffset(10,27),UDim2.new(1,-20,0,24),12)
+text(manager.ui.bossStatus.Parent,"Status",UDim2.fromOffset(10,7),UDim2.new(1,-20,0,16),13).Font=Enum.Font.BuilderSansBold
 manager.ui.bossStatus.Parent.LayoutOrder=100000
 for _,spec in ipairs({{"Auto Boss","AutoBossMasterToggle","master"},{"Hide Boss Sync UI","HideBossSyncUIToggle","hide"},{"Hide Battle UI","HideBattleUIToggle","battle"}}) do
     local label,key,kind=spec[1],spec[2],spec[3]
-    local row=panelRow(bossPane,44)
+    local row=panelRow(bossPane,44) row.Name="BossSetting_"..kind
     local labelText=text(row,label,UDim2.fromOffset(10,0),UDim2.new(1,-125,1,0),13) labelText.Font=Enum.Font.BuilderSansBold
     if kind=="master" then manager.ui.bossAutoLabel=labelText end
     local value=text(row,"OFF",UDim2.new(1,-114,0,0),UDim2.fromOffset(46,44),11)
-    value.TextXAlignment=Enum.TextXAlignment.Right
+    value.TextXAlignment=Enum.TextXAlignment.Right value.Visible=false
     local toggle=button(row,"",UDim2.new(1,-62,.5,-14),UDim2.fromOffset(48,28))
     toggle.Name=key round(toggle,14)
-    local thumb=make("Frame",toggle,{Name="ToggleThumb",Position=UDim2.fromOffset(4,4),Size=UDim2.fromOffset(20,20),BackgroundColor3=C.text,BorderSizePixel=0}) round(thumb,10)
+    local thumb=make("Frame",toggle,{Name="ToggleThumb",Position=UDim2.fromOffset(3,3),Size=UDim2.fromOffset(16,16),BackgroundColor3=C.panel,BorderSizePixel=0}) round(thumb,10)
     if kind=="master" then
         manager.ui.bossToggleState=value manager.ui.bossToggle=toggle manager.ui.bossToggleThumb=thumb
         toggle.Activated:Connect(function() local kind=manager.bossView.kind if boss.running and manager.bossKindsEnabled[kind] then manager.stopBoss(kind) else manager.startBoss(kind) end end)
@@ -555,13 +620,13 @@ manager.bossViewChoices=function()
     end
     return choices
 end
-panelLabel(bossPane,"TARGETS")
+
 
 do
     local choices={{Id="All maps",Label="All maps"},{Id="Namek",Label="Namek"},{Id="Forbidden Valley",Label="Forbidden Valley"},{Id="Cloud Town",Label="Cloud Town"},{Id="Hueco Mundo",Label="Hueco Mundo"},{Id="Shibuya",Label="Shibuya"},{Id="Liberio",Label="Liberio"}}
     local row=panelRow(bossPane,44)
     text(row,"Map",UDim2.fromOffset(10,0),UDim2.new(1,-178,1,0),13).Font=Enum.Font.BuilderSansBold
-    local choose=button(row,"All maps",UDim2.new(1,-164,0,7),UDim2.fromOffset(154,30))
+    local choose=button(row,"All maps",UDim2.new(1,-154,.5,-14),UDim2.fromOffset(144,28))
     choose.Name="BossMapSelector" manager.ui.BossMapSelector=choose
     choose.Activated:Connect(function()
         manager.openChoice("Map",choices,manager.bossView.map,function(value) manager.bossView.map=value refreshBoss() end,choose,"BossMapSelectorOption_")
@@ -570,8 +635,8 @@ end
 
 do
     local row=panelRow(bossPane,44)
-    text(row,"Selected targets",UDim2.fromOffset(10,0),UDim2.new(1,-178,1,0),13).Font=Enum.Font.BuilderSansBold
-    local choose=button(row,"Select bosses  v",UDim2.new(1,-164,0,7),UDim2.fromOffset(154,30))
+    text(row,"Bosses",UDim2.fromOffset(10,0),UDim2.new(1,-178,1,0),13).Font=Enum.Font.BuilderSansBold
+    local choose=button(row,"Select bosses  v",UDim2.new(1,-154,.5,-14),UDim2.fromOffset(144,28))
     choose.Name="BossTargetsSelector" manager.ui.bossTargets=choose
     choose.Activated:Connect(function()
         manager.openChoice("Targets",manager.bossViewChoices(),function()
@@ -582,13 +647,13 @@ do
         end,choose,"BossTargetOption_",true)
     end)
 end
-panelLabel(bossPane,"DIFFICULTY PER TARGET")
+manager.ui.bossDifficultyHeading=panelLabel(bossPane,"Difficulty & cooldowns")
 for _,item in ipairs(manager.bossCatalog) do
     local name=item.Name
-    local row=panelRow(bossPane,64) row.Name="BossOptions_"..name
+    local row=panelRow(bossPane,58) row.Name="BossOptions_"..name
     text(row,name,UDim2.fromOffset(10,4),UDim2.new(1,-190,0,30),13).Font=Enum.Font.BuilderSansBold
-    local timer=text(row,"Not synced",UDim2.fromOffset(10,35),UDim2.new(1,-190,0,24),11)
-    local choose=button(row,"Difficulties",UDim2.new(1,-178,0,17),UDim2.fromOffset(168,30))
+    local timer=text(row,"Not synced",UDim2.fromOffset(10,30),UDim2.new(1,-190,0,20),12)
+    local choose=button(row,"Difficulties",UDim2.new(1,-154,.5,-14),UDim2.fromOffset(144,28))
     choose.Name="BossDifficulty_"..name choose.TextTruncate=Enum.TextTruncate.AtEnd
     choose.Activated:Connect(function()
         manager.openChoice(name.." / difficulties",manager.bossDifficulties,function()
@@ -598,6 +663,17 @@ for _,item in ipairs(manager.bossCatalog) do
     manager.ui.bossRows[name]={frame=row,timer=timer,choose=choose,kind=item.Kind,map=item.Map}
 end
 manager.ui.bossEmpty=text(panelRow(bossPane,36),"Select targets above. Only selected difficulties are fought.",UDim2.fromOffset(10,0),UDim2.new(1,-20,1,0),12)
+
+manager.ui.bossControlHeading.LayoutOrder=0
+manager.ui.BossMapSelector.Parent.LayoutOrder=10
+manager.ui.bossTargets.Parent.LayoutOrder=20
+manager.ui.bossToggle.Parent.LayoutOrder=30
+manager.ui.bossStatus.Parent.LayoutOrder=40
+manager.ui.bossDifficultyHeading.LayoutOrder=50
+for index,item in ipairs(manager.bossCatalog) do manager.ui.bossRows[item.Name].frame.LayoutOrder=60+index end
+manager.ui.bossEmpty.Parent.LayoutOrder=130
+local displayHeading=panelLabel(bossPane,"Display") displayHeading.LayoutOrder=140
+manager.ui.hideBossSyncUI.Parent.LayoutOrder=150 manager.ui.hideBattleUI.Parent.LayoutOrder=160
 
 
 local state, tabButtons = {}, {}
@@ -853,11 +929,11 @@ do
         if not alive then return end
         if not boss.running then manager.bossKindsEnabled.Bosses=false manager.bossKindsEnabled["Mini Bosses"]=false end
         local groupOn=boss.running and manager.bossKindsEnabled[manager.bossView.kind]
-        manager.ui.bossAutoLabel.Text=manager.bossView.kind=="Mini Bosses" and "Auto Mini Boss" or "Auto Boss"
+        manager.ui.bossAutoLabel.Text="Auto Start Fight"
         manager.ui.bossToggle:SetAttribute("ToggleState",groupOn)
         manager.ui.bossToggle.BackgroundColor3=groupOn and C.accent or C.line
-        manager.ui.bossToggleThumb.Position=UDim2.fromOffset(groupOn and 24 or 4,4)
-        manager.ui.bossToggleThumb.BackgroundColor3=groupOn and C.bg or C.text
+        manager.ui.bossToggleThumb.Position=UDim2.fromOffset(groupOn and 23 or 3,3)
+        manager.ui.bossToggleThumb.BackgroundColor3=C.panel
         if manager.refreshBossSyncVisibility then manager.refreshBossSyncVisibility() end
         if manager.refreshBattleVisibility then manager.refreshBattleVisibility() end
         manager.ui.bossToggleState.Text=groupOn and "ON" or "OFF"
@@ -872,7 +948,7 @@ do
             local selected=kind==manager.bossView.kind
             b.BackgroundColor3=selected and C.selected or C.field b.TextColor3=selected and C.selectedText or C.text
         end
-        manager.ui.BossMapSelector.Text=manager.bossView.map.."  v"
+        manager.ui.BossMapSelector.Text=manager.bossView.map..""
         local selectedCount,visibleCount=0,0
         for name,row in pairs(manager.ui.bossRows) do
             local config=boss.config[name]
@@ -884,7 +960,7 @@ do
             for _,id in ipairs(config.difficulties) do
                 for _,choice in ipairs(manager.bossDifficulties) do if choice.Id==id then labels[#labels+1]=choice.Label break end end
             end
-            row.choose.Text=(#config.difficulties>2 and (#config.difficulties.." selected") or #config.difficulties>0 and table.concat(config.difficulties,", ") or "None").."  v"
+            row.choose.Text=(#config.difficulties>2 and (#config.difficulties.." selected") or #config.difficulties>0 and table.concat(config.difficulties,", ") or "None")..""
             local nextDiff=boss:nextDifficulty(name,true) or boss:nextDifficulty(name)
             local remaining=nextDiff and boss:remaining(name,nextDiff)
             local description=remaining==nil and "Not synced" or remaining>0 and ("Cooldown: "..math.ceil(remaining).."s") or "Ready"
@@ -1221,7 +1297,7 @@ do
         local states=readStates()
         local done=0
         for _,item in ipairs(manager.eggGroups) do if states[item.Key]==true then done=done+1 end end
-        manager.ui.eggSelector.Text=group.Label.."  v"
+        manager.ui.eggSelector.Text=group.Label..""
         local summary=states[group.Key]==true and (group.Label.." complete ("..group.Reward..").") or ("Reward: "..group.Reward..".")
         manager.ui.eggStatus.Text=(manager.eggMessage and (manager.eggMessage.."\n") or "")..summary..("\n%d teleport locations | Easter Eggs: %d / %d"):format(#group.Points,done,#manager.eggGroups)
         manager.ui.eggNote.Text=group.Note
@@ -1518,7 +1594,7 @@ do
         manager.ui.width.Text=tostring(math.floor(geometry.width))
         manager.ui.height.Text=tostring(math.floor(geometry.height))
         manager.ui.zoom.Text=geometry.zoom==0 and "Auto" or tostring(geometry.zoom).."%"
-        manager.ui.scaleSelector.Text=manager.ui.zoom.Text.."  v"
+        manager.ui.scaleSelector.Text=manager.ui.zoom.Text..""
         for value,b in pairs(manager.ui.presets) do
             b.BackgroundColor3=value==geometry.zoom and C.selected or C.field
             b.TextColor3=value==geometry.zoom and C.accent or C.text
@@ -1538,8 +1614,8 @@ do
         if manager.refreshAutoSaveUI then manager.refreshAutoSaveUI() end
         manager.ui.storage.Text=manager.storage
         manager.ui.autoStatus.Text="Auto Load: "..(manager.auto or "Off")
-        manager.ui.loadoutSelector.Text=manager.active.."  v"
-        manager.ui.profileSelector.Text=(manager.profile or "Select profile").."  v"
+        manager.ui.loadoutSelector.Text=manager.active..""
+        manager.ui.profileSelector.Text=(manager.profile or "Select profile")..""
         manager.refreshGeometry()
     end
     local function same(a,b)
@@ -1556,8 +1632,8 @@ do
         manager.ui.autoSaveToggle.BackgroundColor3=enabled and C.accent or C.line
         manager.ui.autoSaveState.Text=enabled and "ON" or "OFF"
         manager.ui.autoSaveState.TextColor3=enabled and C.accent or C.muted
-        manager.ui.autoSaveThumb.Position=UDim2.fromOffset(enabled and 24 or 4,4)
-        manager.ui.autoSaveThumb.BackgroundColor3=enabled and C.bg or C.text
+        manager.ui.autoSaveThumb.Position=UDim2.fromOffset(enabled and 23 or 3,3)
+        manager.ui.autoSaveThumb.BackgroundColor3=C.panel
         if not enabled then manager.ui.autoSaveStatus.Text="Auto Save is off. Use SAVE to keep changes." end
     end
     function manager.persistAutoSavePreferences()
@@ -1701,6 +1777,9 @@ local function updateSummary()
     for name,b in pairs(nav.buttons) do
         b.BackgroundColor3=nav.page==name and C.selected or C.side
         b.TextColor3=nav.page==name and C.accent or C.muted
+        b:FindFirstChild("NavCaption").TextColor3=nav.page==name and C.selectedText or C.muted
+        b:FindFirstChild("SelectedMarker").Visible=nav.page==name
+        for _,part in ipairs(b:GetDescendants()) do if part.Name=="VectorStroke" then skin(part,"BackgroundColor3",nav.page==name and "accent" or "muted") end end
     end
     for name,b in pairs(nav.subButtons) do
         b.BackgroundColor3=nav.skill==name and C.selected or C.field
@@ -1744,11 +1823,11 @@ render = function()
         if child:IsA("Frame") then child:Destroy() end
     end
     local core, config = data.CORES[selected], state[selected]
-    title.Text = "Tree: "..core.Name.."  v"
+    title.Text = "Tree: "..core.Name..""
 
     enabledButton.Text = ""
     enabledButton.BackgroundColor3 = config.enabled and C.selected or C.field
-    enabledKnob.Position = UDim2.fromOffset(config.enabled and 24 or 4, 4)
+    enabledKnob.Position = UDim2.fromOffset(config.enabled and 23 or 3, 3)
     enabledKnob.BackgroundColor3 = config.enabled and C.accent or C.muted
     description.Text = "Enable paths and set target levels. Root first."
     if core.Gates then
@@ -1819,8 +1898,13 @@ title.Activated:Connect(function()
 end)
 for index,name in ipairs({"Auto Boss","Skill Tree","Misc","Config","Settings"}) do
     local pageName=name
-    local b=button(tabs,name=="Auto Boss" and "Boss" or name,UDim2.new(),UDim2.fromOffset(name=="Skill Tree" and 118 or 104,32))
-    b.Name="MainNav_"..name b.LayoutOrder=index
+    local caption=name=="Auto Boss" and "Boss" or name
+    local b=button(tabs,"",UDim2.new(),UDim2.fromOffset(#caption*6+48,32))
+    b.Name="MainNav_"..name b.LayoutOrder=index surfaces[b]=nil
+    local label=text(b,caption,UDim2.fromOffset(32,0),UDim2.new(1,-38,1,0),12)
+    label.Name="NavCaption" label.Font=Enum.Font.BuilderSansBold
+    local glyph=vortexIcon(b,name=="Auto Boss" and "Boss" or name,17,"muted") glyph.Position=UDim2.new(0,8,.5,-8.5)
+    local marker=make("Frame",b,{Name="SelectedMarker",Position=UDim2.new(0,12,1,-2),Size=UDim2.new(1,-24,0,1),BackgroundColor3=C.accent,BorderSizePixel=0,Visible=false})
     nav.buttons[name]=b
     b.Activated:Connect(function() navigate(pageName) end)
 end
@@ -1851,7 +1935,7 @@ refreshAppearance = function()
     end
     if manager.refreshYamato then manager.refreshYamato() end
     if manager.refreshServerServices then manager.refreshServerServices() end
-    manager.ui.themeSelector.Text=themeName.."  v"
+    manager.ui.themeSelector.Text=themeName..""
     opacityValue.Text = tostring(opacity) .. "%"
     badge.TextColor3 = busy and C.gold or C.green
     render()
@@ -2298,7 +2382,7 @@ do
             local on=manager.serverOptions[key]==true local parts=manager.ui.serverToggleParts[key]
             b.Text="" b:SetAttribute("ToggleState",on) b.BackgroundColor3=on and C.accent or C.line
             parts.value.Text=on and "ON" or "OFF" parts.value.TextColor3=on and C.accent or C.muted
-            parts.thumb.Position=UDim2.fromOffset(on and 24 or 4,4) parts.thumb.BackgroundColor3=on and C.bg or C.text
+            parts.thumb.Position=UDim2.fromOffset(on and 23 or 3,3) parts.thumb.BackgroundColor3=C.panel
         end
         monitorToken=monitorToken+1
         local token=monitorToken
@@ -2325,7 +2409,7 @@ do
         if state~=Enum.TeleportState.Started and state~=Enum.TeleportState.InProgress then return end
         local queue=queue_on_teleport or queueonteleport or (type(syn)=="table" and syn.queue_on_teleport)
         if type(queue)~="function" then show("Auto execute unavailable: no teleport queue API.") return end
-        local success=pcall(queue,"if not game:IsLoaded() then game.Loaded:Wait() end; loadstring(game:HttpGet('https://raw.githubusercontent.com/aquapy1075-blip/animecardclashscript/main/SkillTreeUI.lua?v=18'))()")
+        local success=pcall(queue,"if not game:IsLoaded() then game.Loaded:Wait() end; loadstring(game:HttpGet('https://raw.githubusercontent.com/aquapy1075-blip/animecardclashscript/main/SkillTreeUI.lua?v=19'))()")
         queued=success show(success and "Script queued for the next server. Save Config to restore preferences." or "Teleport queue failed.")
     end) end
     if teleports and teleports.TeleportInitFailed then connections[#connections+1]=teleports.TeleportInitFailed:Connect(function(who,_,message)
@@ -2374,8 +2458,8 @@ do
         b.Text=""
         manager.ui.hideBossSyncState.Text=manager.hideBossSyncUI and "ON" or "OFF"
         manager.ui.hideBossSyncState.TextColor3=manager.hideBossSyncUI and C.accent or C.muted
-        manager.ui.hideBossSyncThumb.Position=UDim2.fromOffset(manager.hideBossSyncUI and 24 or 4,4)
-        manager.ui.hideBossSyncThumb.BackgroundColor3=manager.hideBossSyncUI and C.bg or C.text
+        manager.ui.hideBossSyncThumb.Position=UDim2.fromOffset(manager.hideBossSyncUI and 23 or 3,3)
+        manager.ui.hideBossSyncThumb.BackgroundColor3=C.panel
         b:SetAttribute("ToggleState",manager.hideBossSyncUI)
         b.BackgroundColor3=manager.hideBossSyncUI and C.accent or C.line
         b.TextColor3=manager.hideBossSyncUI and C.accent or C.text
@@ -2455,8 +2539,8 @@ do
             local got,handlers=pcall(getconnections,button.Activated)
             if got and type(handlers)=="table" then
                 for _,connection in ipairs(handlers) do
-                    if type(connection.Fire)=="function" then pcall(function() connection:Fire() end)
-                    elseif type(connection.Function)=="function" then pcall(connection.Function) end
+                    if type(connection.Function)=="function" then pcall(connection.Function)
+                    elseif type(connection.Fire)=="function" then pcall(function() connection:Fire() end) end
                     local checked,stillOpen=pcall(view.isOpen,mode)
                     if checked and not stillOpen then break end
                 end
@@ -2536,8 +2620,8 @@ do
         b.Text=""
         manager.ui.hideBattleState.Text=manager.hideBattleUI and "ON" or "OFF"
         manager.ui.hideBattleState.TextColor3=manager.hideBattleUI and C.accent or C.muted
-        manager.ui.hideBattleThumb.Position=UDim2.fromOffset(manager.hideBattleUI and 24 or 4,4)
-        manager.ui.hideBattleThumb.BackgroundColor3=manager.hideBattleUI and C.bg or C.text
+        manager.ui.hideBattleThumb.Position=UDim2.fromOffset(manager.hideBattleUI and 23 or 3,3)
+        manager.ui.hideBattleThumb.BackgroundColor3=C.panel
         b:SetAttribute("ToggleState",manager.hideBattleUI)
         b.BackgroundColor3=manager.hideBattleUI and C.accent or C.line
         b.TextColor3=manager.hideBattleUI and C.accent or C.text
@@ -2642,7 +2726,7 @@ do
         manager.ui.yamatoToggle:SetAttribute("ToggleState",on)
         manager.ui.yamatoToggle.BackgroundColor3=on and C.accent or C.line
         manager.ui.yamatoState.Text=on and "ON" or "OFF" manager.ui.yamatoState.TextColor3=on and C.accent or C.muted
-        manager.ui.yamatoThumb.Position=UDim2.fromOffset(on and 24 or 4,4) manager.ui.yamatoThumb.BackgroundColor3=on and C.bg or C.text
+        manager.ui.yamatoThumb.Position=UDim2.fromOffset(on and 23 or 3,3) manager.ui.yamatoThumb.BackgroundColor3=C.panel
         if not on then show("Off.") return end
         if type(task.delay)~="function" then show("Task scheduler unavailable.") return end
         if not looping then looping=true show("Watching for Yamato...") task.delay(1,pulse) end
@@ -2677,6 +2761,8 @@ do
     end)
 end
 
+for _,control in ipairs({manager.ui.BossMapSelector,manager.ui.bossTargets,manager.ui.themeSelector,manager.ui.scaleSelector,manager.ui.loadoutSelector,manager.ui.profileSelector,manager.ui.eggSelector,title}) do dropdownChevron(control) end
+for _,row in pairs(manager.ui.bossRows) do dropdownChevron(row.choose) end
 manager.initialize()
 manager.refreshServerServices()
 manager.startAutoSave()
