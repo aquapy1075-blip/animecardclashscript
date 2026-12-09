@@ -10,7 +10,7 @@ local env = getgenv and getgenv() or _G
 local session = type(env.SkillTreeBuildSession)=="table" and env.SkillTreeBuildSession or {}
 session.profiles = type(session.profiles)=="table" and session.profiles or {}
 env.SkillTreeBuildSession = session
-local manager = {ui={},hideBossSyncUI=false,serverOptions={["Anti-AFK"]=false,["Auto Execute After Hop"]=false,["Auto Reconnect"]=false}}
+local manager = {ui={},hideBattleUI=false,hideBossSyncUI=false,serverOptions={["Anti-AFK"]=false,["Auto Execute After Hop"]=false,["Auto Reconnect"]=false}}
 local nav={page="Auto Boss",skill="Build",misc="NPCs",core=1,buttons={},subButtons={},miscButtons={}}
 local selected=-3
 local navigate=function() end
@@ -30,7 +30,7 @@ if type(gethui)=="function" then
     if ok and typeof(host)=="Instance" then uiHost=host end
 end
 local old=uiHost:FindFirstChild("SkillTreeBuildUI") or (uiHost~=playerGui and playerGui:FindFirstChild("SkillTreeBuildUI"))
-if old and old:GetAttribute("BuildVersion") == 15 then
+if old and old:GetAttribute("BuildVersion") == 16 then
     old.Enabled = true
     old.DisplayOrder=2147483647
     local window = old:FindFirstChild("Window")
@@ -217,7 +217,7 @@ local window = make("Frame", gui, {
     Position = UDim2.fromScale(0.5, 0.5), AnchorPoint = Vector2.new(0.5, 0.5),
     BackgroundColor3 = C.bg, BorderSizePixel = 0,
 })
-gui:SetAttribute("BuildVersion", 15)
+gui:SetAttribute("BuildVersion", 16)
 round(window, 18)
 make("UIStroke", window, {Thickness=1, Transparency=0.38, Color=C.accent})
 make("Frame", window, {Name="AccentLine", Position=UDim2.fromOffset(18, 0), Size=UDim2.new(1, -36, 0, 2), BackgroundColor3=C.accent, BorderSizePixel=0})
@@ -506,7 +506,7 @@ end
 panelLabel(bossPane,"AUTOMATION")
 manager.ui.bossStatus=text(panelRow(bossPane,52),"Stopped.",UDim2.fromOffset(10,0),UDim2.new(1,-20,1,0),13)
 manager.ui.bossStatus.Parent.LayoutOrder=100000
-for _,spec in ipairs({{"Auto Boss","AutoBossMasterToggle","master"},{"Hide Boss Sync UI","HideBossSyncUIToggle","hide"}}) do
+for _,spec in ipairs({{"Auto Boss","AutoBossMasterToggle","master"},{"Hide Boss Sync UI","HideBossSyncUIToggle","hide"},{"Hide Battle UI","HideBattleUIToggle","battle"}}) do
     local label,key,kind=spec[1],spec[2],spec[3]
     local row=panelRow(bossPane,44)
     local labelText=text(row,label,UDim2.fromOffset(10,0),UDim2.new(1,-125,1,0),13) labelText.Font=Enum.Font.BuilderSansBold
@@ -519,6 +519,9 @@ for _,spec in ipairs({{"Auto Boss","AutoBossMasterToggle","master"},{"Hide Boss 
     if kind=="master" then
         manager.ui.bossToggleState=value manager.ui.bossToggle=toggle manager.ui.bossToggleThumb=thumb
         toggle.Activated:Connect(function() local kind=manager.bossView.kind if boss.running and manager.bossKindsEnabled[kind] then manager.stopBoss(kind) else manager.startBoss(kind) end end)
+    elseif kind=="battle" then
+        manager.ui.hideBattleUI=toggle manager.ui.hideBattleState=value manager.ui.hideBattleThumb=thumb
+        toggle.Activated:Connect(function() manager.hideBattleUI=not manager.hideBattleUI manager.refreshBattleVisibility() remember() end)
     else
         manager.ui.hideBossSyncUI=toggle manager.ui.hideBossSyncState=value manager.ui.hideBossSyncThumb=thumb
         toggle.Activated:Connect(function() manager.hideBossSyncUI=not manager.hideBossSyncUI manager.refreshBossSyncVisibility() remember() end)
@@ -841,6 +844,7 @@ do
         manager.ui.bossToggleThumb.Position=UDim2.fromOffset(groupOn and 24 or 4,4)
         manager.ui.bossToggleThumb.BackgroundColor3=groupOn and C.bg or C.text
         if manager.refreshBossSyncVisibility then manager.refreshBossSyncVisibility() end
+        if manager.refreshBattleVisibility then manager.refreshBattleVisibility() end
         manager.ui.bossToggleState.Text=groupOn and "ON" or "OFF"
         manager.ui.bossToggleState.TextColor3=groupOn and C.accent or C.muted
         if not busy then
@@ -1339,7 +1343,7 @@ do
         stash()
         local builds={}
         for name,build in pairs(manager.loadouts) do builds[name]=pack(unpackBuild(build)) end
-        return {version=1,misc={eggESP=manager.eggESPEnabled==true},selections={mainMap=manager.bossViews.Bosses.map,miniMap=manager.bossViews["Mini Bosses"].map,category=manager.bossView.kind,eggGroup=manager.eggKey},hideBossSyncUI=manager.hideBossSyncUI,loadouts=builds,active=manager.active,theme=themeName,opacity=opacity,geometry=copyGeometry(geometry),boss=boss:exportConfig(),server={antiAfk=manager.serverOptions["Anti-AFK"],autoExecute=manager.serverOptions["Auto Execute After Hop"],autoReconnect=manager.serverOptions["Auto Reconnect"]}}
+        return {version=1,misc={eggESP=manager.eggESPEnabled==true},selections={mainMap=manager.bossViews.Bosses.map,miniMap=manager.bossViews["Mini Bosses"].map,category=manager.bossView.kind,eggGroup=manager.eggKey},hideBossSyncUI=manager.hideBossSyncUI,hideBattleUI=manager.hideBattleUI,loadouts=builds,active=manager.active,theme=themeName,opacity=opacity,geometry=copyGeometry(geometry),boss=boss:exportConfig(),server={antiAfk=manager.serverOptions["Anti-AFK"],autoExecute=manager.serverOptions["Auto Execute After Hop"],autoReconnect=manager.serverOptions["Auto Reconnect"]}}
     end
     remember=function() session.current=snapshot() end
     local function message(value)
@@ -1381,6 +1385,8 @@ do
         boss:importConfig(raw.boss)
         manager.hideBossSyncUI=raw.hideBossSyncUI==true or (raw.hideBossSyncUI==nil and raw.hideBattleUI==true)
         if manager.refreshBossSyncVisibility then manager.refreshBossSyncVisibility() end
+        manager.hideBattleUI=raw.hideBattleUI==true and raw.hideBossSyncUI~=nil
+        if manager.refreshBattleVisibility then manager.refreshBattleVisibility() end
         local incoming=type(raw.server)=="table" and raw.server or {}
         manager.serverOptions["Anti-AFK"]=incoming.antiAfk==true
         manager.serverOptions["Auto Execute After Hop"]=incoming.autoExecute==true
@@ -2300,7 +2306,7 @@ do
         if state~=Enum.TeleportState.Started and state~=Enum.TeleportState.InProgress then return end
         local queue=queue_on_teleport or queueonteleport or (type(syn)=="table" and syn.queue_on_teleport)
         if type(queue)~="function" then show("Auto execute unavailable: no teleport queue API.") return end
-        local success=pcall(queue,"if not game:IsLoaded() then game.Loaded:Wait() end; loadstring(game:HttpGet('https://raw.githubusercontent.com/aquapy1075-blip/animecardclashscript/main/SkillTreeUI.lua?v=15'))()")
+        local success=pcall(queue,"if not game:IsLoaded() then game.Loaded:Wait() end; loadstring(game:HttpGet('https://raw.githubusercontent.com/aquapy1075-blip/animecardclashscript/main/SkillTreeUI.lua?v=16'))()")
         queued=success show(success and "Script queued for the next server. Save Config to restore preferences." or "Teleport queue failed.")
     end) end
     if teleports and teleports.TeleportInitFailed then connections[#connections+1]=teleports.TeleportInitFailed:Connect(function(who,_,message)
@@ -2362,6 +2368,75 @@ do
     connections[#connections+1]=playerGui.DescendantAdded:Connect(watch)
     connections[#connections+1]=gui:GetPropertyChangedSignal("Enabled"):Connect(function()
         if not stopped and manager.hideBossSyncUI and gui.Enabled==false then gui.Enabled=true end
+    end)
+    gui.Destroying:Connect(function()
+        stopped=true
+        for _,connection in ipairs(connections) do connection:Disconnect() end
+        for object,record in pairs(tracked) do
+            record.change:Disconnect() record.destroy:Disconnect()
+            if object.Parent then object.Enabled=record.desired end
+        end
+        tracked={}
+    end)
+end
+
+do
+    -- Suppress presentation only; BattleUpdate and the native battle controller stay connected.
+    local tracked={}
+    local connections={}
+    local stopped=false
+    local ok,lighting=pcall(function() return game:GetService("Lighting") end)
+    local function suppress(record)
+        if stopped or record.changing or not record.object.Parent then return end
+        record.changing=true
+        if manager.hideBattleUI then
+            record.object.Enabled=false
+        else
+            record.object.Enabled=record.desired
+        end
+        record.changing=false
+    end
+    local function watch(object)
+        if tracked[object] then return end
+        local battleGui=object:IsA("ScreenGui") and (object.Name=="BattleViewGui" or object.Name=="BattlesDockGui" or object.Name=="RaidBossGui") and object:IsDescendantOf(playerGui)
+        local battleBlur=object:IsA("BlurEffect") and (object.Name=="BattleViewBlur" or object.Name=="RaidBossBlur") and lighting and object:IsDescendantOf(lighting)
+        if not battleGui and not battleBlur then return end
+        local record={object=object,desired=object.Enabled~=false,changing=false}
+        tracked[object]=record
+        record.change=object:GetPropertyChangedSignal("Enabled"):Connect(function()
+            if stopped or record.changing then return end
+            if manager.hideBattleUI then
+                -- Ignore our own false write, including deferred property signals.
+                if object.Enabled then record.desired=true suppress(record) end
+            else record.desired=object.Enabled end
+        end)
+        record.destroy=object.Destroying:Connect(function()
+            record.change:Disconnect() record.destroy:Disconnect() tracked[object]=nil
+        end)
+        suppress(record)
+    end
+    function manager.refreshBattleVisibility()
+        local b=manager.ui.hideBattleUI
+        b.Text=""
+        manager.ui.hideBattleState.Text=manager.hideBattleUI and "ON" or "OFF"
+        manager.ui.hideBattleState.TextColor3=manager.hideBattleUI and C.accent or C.muted
+        manager.ui.hideBattleThumb.Position=UDim2.fromOffset(manager.hideBattleUI and 24 or 4,4)
+        manager.ui.hideBattleThumb.BackgroundColor3=manager.hideBattleUI and C.bg or C.text
+        b:SetAttribute("ToggleState",manager.hideBattleUI)
+        b.BackgroundColor3=manager.hideBattleUI and C.accent or C.line
+        b.TextColor3=manager.hideBattleUI and C.accent or C.text
+        for _,record in pairs(tracked) do suppress(record) end
+        -- Native BattleView hides other ScreenGuis, including executor UIs parented to PlayerGui.
+        if manager.hideBattleUI and gui.Enabled==false then gui.Enabled=true end
+    end
+    for _,object in ipairs(playerGui:GetDescendants()) do watch(object) end
+    connections[#connections+1]=playerGui.DescendantAdded:Connect(watch)
+    if ok and lighting then
+        for _,object in ipairs(lighting:GetDescendants()) do watch(object) end
+        connections[#connections+1]=lighting.DescendantAdded:Connect(watch)
+    end
+    connections[#connections+1]=gui:GetPropertyChangedSignal("Enabled"):Connect(function()
+        if not stopped and manager.hideBattleUI and gui.Enabled==false then gui.Enabled=true end
     end)
     gui.Destroying:Connect(function()
         stopped=true
