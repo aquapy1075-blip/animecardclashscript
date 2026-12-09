@@ -10,7 +10,7 @@ local env = getgenv and getgenv() or _G
 local session = type(env.SkillTreeBuildSession)=="table" and env.SkillTreeBuildSession or {}
 session.profiles = type(session.profiles)=="table" and session.profiles or {}
 env.SkillTreeBuildSession = session
-local manager = {ui={},hideBattleUI=false,hideBossSyncUI=false,serverOptions={["Anti-AFK"]=false,["Auto Execute After Hop"]=false,["Auto Reconnect"]=false}}
+local manager = {ui={},autoYamato=false,hideBattleUI=false,hideBossSyncUI=false,serverOptions={["Anti-AFK"]=false,["Auto Execute After Hop"]=false,["Auto Reconnect"]=false}}
 local nav={page="Auto Boss",skill="Build",misc="NPCs",core=1,buttons={},subButtons={},miscButtons={}}
 local selected=-3
 local navigate=function() end
@@ -30,7 +30,7 @@ if type(gethui)=="function" then
     if ok and typeof(host)=="Instance" then uiHost=host end
 end
 local old=uiHost:FindFirstChild("SkillTreeBuildUI") or (uiHost~=playerGui and playerGui:FindFirstChild("SkillTreeBuildUI"))
-if old and old:GetAttribute("BuildVersion") == 16 then
+if old and old:GetAttribute("BuildVersion") == 17 then
     old.Enabled = true
     old.DisplayOrder=2147483647
     local window = old:FindFirstChild("Window")
@@ -217,7 +217,7 @@ local window = make("Frame", gui, {
     Position = UDim2.fromScale(0.5, 0.5), AnchorPoint = Vector2.new(0.5, 0.5),
     BackgroundColor3 = C.bg, BorderSizePixel = 0,
 })
-gui:SetAttribute("BuildVersion", 16)
+gui:SetAttribute("BuildVersion", 17)
 round(window, 18)
 make("UIStroke", window, {Thickness=1, Transparency=0.38, Color=C.accent})
 make("Frame", window, {Name="AccentLine", Position=UDim2.fromOffset(18, 0), Size=UDim2.new(1, -36, 0, 2), BackgroundColor3=C.accent, BorderSizePixel=0})
@@ -472,6 +472,21 @@ do
     manager.ui.npcSearch:GetPropertyChangedSignal("Text"):Connect(function() manager.refreshNpcs() end)
 end
 manager.ui.npcList=listHost(miscPane)
+
+local automationPane=scrollPage("MiscAutomation",miscRoot)
+automationPane.Position=UDim2.fromOffset(0,44) automationPane.Size=UDim2.new(1,0,1,-44)
+panelLabel(automationPane,"YAMATO")
+do
+    local row=panelRow(automationPane,44)
+    text(row,"Auto Claim Yamato",UDim2.fromOffset(10,0),UDim2.new(1,-125,1,0),13).Font=Enum.Font.BuilderSansBold
+    local value=text(row,"OFF",UDim2.new(1,-114,0,0),UDim2.fromOffset(46,44),11) value.TextXAlignment=Enum.TextXAlignment.Right
+    local toggle=button(row,"",UDim2.new(1,-62,.5,-14),UDim2.fromOffset(48,28)) toggle.Name="AutoClaimYamatoToggle" round(toggle,14)
+    local thumb=make("Frame",toggle,{Position=UDim2.fromOffset(4,4),Size=UDim2.fromOffset(20,20),BackgroundColor3=C.text,BorderSizePixel=0}) round(thumb,10)
+    manager.ui.yamatoToggle=toggle manager.ui.yamatoState=value manager.ui.yamatoThumb=thumb
+    toggle.Activated:Connect(function() manager.autoYamato=not manager.autoYamato manager.refreshYamato() remember() end)
+end
+manager.ui.yamatoStatus=text(panelRow(automationPane,56),"Off.",UDim2.fromOffset(10,0),UDim2.new(1,-20,1,0),12)
+panelLabel(automationPane,"Visits the sword when ready, then returns to your position.")
 
 local eggPane=scrollPage("EasterEggs",miscRoot)
 eggPane.Position=UDim2.fromOffset(0,44) eggPane.Size=UDim2.new(1,0,1,-44)
@@ -1343,7 +1358,7 @@ do
         stash()
         local builds={}
         for name,build in pairs(manager.loadouts) do builds[name]=pack(unpackBuild(build)) end
-        return {version=1,misc={eggESP=manager.eggESPEnabled==true},selections={mainMap=manager.bossViews.Bosses.map,miniMap=manager.bossViews["Mini Bosses"].map,category=manager.bossView.kind,eggGroup=manager.eggKey},hideBossSyncUI=manager.hideBossSyncUI,hideBattleUI=manager.hideBattleUI,loadouts=builds,active=manager.active,theme=themeName,opacity=opacity,geometry=copyGeometry(geometry),boss=boss:exportConfig(),server={antiAfk=manager.serverOptions["Anti-AFK"],autoExecute=manager.serverOptions["Auto Execute After Hop"],autoReconnect=manager.serverOptions["Auto Reconnect"]}}
+        return {version=1,misc={eggESP=manager.eggESPEnabled==true,autoYamato=manager.autoYamato},selections={mainMap=manager.bossViews.Bosses.map,miniMap=manager.bossViews["Mini Bosses"].map,category=manager.bossView.kind,eggGroup=manager.eggKey},hideBossSyncUI=manager.hideBossSyncUI,hideBattleUI=manager.hideBattleUI,loadouts=builds,active=manager.active,theme=themeName,opacity=opacity,geometry=copyGeometry(geometry),boss=boss:exportConfig(),server={antiAfk=manager.serverOptions["Anti-AFK"],autoExecute=manager.serverOptions["Auto Execute After Hop"],autoReconnect=manager.serverOptions["Auto Reconnect"]}}
     end
     remember=function() session.current=snapshot() end
     local function message(value)
@@ -1380,6 +1395,8 @@ do
         manager.bossViews["Mini Bosses"].map=maps[selections.miniMap] and selections.miniMap or "All maps"
         manager.bossView=manager.bossViews[selections.category] or manager.bossViews.Bosses
         for _,group in ipairs(manager.eggGroups) do if group.Key==selections.eggGroup then manager.eggKey=group.Key break end end
+        manager.autoYamato=type(raw.misc)=="table" and raw.misc.autoYamato==true
+        if manager.refreshYamato then manager.refreshYamato() end
         local eggESP=type(raw.misc)=="table" and raw.misc.eggESP==true
         if manager.toggleEggESP and eggESP~=(manager.eggESPEnabled==true) then manager.toggleEggESP() end
         boss:importConfig(raw.boss)
@@ -1702,6 +1719,7 @@ render = function()
     miscRoot.Visible=nav.page=="Misc"
     miscPane.Visible=nav.page=="Misc" and nav.misc=="NPCs"
     eggPane.Visible=nav.page=="Misc" and nav.misc=="Easter Eggs"
+    automationPane.Visible=nav.page=="Misc" and nav.misc=="Automation"
     bossPane.Visible=nav.page=="Auto Boss"
     configPane.Visible=nav.page=="Config"
     appearancePane.Visible=nav.page=="Settings"
@@ -1813,9 +1831,9 @@ for index,name in ipairs({"Build","Loadouts"}) do
     nav.subButtons[name]=b
     b.Activated:Connect(function() nav.page="Skill Tree" nav.skill=section render() end)
 end
-for index,name in ipairs({"NPCs","Easter Eggs"}) do
+for index,name in ipairs({"NPCs","Easter Eggs","Automation"}) do
     local section=name
-    local b=button(miscTabs,name,UDim2.fromOffset(10+(index-1)*132,4),UDim2.fromOffset(124,30))
+    local b=button(miscTabs,name,UDim2.new((index-1)/3,6,0,4),UDim2.new(1/3,-12,0,30))
     b.Name="MiscNav_"..name nav.miscButtons[name]=b
     b.Activated:Connect(function() nav.page="Misc" nav.misc=section render() end)
 end
@@ -1831,6 +1849,7 @@ refreshAppearance = function()
         b.BackgroundColor3 = name == themeName and C.selected or C.field
         b.TextColor3 = name == themeName and C.accent or C.text
     end
+    if manager.refreshYamato then manager.refreshYamato() end
     if manager.refreshServerServices then manager.refreshServerServices() end
     manager.ui.themeSelector.Text=themeName.."  v"
     opacityValue.Text = tostring(opacity) .. "%"
@@ -2306,7 +2325,7 @@ do
         if state~=Enum.TeleportState.Started and state~=Enum.TeleportState.InProgress then return end
         local queue=queue_on_teleport or queueonteleport or (type(syn)=="table" and syn.queue_on_teleport)
         if type(queue)~="function" then show("Auto execute unavailable: no teleport queue API.") return end
-        local success=pcall(queue,"if not game:IsLoaded() then game.Loaded:Wait() end; loadstring(game:HttpGet('https://raw.githubusercontent.com/aquapy1075-blip/animecardclashscript/main/SkillTreeUI.lua?v=16'))()")
+        local success=pcall(queue,"if not game:IsLoaded() then game.Loaded:Wait() end; loadstring(game:HttpGet('https://raw.githubusercontent.com/aquapy1075-blip/animecardclashscript/main/SkillTreeUI.lua?v=17'))()")
         queued=success show(success and "Script queued for the next server. Save Config to restore preferences." or "Teleport queue failed.")
     end) end
     if teleports and teleports.TeleportInitFailed then connections[#connections+1]=teleports.TeleportInitFailed:Connect(function(who,_,message)
@@ -2446,6 +2465,104 @@ do
             if object.Parent then object.Enabled=record.desired end
         end
         tracked={}
+    end)
+end
+
+do
+    local stopped,looping=false,false
+    local readyAt,retryAt=0,0
+    local attempting=false
+    local connections,watched={},{}
+    local inFlight
+    local generation=0
+    local previous=false
+    local lastVisualAt=-math.huge
+    local function show(message) if alive then manager.ui.yamatoStatus.Text=message end end
+    local function returnHome()
+        local trip=inFlight inFlight=nil
+        if not trip then return end
+        pcall(function()
+            local root=trip.character:FindFirstChild("HumanoidRootPart")
+            if player.Character==trip.character and root and trip.target.Parent and (root.Position-trip.target.Position).Magnitude<=20 then trip.character:PivotTo(trip.home) end
+        end)
+    end
+    local function tick()
+        if stopped or not alive or not manager.autoYamato or attempting then return end
+        local now=os.clock()
+        if now<readyAt then show("Yamato cooldown: "..math.ceil(readyAt-now).."s") return end
+        if now<retryAt then return end
+        local sword=workspace:FindFirstChild("Yamato")
+        local prompt=sword and sword:FindFirstChildWhichIsA("ProximityPrompt",true)
+        if not prompt or prompt.Enabled==false then show("Waiting for Yamato to become available.") return end
+        local target=prompt.Parent
+        if not target or not target:IsA("BasePart") then show("Yamato pickup part unavailable.") return end
+        if type(fireproximityprompt)~="function" then show("Auto Claim needs executor proximity-prompt support.") return end
+        local character=player.Character
+        local root=character and character:FindFirstChild("HumanoidRootPart")
+        if not character or not root then show("Waiting for your character.") return end
+        attempting=true retryAt=now+15
+        local token=generation
+        task.spawn(function()
+            local ok,problem=pcall(function()
+                inFlight={character=character,home=character:GetPivot(),target=target}
+                local point=target.Position
+                manager.moveToPoint({point.X,point.Y,point.Z},target)
+                task.wait(.35)
+                if stopped or not alive or not manager.autoYamato or token~=generation or player.Character~=character or not prompt.Parent or prompt.Enabled==false then return end
+                local distance=(root.Position-target.Position).Magnitude
+                if distance>(tonumber(prompt.MaxActivationDistance) or 10) then show("Yamato is out of pickup range; retrying later.") return end
+                show("Claim requested. Waiting for server confirmation.")
+                fireproximityprompt(prompt)
+                task.wait(.4)
+            end)
+            returnHome() attempting=false
+            if not ok then show("Yamato claim failed; retry in 15s: "..tostring(problem)) end
+        end)
+    end
+    local function pulse()
+        if stopped or not alive or not manager.autoYamato then looping=false return end
+        local ok,problem=pcall(tick)
+        if not ok then show("Yamato error: "..tostring(problem)) retryAt=os.clock()+15 end
+        task.delay(1,pulse)
+    end
+    function manager.refreshYamato()
+        if previous~=manager.autoYamato then generation=generation+1 previous=manager.autoYamato end
+        local on=manager.autoYamato
+        manager.ui.yamatoToggle:SetAttribute("ToggleState",on)
+        manager.ui.yamatoToggle.BackgroundColor3=on and C.accent or C.line
+        manager.ui.yamatoState.Text=on and "ON" or "OFF" manager.ui.yamatoState.TextColor3=on and C.accent or C.muted
+        manager.ui.yamatoThumb.Position=UDim2.fromOffset(on and 24 or 4,4) manager.ui.yamatoThumb.BackgroundColor3=on and C.bg or C.text
+        if not on then show("Off.") return end
+        if type(task.delay)~="function" then show("Task scheduler unavailable.") return end
+        if not looping then looping=true show("Watching for Yamato...") task.delay(1,pulse) end
+    end
+    local function watch(remote)
+        if watched[remote] or not remote:IsA("RemoteEvent") then return end
+        if remote.Name=="YamatoVisual" then
+            watched[remote]=true
+            connections[#connections+1]=remote.OnClientEvent:Connect(function(visible,seconds)
+                if stopped or not alive then return end
+                lastVisualAt=os.clock()
+                if visible==false then readyAt=os.clock()+math.max(1,tonumber(seconds) or 300)
+                elseif visible==true then readyAt=0 retryAt=0 end
+            end)
+        elseif remote.Name=="YamatoPickup" then
+            watched[remote]=true
+            connections[#connections+1]=remote.OnClientEvent:Connect(function(success,message)
+                if stopped or not alive then return end
+                if success==true then
+                    if lastVisualAt<os.clock()-1 or readyAt<=os.clock() then readyAt=os.clock()+300 end
+                    if manager.autoYamato then show("Yamato claim confirmed: "..tostring(message or "collected")) end
+                elseif manager.autoYamato then retryAt=os.clock()+15 show("Yamato not claimed: "..tostring(message or "retrying later")) end
+            end)
+        end
+    end
+    for _,name in ipairs({"YamatoVisual","YamatoPickup"}) do local remote=RS:FindFirstChild(name) if remote then watch(remote) end end
+    connections[#connections+1]=RS.DescendantAdded:Connect(watch)
+    gui.Destroying:Connect(function()
+        stopped=true generation=generation+1
+        for _,connection in ipairs(connections) do connection:Disconnect() end
+        returnHome()
     end)
 end
 
