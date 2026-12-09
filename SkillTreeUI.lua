@@ -30,7 +30,7 @@ if type(gethui)=="function" then
     if ok and typeof(host)=="Instance" then uiHost=host end
 end
 local old=uiHost:FindFirstChild("SkillTreeBuildUI") or (uiHost~=playerGui and playerGui:FindFirstChild("SkillTreeBuildUI"))
-if old and old:GetAttribute("BuildVersion") == 7 then
+if old and old:GetAttribute("BuildVersion") == 8 then
     old.Enabled = true
     old.DisplayOrder=2147483647
     local window = old:FindFirstChild("Window")
@@ -188,7 +188,7 @@ local window = make("Frame", gui, {
     Position = UDim2.fromScale(0.5, 0.5), AnchorPoint = Vector2.new(0.5, 0.5),
     BackgroundColor3 = C.bg, BorderSizePixel = 0,
 })
-gui:SetAttribute("BuildVersion", 7)
+gui:SetAttribute("BuildVersion", 8)
 round(window, 18)
 make("UIStroke", window, {Thickness=1, Transparency=0.38, Color=C.accent})
 make("Frame", window, {Name="AccentLine", Position=UDim2.fromOffset(18, 0), Size=UDim2.new(1, -36, 0, 2), BackgroundColor3=C.accent, BorderSizePixel=0})
@@ -421,7 +421,20 @@ manager.ui.eggList=listHost(eggPane)
 local bossPane=scrollPage("AutoBoss")
 panelLabel(bossPane,"AUTO BOSS")
 manager.ui.bossStatus=text(panelRow(bossPane,54),"Stopped.",UDim2.fromOffset(10,0),UDim2.new(1,-20,1,0),13)
-actions(bossPane,{{"START AUTO",function() manager.startBoss() end},{"STOP AUTO",function() manager.stopBoss() end}})
+do
+    local row=panelRow(bossPane,50)
+    text(row,"Auto Boss",UDim2.fromOffset(10,2),UDim2.new(1,-90,0,25),14).Font=Enum.Font.BuilderSansBold
+    manager.ui.bossToggleState=text(row,"OFF",UDim2.fromOffset(10,27),UDim2.new(1,-90,0,18),11)
+    local toggle=button(row,"",UDim2.new(1,-62,.5,-14),UDim2.fromOffset(48,28))
+    toggle.Name="AutoBossMasterToggle"
+    round(toggle,14)
+    local thumb=make("Frame",toggle,{Name="ToggleThumb",Position=UDim2.fromOffset(4,4),Size=UDim2.fromOffset(20,20),BackgroundColor3=C.muted,BorderSizePixel=0})
+    round(thumb,10)
+    manager.ui.bossToggle=toggle manager.ui.bossToggleThumb=thumb
+    toggle.Activated:Connect(function()
+        if boss.running then manager.stopBoss() else manager.startBoss() end
+    end)
+end
 panelLabel(bossPane,"BOSSES")
 manager.ui.bossRows={}
 for _,name in ipairs({"Galactic Tyrant","War Sovereign","Lightning God","Illusion King"}) do
@@ -668,6 +681,12 @@ do
     local generation=0
     refreshBoss=function()
         if not alive then return end
+        manager.ui.bossToggle:SetAttribute("ToggleState",boss.running)
+        manager.ui.bossToggle.BackgroundColor3=boss.running and C.selected or C.field
+        manager.ui.bossToggleThumb.Position=UDim2.fromOffset(boss.running and 24 or 4,4)
+        manager.ui.bossToggleThumb.BackgroundColor3=boss.running and C.accent or C.muted
+        manager.ui.bossToggleState.Text=boss.running and "ON" or "OFF"
+        manager.ui.bossToggleState.TextColor3=boss.running and C.accent or C.muted
         if not busy then
             badge.Text=boss.running and "AUTO BOSS" or "READY"
             badge.TextColor3=boss.running and C.gold or C.green
