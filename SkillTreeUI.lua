@@ -30,7 +30,7 @@ if type(gethui)=="function" then
     if ok and typeof(host)=="Instance" then uiHost=host end
 end
 local old=uiHost:FindFirstChild("SkillTreeBuildUI") or (uiHost~=playerGui and playerGui:FindFirstChild("SkillTreeBuildUI"))
-if old and old:GetAttribute("BuildVersion") == 10 then
+if old and old:GetAttribute("BuildVersion") == 11 then
     old.Enabled = true
     old.DisplayOrder=2147483647
     local window = old:FindFirstChild("Window")
@@ -69,6 +69,35 @@ do
         if #items>0 then manager.bossDifficulties=items end
     end
 end
+
+manager.bossCatalog={
+    {Name="Galactic Tyrant",Map="Namek",Kind="Bosses"},
+    {Name="War Sovereign",Map="Forbidden Valley",Kind="Bosses"},
+    {Name="Lightning God",Map="Cloud Town",Kind="Bosses"},
+    {Name="Illusion King",Map="Hueco Mundo",Kind="Bosses"},
+    {Name="King of Curses",Map="Shibuya",Kind="Bosses"},
+    {Name="The Devil of Paradise",Map="Liberio",Kind="Bosses"},
+    {Name="Ego Prince",Map="Namek",Kind="Mini Bosses"},
+    {Name="Hungry Warrior",Map="Namek",Kind="Mini Bosses"},
+    {Name="Rogue Shinobi",Map="Forbidden Valley",Kind="Mini Bosses"},
+    {Name="Fox Vessel",Map="Forbidden Valley",Kind="Mini Bosses"},
+    {Name="Ball Priest",Map="Cloud Town",Kind="Mini Bosses"},
+    {Name="Sky Knight",Map="Cloud Town",Kind="Mini Bosses"},
+    {Name="Iron Priest",Map="Cloud Town",Kind="Mini Bosses"},
+    {Name="Airhead Priest",Map="Cloud Town",Kind="Mini Bosses"},
+    {Name="Savage Panther",Map="Hueco Mundo",Kind="Mini Bosses"},
+    {Name="Cifer",Map="Hueco Mundo",Kind="Mini Bosses"},
+    {Name="Hollow Gunslinger",Map="Hueco Mundo",Kind="Mini Bosses"},
+    {Name="Volcano Curse",Map="Shibuya",Kind="Mini Bosses"},
+    {Name="Brain Sorcerer",Map="Shibuya",Kind="Mini Bosses"},
+    {Name="Soul Shaper",Map="Shibuya",Kind="Mini Bosses"},
+    {Name="Walking Arsenal",Map="Liberio",Kind="Mini Bosses"},
+    {Name="Crystal Architect",Map="Liberio",Kind="Mini Bosses"},
+    {Name="Dreadnought",Map="Liberio",Kind="Mini Bosses"},
+    {Name="Predatory Maw",Map="Liberio",Kind="Mini Bosses"},
+    {Name="Humanity's Blade",Map="Liberio",Kind="Mini Bosses"},
+    {Name="Skyborne Predator",Map="Liberio",Kind="Mini Bosses"},
+}
 
 local themes={
     Midnight={bg='071522',side='091D2B',panel='0C2634',row='102F3E',text='EAFBFF',muted='88A8B8',accent='42DDEB',line='2D6274',selected='104B59',selectedText='D8FFFF',mint='53E1B0',gold='FFD47A',rose='FFA4BE',violet='C1AAFF'},
@@ -188,7 +217,7 @@ local window = make("Frame", gui, {
     Position = UDim2.fromScale(0.5, 0.5), AnchorPoint = Vector2.new(0.5, 0.5),
     BackgroundColor3 = C.bg, BorderSizePixel = 0,
 })
-gui:SetAttribute("BuildVersion", 10)
+gui:SetAttribute("BuildVersion", 11)
 round(window, 18)
 make("UIStroke", window, {Thickness=1, Transparency=0.38, Color=C.accent})
 make("Frame", window, {Name="AccentLine", Position=UDim2.fromOffset(18, 0), Size=UDim2.new(1, -36, 0, 2), BackgroundColor3=C.accent, BorderSizePixel=0})
@@ -324,13 +353,14 @@ end
 panelLabel(appearancePane, "THEME")
 local themeButtons = {}
 do
-    local row = panelRow(appearancePane, 88)
-    for index, name in ipairs({"Midnight", "Ocean", "Emerald", "Violet", "Rose", "Light"}) do
-        local choice = name
-        local b = button(row, name, UDim2.new((index-1)%3/3, 6, 0, 6+math.floor((index-1)/3)*40), UDim2.new(1/3, -12, 0, 32))
-        themeButtons[name] = b
-        b.Activated:Connect(function() themeName=choice applyAppearance() end)
-    end
+    local row=panelRow(appearancePane,44)
+    text(row,"Theme",UDim2.fromOffset(10,0),UDim2.new(.4,0,1,0),13)
+    manager.ui.themeSelector=button(row,"Midnight  v",UDim2.new(.4,0,0,6),UDim2.new(.6,-10,0,32))
+    manager.ui.themeSelector.Name="ThemeSelector"
+    manager.ui.themeSelector.Activated:Connect(function()
+        local choices={} for _,name in ipairs({"Midnight","Ocean","Emerald","Violet","Rose","Light"}) do choices[#choices+1]={Id=name,Label=name} end
+        manager.openChoice("Theme",choices,themeName,function(value) themeName=value applyAppearance() end,manager.ui.themeSelector,"ThemeOption_")
+    end)
 end
 local opacityRow = panelRow(appearancePane)
 text(opacityRow, "Transparency", UDim2.fromOffset(10, 0), UDim2.new(1, -200, 1, 0), 13)
@@ -340,15 +370,16 @@ button(opacityRow, "-5", UDim2.new(1, -174, 0, 6), UDim2.fromOffset(44, 32)).Act
 button(opacityRow, "+5", UDim2.new(1, -54, 0, 6), UDim2.fromOffset(44, 32)).Activated:Connect(function() opacity=math.min(65, opacity+5) applyAppearance() end)
 panelLabel(appearancePane, "WINDOW SIZE")
 do
-    local row = panelRow(appearancePane, 88)
-    local presets = {{"Auto",0},{"Small",65},{"Medium",80},{"Large",100},{"Extra large",115}}
-    manager.ui.presets = {}
-    for i, preset in ipairs(presets) do
-        local value = preset[2]
-        local b = button(row, preset[1], UDim2.new((i-1)%3/3, 6, 0, 6+math.floor((i-1)/3)*40), UDim2.new(1/3, -12, 0, 32))
-        manager.ui.presets[value] = b
-        b.Activated:Connect(function() geometry.zoom=value resize() end)
-    end
+    local row=panelRow(appearancePane,44)
+    local presets={{"Auto",0},{"Small",65},{"Medium",80},{"Large",100},{"Extra large",115}}
+    manager.ui.presets={}
+    text(row,"Window scale",UDim2.fromOffset(10,0),UDim2.new(.4,0,1,0),13)
+    manager.ui.scaleSelector=button(row,"Auto  v",UDim2.new(.4,0,0,6),UDim2.new(.6,-10,0,32))
+    manager.ui.scaleSelector.Name="ScaleSelector"
+    manager.ui.scaleSelector.Activated:Connect(function()
+        local choices={} for _,preset in ipairs(presets) do choices[#choices+1]={Id=tostring(preset[2]),Label=preset[1]} end
+        manager.openChoice("Window scale",choices,tostring(geometry.zoom),function(value) geometry.zoom=tonumber(value) resize() end,manager.ui.scaleSelector,"ScaleOption_")
+    end)
     row = panelRow(appearancePane)
     text(row, "Size adjustment", UDim2.fromOffset(10,0), UDim2.new(1,-190,1,0),13)
     manager.ui.zoom = text(row, "Auto", UDim2.new(1,-126,0,6), UDim2.fromOffset(70,32),13)
@@ -386,6 +417,9 @@ actions(loadoutPane, {{"NEW / COPY",function() manager.createLoadout() end},
     {"RENAME",function() manager.renameLoadout() end}, {"DELETE LOADOUT",function() manager.deleteLoadout() end}})
 panelLabel(loadoutPane, "Select to switch. Edits are kept automatically.")
 manager.ui.loadoutList=listHost(loadoutPane)
+manager.ui.loadoutSelector=button(panelRow(loadoutPane,44),"Loadout 1  v",UDim2.fromOffset(6,6),UDim2.new(1,-12,0,32))
+manager.ui.loadoutSelector.Name="LoadoutSelector"
+manager.ui.loadoutSelector.Activated:Connect(function() manager.chooseLoadout() end)
 panelLabel(loadoutPane, "Config > SAVE keeps all loadouts for next time.")
 
 local configPane = scrollPage("Config")
@@ -398,6 +432,9 @@ end
 actions(configPane, {{"SAVE",function() manager.saveProfile() end}, {"LOAD",function() manager.loadProfile() end}, {"DELETE PROFILE",function() manager.deleteProfile() end}})
 panelLabel(configPane, "SAVED PROFILES")
 manager.ui.profileList=listHost(configPane)
+manager.ui.profileSelector=button(panelRow(configPane,44),"Select profile  v",UDim2.fromOffset(6,6),UDim2.new(1,-12,0,32))
+manager.ui.profileSelector.Name="ProfileSelector"
+manager.ui.profileSelector.Activated:Connect(function() manager.chooseProfile() end)
 manager.ui.autoStatus=text(panelRow(configPane,36),"Auto Load: Off",UDim2.fromOffset(10,0),UDim2.new(1,-20,1,0),13)
 actions(configPane, {{"SET AUTO LOAD",function() manager.setAutoProfile() end}, {"CLEAR AUTO LOAD",function() manager.clearAutoProfile() end}})
 manager.ui.storage=text(panelRow(configPane,56),"",UDim2.fromOffset(10,0),UDim2.new(1,-20,1,0),13)
@@ -451,27 +488,59 @@ do
         if boss.running then manager.stopBoss() else manager.startBoss() end
     end)
 end
-panelLabel(bossPane,"BOSSES")
+manager.bossView={kind="Bosses",map="All maps"}
 manager.ui.bossRows={}
-for _,name in ipairs({"Galactic Tyrant","War Sovereign","Lightning God","Illusion King"}) do
-    local target=name
-    local row=panelRow(bossPane,78)
-    row.Name="BossOptions_"..name
-    text(row,name,UDim2.fromOffset(10,3),UDim2.new(1,-84,0,28),14).Font=Enum.Font.BuilderSansBold
-    local toggle=button(row,"OFF",UDim2.new(1,-66,0,5),UDim2.fromOffset(56,26))
-    toggle.Name="AutoBossToggle_"..name
-    local timer=text(row,"Not synced",UDim2.fromOffset(10,38),UDim2.new(.43,-16,0,30),12)
-    local choose=button(row,"Difficulty",UDim2.new(.43,4,0,38),UDim2.new(.57,-14,0,30))
-    choose.Name="BossDifficulty_"..name
-    choose.Activated:Connect(function()
-        manager.openChoice("Max difficulty / "..target,manager.bossDifficulties,boss.config[target].difficulty,function(value)
-            manager.editBoss(target,nil,value)
-        end,choose)
-    end)
-    toggle.Activated:Connect(function() manager.editBoss(target,not boss.config[target].enabled,nil) end)
-    manager.ui.bossRows[name]={toggle=toggle,timer=timer,choose=choose}
+manager.bossViewChoices=function()
+    local choices={}
+    for _,item in ipairs(manager.bossCatalog) do
+        if item.Kind==manager.bossView.kind and (manager.bossView.map=="All maps" or item.Map==manager.bossView.map) then
+            choices[#choices+1]={Id=item.Name,Label=item.Name.." / "..item.Map}
+        end
+    end
+    return choices
 end
-panelLabel(bossPane,"Easy to selected max. Win to advance; lose to retry.")
+for _,spec in ipairs({{"Type","BossKindSelector","kind",{{Id="Bosses",Label="Bosses"},{Id="Mini Bosses",Label="Mini Bosses"}}},
+    {"Map","BossMapSelector","map",{{Id="All maps",Label="All maps"},{Id="Namek",Label="Namek"},{Id="Forbidden Valley",Label="Forbidden Valley"},{Id="Cloud Town",Label="Cloud Town"},{Id="Hueco Mundo",Label="Hueco Mundo"},{Id="Shibuya",Label="Shibuya"},{Id="Liberio",Label="Liberio"}}}}) do
+    local label,key,property,choices=spec[1],spec[2],spec[3],spec[4]
+    local row=panelRow(bossPane,44)
+    text(row,label,UDim2.fromOffset(10,0),UDim2.new(.34,0,1,0),13)
+    local choose=button(row,"",UDim2.new(.34,0,0,6),UDim2.new(.66,-10,0,32))
+    choose.Name=key manager.ui[key]=choose
+    choose.Activated:Connect(function()
+        manager.openChoice(label,choices,manager.bossView[property],function(value) manager.bossView[property]=value refreshBoss() end,choose,key.."Option_")
+    end)
+end
+do
+    local row=panelRow(bossPane,44)
+    text(row,"Targets",UDim2.fromOffset(10,0),UDim2.new(.34,0,1,0),13)
+    local choose=button(row,"Select bosses  v",UDim2.new(.34,0,0,6),UDim2.new(.66,-10,0,32))
+    choose.Name="BossTargetsSelector" manager.ui.bossTargets=choose
+    choose.Activated:Connect(function()
+        manager.openChoice("Targets",manager.bossViewChoices(),function()
+            local picked={} for name,item in pairs(boss.config) do if item.enabled then picked[name]=true end end return picked
+        end,function(values)
+            local picked={} for _,name in ipairs(values) do picked[name]=true end
+            for _,choice in ipairs(manager.bossViewChoices()) do manager.editBoss(choice.Id,picked[choice.Id]==true,nil) end
+        end,choose,"BossTargetOption_",true)
+    end)
+end
+panelLabel(bossPane,"Selected targets / difficulties")
+for _,item in ipairs(manager.bossCatalog) do
+    local name=item.Name
+    local row=panelRow(bossPane,84) row.Name="BossOptions_"..name
+    text(row,name,UDim2.fromOffset(10,2),UDim2.new(1,-20,0,27),14).Font=Enum.Font.BuilderSansBold
+    local timer=text(row,"Not synced",UDim2.fromOffset(10,35),UDim2.new(.36,-14,0,44),11)
+    local choose=button(row,"Difficulties",UDim2.new(.36,0,0,39),UDim2.new(.64,-10,0,32))
+    choose.Name="BossDifficulty_"..name choose.TextTruncate=Enum.TextTruncate.AtEnd
+    choose.Activated:Connect(function()
+        manager.openChoice(name.." / difficulties",manager.bossDifficulties,function()
+            local picked={} for _,id in ipairs(boss.config[name].difficulties) do picked[id]=true end return picked
+        end,function(values) manager.editBoss(name,nil,values) end,choose,"DifficultyOption_",true)
+    end)
+    manager.ui.bossRows[name]={frame=row,timer=timer,choose=choose,kind=item.Kind,map=item.Map}
+end
+manager.ui.bossEmpty=text(panelRow(bossPane,36),"Select targets above. Only selected difficulties are fought.",UDim2.fromOffset(10,0),UDim2.new(1,-20,1,0),12)
+panelLabel(bossPane,"All selected maps run. Stop to edit; losses retry the same tier.")
 
 local state, tabButtons = {}, {}
 
@@ -486,10 +555,10 @@ for index, core in ipairs(data.CORES) do
 end
 
 local newBossController=(function()
--- Event-driven Easy-to-cap ladders. A result is required before advancing.
+-- Only explicitly selected difficulties are scheduled; confirmed losses retry the same tier.
 return function(io)
     local app={running=false,active=nil,external=nil,cursor=1,cooldowns={},tierCooldowns={},retryAt={},resultGrace={},progress={},lastResult={},wins=0,losses=0,status="Stopped.",priority=nil}
-    app.names={"Galactic Tyrant","War Sovereign","Lightning God","Illusion King"}
+    app.names=io.names or {"Galactic Tyrant","War Sovereign","Lightning God","Illusion King"}
     app.difficulties=io.difficulties or {
         {Id="Easy",Label="Sealed (Easy)"},{Id="Normal",Label="Gold (Normal)"},
         {Id="Hard",Label="Prismatic (Hard)"},{Id="Extreme",Label="Stellar (Extreme)"},
@@ -502,46 +571,70 @@ return function(io)
         if alias then aliases[(alias:gsub("%s+$",""))]=item.Id end
     end
     local defaults={"Extreme","Normal","Normal","Easy"}
-    for i,value in ipairs(defaults) do if not rank[value] then defaults[i]=app.difficulties[1].Id end end
     app.config={}
-    for i,name in ipairs(app.names) do app.config[name]={enabled=false,difficulty=defaults[i]} app.progress[name]=1 end
     local function finite(n) return type(n)=="number" and n==n and math.abs(n)<math.huge end
     local function validDifficulty(value) return type(value)=="string" and rank[value]~=nil end
-    function app:nextDifficulty(name)
+    local function clean(raw,fallback)
+        local picked={}
+        if type(raw)=="string" and validDifficulty(raw) then picked[raw]=true
+        elseif type(raw)=="table" then
+            for key,value in pairs(raw) do
+                local id=type(key)=="number" and value or (value==true and key or nil)
+                if validDifficulty(id) then picked[id]=true end
+            end
+        elseif fallback then picked[fallback]=true end
+        local out={}
+        for _,item in ipairs(app.difficulties) do if picked[item.Id] then out[#out+1]=item.Id end end
+        return out
+    end
+    for i,name in ipairs(app.names) do
+        local default=validDifficulty(defaults[i]) and defaults[i] or app.difficulties[1].Id
+        app.config[name]={enabled=false,difficulties={default},difficulty=default}
+        app.progress[name]=1
+    end
+    function app:nextDifficulty(name,readyOnly)
         local item=self.config[name]
-        if not item then return nil end
-        local index=math.min(self.progress[name] or 1,rank[item.difficulty] or 1)
-        return self.difficulties[index].Id
+        if not item or #item.difficulties==0 then return nil end
+        local first=math.min(self.progress[name] or 1,#item.difficulties)
+        if not readyOnly then return item.difficulties[first] end
+        for offset=0,#item.difficulties-1 do
+            local diff=item.difficulties[(first+offset-1)%#item.difficulties+1]
+            local cd=self:remaining(name,diff)
+            if not cd or cd<=0 then return diff end
+        end
     end
     function app:exportConfig()
         local out={}
         for _,name in ipairs(self.names) do
-            local item=self.config[name]
-            -- Existing profile field now means maximum difficulty.
-            out[name]={enabled=item.enabled,difficulty=item.difficulty}
+            local item=self.config[name] local selected={}
+            for i,id in ipairs(item.difficulties) do selected[i]=id end
+            out[name]={enabled=item.enabled,difficulties=selected,difficulty=item.difficulty}
         end
         return out
     end
     function app:importConfig(raw)
         if self.running or self.active then return false end
-        for i,name in ipairs(self.names) do
+        for _,name in ipairs(self.names) do
             local item=type(raw)=="table" and raw[name]
             item=type(item)=="table" and item or {}
-            self.config[name]={enabled=item.enabled==true,difficulty=validDifficulty(item.difficulty) and item.difficulty or defaults[i]}
+            local previous=self.config[name]
+            local selected=clean(item.difficulties or item.difficulty,previous.difficulty)
+            self.config[name]={enabled=item.enabled==true,difficulties=selected,difficulty=selected[1]}
             self.progress[name]=1
         end
         self.retryAt={} self.resultGrace={} self.lastResult={} self.priority=nil
         return true
     end
-    function app:setConfig(name,enabled,difficulty)
+    function app:setConfig(name,enabled,difficulties)
         if self.running or self.active then self.status="Stop Auto Boss and finish the battle first." return false end
-        if not self.config[name] or not validDifficulty(difficulty) then self.status="Choose a valid maximum difficulty." return false end
-        local previous=self.config[name]
-        if previous.difficulty~=difficulty or previous.enabled~=(enabled==true) then
-            self.progress[name]=1 self.retryAt[name]=nil self.resultGrace[name]=nil
-            if self.priority==name then self.priority=nil end
+        if not self.config[name] or (type(difficulties)~="table" and not validDifficulty(difficulties)) then
+            self.status="Choose valid difficulties." return false
         end
-        self.config[name]={enabled=enabled==true,difficulty=difficulty}
+        local selected=clean(difficulties)
+        self.progress[name]=1 self.retryAt[name]=nil self.resultGrace[name]=nil
+        if self.priority==name then self.priority=nil end
+        self.config[name]={enabled=enabled==true,difficulties=selected,difficulty=selected[1]}
+        if #selected==0 then self.status="Choose at least one difficulty for this target." end
         return true
     end
     function app:remaining(name,difficulty)
@@ -575,10 +668,10 @@ return function(io)
     end
     function app:start()
         local any=false
-        for _,item in pairs(self.config) do if item.enabled then any=true break end end
-        if not any then self.status="Select a boss first." return false end
+        for _,item in pairs(self.config) do if item.enabled and #item.difficulties>0 then any=true break end end
+        if not any then self.status="Select a target and at least one difficulty first." return false end
         self.running=true
-        self.status=self.active and "Waiting for the current battle." or "Checking boss ladders."
+        self.status=self.active and "Waiting for the current battle." or "Checking selected difficulties."
         return true
     end
     function app:stop()
@@ -613,17 +706,18 @@ return function(io)
             self.lastResult[name]={difficulty=pending.difficulty,at=io.clock()}
             if packet.Winner=="player" then
                 self.wins=self.wins+1
-                local index=rank[pending.difficulty]
-                if index<(rank[self.config[name].difficulty] or 1) then
-                    self.progress[name]=index+1 self.priority=name
-                    self.status="Won "..name.." / "..pending.difficulty..". Next: "..self:nextDifficulty(name)
-                else
-                    self.progress[name]=1 self.priority=nil
-                    self.status="Ladder complete: "..name..". Next round starts at Easy."
+                local selected=self.config[name].difficulties
+                for index,id in ipairs(selected) do
+                    if id==pending.difficulty then self.progress[name]=index%#selected+1 break end
                 end
+                self.priority=nil
+                self.status="Won "..name.." / "..pending.difficulty..". Selected tiers only."
                 self.retryAt[name]=io.clock()+1 self.resultGrace[name]=io.clock()+1
             elseif type(packet.Winner)=="string" and packet.Winner~="" then
                 self.losses=self.losses+1 self.priority=name
+                for index,id in ipairs(self.config[name].difficulties) do
+                    if id==pending.difficulty then self.progress[name]=index break end
+                end
                 self.retryAt[name]=io.clock()+2 self.resultGrace[name]=io.clock()+2
                 self.status="Lost "..name.." / "..pending.difficulty..". Retry queued."
             else
@@ -655,8 +749,7 @@ return function(io)
             return
         end
         local function available(name)
-            local cd=self:remaining(name)
-            return self.config[name].enabled and (not cd or cd<=0) and now>=(self.retryAt[name] or 0)
+            return self.config[name].enabled and self:nextDifficulty(name,true)~=nil and now>=(self.retryAt[name] or 0)
         end
         local pick
         if self.priority and self.config[self.priority].enabled then
@@ -674,7 +767,7 @@ return function(io)
             end
         end
         if not pick then self.status="Waiting for cooldowns." return end
-        self.active={name=pick,difficulty=self:nextDifficulty(pick),phase="syncing",at=now}
+        self.active={name=pick,difficulty=self:nextDifficulty(pick,true),phase="syncing",at=now}
         self.status="Syncing "..pick.." / "..self.active.difficulty
         local ok,err=pcall(io.sync,pick)
         if not ok then self.active=nil self.running=false self.status="Sync failed: "..tostring(err) end
@@ -691,7 +784,8 @@ do
         if remoteEvent and remoteEvent:IsA("RemoteEvent") then ports[key]=remoteEvent end
     end
     manager.bossAvailable=ports.FightUISync and ports.StartBattle and ports.NPCCooldown and ports.BattleUpdate
-    boss=newBossController({clock=os.clock,difficulties=manager.bossDifficulties,
+    local names={} for _,item in ipairs(manager.bossCatalog) do names[#names+1]=item.Name end
+    boss=newBossController({clock=os.clock,difficulties=manager.bossDifficulties,names=names,
         sync=function(name) assert(ports.FightUISync,"FightUISync unavailable"):FireServer(name) end,
         start=function(name,difficulty) assert(ports.StartBattle,"StartBattle unavailable"):FireServer(name,true,difficulty) end})
     local generation=0
@@ -709,37 +803,42 @@ do
         end
         if not bossPane.Visible or not window.Visible then return end
         manager.ui.bossStatus.Text=(manager.bossAvailable and boss.status or "Boss remotes unavailable.")..("  |  %d wins / %d retries"):format(boss.wins,boss.losses)
+        manager.ui.BossKindSelector.Text=manager.bossView.kind.."  v"
+        manager.ui.BossMapSelector.Text=manager.bossView.map.."  v"
+        local selectedCount,visibleCount=0,0
         for name,row in pairs(manager.ui.bossRows) do
             local config=boss.config[name]
-            row.toggle.Text=config.enabled and "ON" or "OFF"
-            row.toggle.BackgroundColor3=config.enabled and C.selected or C.field
-            row.toggle.TextColor3=config.enabled and C.accent or C.muted
-            local label=config.difficulty
-            for _,choice in ipairs(manager.bossDifficulties) do if choice.Id==config.difficulty then label=choice.Label break end end
-            row.choose.Text="Up to "..label.."  v"
-            local remaining=boss:remaining(name)
-            local description=remaining==nil and "Not synced" or remaining>0 and ("Cooldown: "..math.ceil(remaining).."s") or "Ready"
-            if boss.active and boss.active.name==name then
-                description=({syncing="Syncing",starting="Starting",fighting="In battle"})[boss.active.phase] or "Waiting"
+            local inView=row.kind==manager.bossView.kind and (manager.bossView.map=="All maps" or row.map==manager.bossView.map)
+            if config.enabled and inView then selectedCount=selectedCount+1 end
+            row.frame.Visible=config.enabled and inView
+            if row.frame.Visible then visibleCount=visibleCount+1 end
+            local labels={}
+            for _,id in ipairs(config.difficulties) do
+                for _,choice in ipairs(manager.bossDifficulties) do if choice.Id==id then labels[#labels+1]=choice.Label break end end
             end
-            row.timer.Text="Next: "..boss:nextDifficulty(name).."\n"..description
+            row.choose.Text=(#labels>0 and table.concat(labels,", ") or "None").."  v"
+            local nextDiff=boss:nextDifficulty(name,true) or boss:nextDifficulty(name)
+            local remaining=nextDiff and boss:remaining(name,nextDiff)
+            local description=remaining==nil and "Not synced" or remaining>0 and ("Cooldown: "..math.ceil(remaining).."s") or "Ready"
+            if boss.active and boss.active.name==name then description=({syncing="Syncing",starting="Starting",fighting="In battle"})[boss.active.phase] or "Waiting" end
+            row.timer.Text="Next: "..(nextDiff or "None").."\n"..description
             row.timer.TextColor3=remaining and remaining>0 and C.gold or C.muted
-            row.choose.BackgroundColor3=C.field
-            row.choose.TextColor3=C.text
         end
+        manager.ui.bossTargets.Text=selectedCount.." selected  v"
+        manager.ui.bossEmpty.Parent.Visible=visibleCount==0
     end
-    function manager.editBoss(name,enabled,difficulty)
+    function manager.editBoss(name,enabled,difficulties)
         local config=boss.config[name]
         if enabled==nil then enabled=config.enabled end
-        if difficulty==nil then difficulty=config.difficulty end
-        boss:setConfig(name,enabled,difficulty:match("^%s*(.-)%s*$"))
+        if difficulties==nil then difficulties=config.difficulties end
+        boss:setConfig(name,enabled,difficulties)
         refreshBoss() remember()
     end
     function manager.seedBossCooldowns()
         -- Native BattleUI renders NPCCooldown as <seconds>s above each NPC.
         -- Read an existing countdown after attaching; its absence is unknown.
         for _,name in ipairs(boss.names) do
-            local npc=workspace:FindFirstChild((name:gsub(" ","")).."NPC")
+            local npc=workspace:FindFirstChild((name:gsub(" ","")).."NPC",true)
             local head=npc and npc:FindFirstChild("Head")
             local timer=head and head:FindFirstChild("CooldownTimer")
             local label=timer and timer:FindFirstChild("TextLabel")
@@ -1309,28 +1408,27 @@ do
         manager.ui.width.Text=tostring(math.floor(geometry.width))
         manager.ui.height.Text=tostring(math.floor(geometry.height))
         manager.ui.zoom.Text=geometry.zoom==0 and "Auto" or tostring(geometry.zoom).."%"
+        manager.ui.scaleSelector.Text=manager.ui.zoom.Text.."  v"
         for value,b in pairs(manager.ui.presets) do
             b.BackgroundColor3=value==geometry.zoom and C.selected or C.field
             b.TextColor3=value==geometry.zoom and C.accent or C.text
         end
     end
-    local function rebuildList(host,names,active,callback)
-        for _,child in ipairs(host:GetChildren()) do if child:IsA("TextButton") then child:Destroy() end end
-        for i,name in ipairs(names) do
-            local choice=name
-            local b=button(host,name,UDim2.new(),UDim2.new(1,0,0,34),name==active and C.selected or C.field)
-            b.LayoutOrder=i
-            b.TextColor3=name==active and C.accent or C.text
-            b.Activated:Connect(function() callback(choice) end)
-        end
+    function manager.chooseLoadout()
+        local choices={} for _,name in ipairs(sorted(manager.loadouts)) do choices[#choices+1]={Id=name,Label=name} end
+        manager.openChoice("Loadouts",choices,manager.active,manager.selectLoadout,manager.ui.loadoutSelector,"LoadoutOption_")
+    end
+    function manager.chooseProfile()
+        local choices={} for _,name in ipairs(sorted(manager.names)) do choices[#choices+1]={Id=name,Label=name} end
+        manager.openChoice("Profiles",choices,manager.profile,function(name)
+            manager.ui.profileName.Text=name manager.profile=name refreshManagers()
+        end,manager.ui.profileSelector,"ProfileOption_")
     end
     refreshManagers=function()
         manager.ui.storage.Text=manager.storage
         manager.ui.autoStatus.Text="Auto Load: "..(manager.auto or "Off")
-        rebuildList(manager.ui.loadoutList,sorted(manager.loadouts),manager.active,manager.selectLoadout)
-        rebuildList(manager.ui.profileList,sorted(manager.names),manager.profile,function(name)
-            manager.ui.profileName.Text=name manager.profile=name refreshManagers()
-        end)
+        manager.ui.loadoutSelector.Text=manager.active.."  v"
+        manager.ui.profileSelector.Text=(manager.profile or "Select profile").."  v"
         manager.refreshGeometry()
     end
     function manager.initialize()
@@ -1520,18 +1618,13 @@ render = function()
     updateSummary()
 end
 
-for index,core in ipairs(data.CORES) do
-    local coreIndex=index
-    local b=button(treeMenu,core.Name,UDim2.new((index-1)%2/2,6,0,6+math.floor((index-1)/2)*36),UDim2.new(.5,-12,0,30))
-    b.LayoutOrder=index b.ZIndex=52
-    tabButtons[index]=b
-    b.Activated:Connect(function()
+title.Activated:Connect(function()
+    local choices={} for index,core in ipairs(data.CORES) do choices[#choices+1]={Id=tostring(index),Label=core.Name} end
+    manager.openChoice("Skill tree",choices,tostring(nav.core),function(value)
         if busy then return end
-        nav.page="Skill Tree" nav.skill="Build" nav.core=coreIndex
-        render()
-    end)
-end
-title.Activated:Connect(function() treeMenu.Visible=not treeMenu.Visible end)
+        nav.page="Skill Tree" nav.skill="Build" nav.core=tonumber(value) selected=nav.core render()
+    end,title,"TreeOption_")
+end)
 for index,name in ipairs({"Auto Boss","Skill Tree","Misc","Config","Settings"}) do
     local pageName=name
     local b=button(tabs,name,UDim2.new(),UDim2.fromOffset(name=="Skill Tree" and 118 or 104,32))
@@ -1563,6 +1656,7 @@ refreshAppearance = function()
         b.BackgroundColor3 = name == themeName and C.selected or C.field
         b.TextColor3 = name == themeName and C.accent or C.text
     end
+    manager.ui.themeSelector.Text=themeName.."  v"
     opacityValue.Text = tostring(opacity) .. "%"
     badge.TextColor3 = busy and C.gold or C.green
     render()
@@ -1658,40 +1752,91 @@ gui.Destroying:Connect(function() remember() alive = false cancelled = true end)
 
 do
     local dismiss=make("TextButton",window,{Name="ChoiceDismiss",Text="",Size=UDim2.fromScale(1,1),BackgroundColor3=Color3.fromRGB(0,0,0),BackgroundTransparency=.6,BorderSizePixel=0,Visible=false,ZIndex=90,AutoButtonColor=false})
-    local popup=make("Frame",window,{Name="ChoiceMenu",Size=UDim2.fromOffset(330,278),BackgroundColor3=C.panel,BorderSizePixel=0,Visible=false,ZIndex=91})
+    local popup=make("Frame",window,{Name="ChoiceMenu",Size=UDim2.fromOffset(380,340),BackgroundColor3=C.panel,BorderSizePixel=0,Visible=false,ZIndex=91})
     round(popup,12)
     make("UIStroke",popup,{Thickness=1,Transparency=.35,Color=C.accent})
-    local heading=text(popup,"Difficulty",UDim2.fromOffset(12,4),UDim2.new(1,-54,0,32),14)
-    heading.ZIndex=92
-    local closeMenu=button(popup,"X",UDim2.new(1,-40,0,7),UDim2.fromOffset(28,26)) closeMenu.ZIndex=92
-    local options=make("ScrollingFrame",popup,{Position=UDim2.fromOffset(10,42),Size=UDim2.new(1,-20,1,-52),BackgroundTransparency=1,CanvasSize=UDim2.new(),AutomaticCanvasSize=Enum.AutomaticSize.Y,ScrollBarThickness=4,BorderSizePixel=0,ZIndex=92})
-    make("UIListLayout",options,{Padding=UDim.new(0,5),SortOrder=Enum.SortOrder.LayoutOrder})
-    manager.closeChoice=function() popup.Visible=false dismiss.Visible=false end
-    dismiss.Activated:Connect(manager.closeChoice)
-    closeMenu.Activated:Connect(manager.closeChoice)
-    manager.openChoice=function(caption,choices,current,callback,anchor,optionPrefix)
-        for _,child in ipairs(options:GetChildren()) do if child:IsA("TextButton") then child:Destroy() end end
-        heading.Text=caption
-        local w=math.min(350,window.Size.X.Offset-24)
-        local h=math.min(278,window.Size.Y.Offset-32)
-        local x=(window.Size.X.Offset-w)/2
-        local y=math.min(110,window.Size.Y.Offset-h-12)
-        -- Anchor on desktop; fit inside the window on narrow displays.
+    local heading=text(popup,"Select",UDim2.fromOffset(12,2),UDim2.new(1,-65,0,32),13) heading.ZIndex=92
+    local closeMenu=button(popup,"Close",UDim2.new(1,-62,0,5),UDim2.fromOffset(54,28)) closeMenu.Name="CloseDropdown" closeMenu.ZIndex=93
+    local search=field(popup,"DropdownSearch","",UDim2.fromOffset(10,38),UDim2.new(1,-20,0,30))
+    search.PlaceholderText="Search..." search.ZIndex=93
+    local toolbar=make("Frame",popup,{Name="MultiSelectToolbar",Position=UDim2.fromOffset(10,74),Size=UDim2.new(1,-20,0,30),BackgroundTransparency=1,Visible=false,ZIndex=92})
+    local all=button(toolbar,"Select all",UDim2.new(),UDim2.new(.5,-3,1,0)) all.Name="SelectAllOptions" all.ZIndex=93
+    local none=button(toolbar,"Deselect all",UDim2.new(.5,3,0,0),UDim2.new(.5,-3,1,0)) none.Name="DeselectAllOptions" none.ZIndex=93
+    local options=make("ScrollingFrame",popup,{Name="DropdownOptions",Position=UDim2.fromOffset(10,74),Size=UDim2.new(1,-20,1,-84),BackgroundTransparency=1,CanvasSize=UDim2.new(),AutomaticCanvasSize=Enum.AutomaticSize.Y,ScrollBarThickness=4,BorderSizePixel=0,ZIndex=92})
+    make("UIListLayout",options,{Padding=UDim.new(0,4),SortOrder=Enum.SortOrder.LayoutOrder})
+    local active
+    local function selected()
+        local current=active and active.current
+        if type(current)=="function" then local ok,value=pcall(current) return ok and type(value)=="table" and value or {} end
+        return {}
+    end
+    local function paint()
+        if not active then return end
+        local picked=selected()
+        for _,child in ipairs(options:GetChildren()) do
+            local id=child:GetAttribute("ChoiceId")
+            if id then
+                local checked=active.multi and picked[id] or (not active.multi and active.current==id)
+                child:SetAttribute("Selected",checked==true)
+                child.BackgroundColor3=checked and C.selected or C.field
+                child.TextColor3=checked and C.accent or C.text
+                child.Text=(active.multi and (checked and "[x]  " or "[ ]  ") or "")..child:GetAttribute("ChoiceLabel")
+            end
+        end
+    end
+    local function renderOptions()
+        for _,child in ipairs(options:GetChildren()) do if child:IsA("TextButton") or child:IsA("TextLabel") then child:Destroy() end end
+        if not active then return end
+        local query=tostring(search.Text):lower() local count=0
+        for index,item in ipairs(active.choices) do
+            local id,label=item.Id,tostring(item.Label)
+            if label:lower():find(query,1,true) then
+                count=count+1
+                local b=button(options,label,UDim2.new(),UDim2.new(1,-6,0,32))
+                b.Name=active.prefix..id b.LayoutOrder=index b.ZIndex=93
+                b.TextXAlignment=Enum.TextXAlignment.Left
+                make("UIPadding",b,{PaddingLeft=UDim.new(0,10),PaddingRight=UDim.new(0,8)})
+                b:SetAttribute("ChoiceId",id) b:SetAttribute("ChoiceLabel",label)
+                b.Activated:Connect(function()
+                    local data=active if not data then return end
+                    if data.multi then
+                        local picked=selected() local values={}
+                        for _,choice in ipairs(data.choices) do if (choice.Id==id and not picked[id]) or (choice.Id~=id and picked[choice.Id]) then values[#values+1]=choice.Id end end
+                        data.callback(values) paint()
+                    else manager.closeChoice() data.callback(id) end
+                end)
+            end
+        end
+        if count==0 then local label=text(options,"No matching options",UDim2.new(),UDim2.new(1,-6,0,32),12) label.ZIndex=93 end
+        paint()
+    end
+    manager.closeChoice=function()
+        active=nil popup.Visible=false dismiss.Visible=false
+        for _,child in ipairs(options:GetChildren()) do if child:IsA("TextButton") or child:IsA("TextLabel") then child:Destroy() end end
+        pcall(function() if UIS:GetFocusedTextBox()==search then search:ReleaseFocus() end end)
+    end
+    dismiss.Activated:Connect(manager.closeChoice) closeMenu.Activated:Connect(manager.closeChoice)
+    search:GetPropertyChangedSignal("Text"):Connect(renderOptions)
+    all.Activated:Connect(function() if not active or not active.multi then return end local values={} for _,choice in ipairs(active.choices) do values[#values+1]=choice.Id end active.callback(values) paint() end)
+    none.Activated:Connect(function() if active and active.multi then active.callback({}) paint() end end)
+    manager.openChoice=function(caption,choices,current,callback,anchor,optionPrefix,multi)
+        manager.closeChoice()
+        heading.Text=caption search.Text=""
+        local w=math.min(400,window.Size.X.Offset-24)
+        local h=math.min(multi and 360 or 315,window.Size.Y.Offset-24)
+        local x=(window.Size.X.Offset-w)/2 local y=math.max(12,math.min(90,window.Size.Y.Offset-h-12))
         if anchor and anchor.AbsolutePosition and anchor.AbsoluteSize and window.AbsolutePosition then
             x=math.clamp((anchor.AbsolutePosition.X-window.AbsolutePosition.X)/scale.Scale,12,math.max(12,window.Size.X.Offset-w-12))
             local below=(anchor.AbsolutePosition.Y-window.AbsolutePosition.Y+anchor.AbsoluteSize.Y)/scale.Scale+6
-            y=below+h<=window.Size.Y.Offset-12 and below or math.max(12,below-h-anchor.AbsoluteSize.Y/scale.Scale-12)
+            y=math.clamp(below+h<=window.Size.Y.Offset-12 and below or below-h-anchor.AbsoluteSize.Y/scale.Scale-12,12,math.max(12,window.Size.Y.Offset-h-12))
         end
         popup.Size=UDim2.fromOffset(w,h) popup.Position=UDim2.fromOffset(x,y)
-        for index,option in ipairs(choices) do
-            local choice=option.Id
-            local b=button(options,option.Label,UDim2.new(),UDim2.new(1,-6,0,32),choice==current and C.selected or C.field)
-            b.Name=(optionPrefix or "DifficultyOption_")..choice b.LayoutOrder=index b.ZIndex=93
-            b.TextColor3=choice==current and C.accent or C.text
-            b.Activated:Connect(function() manager.closeChoice() callback(choice) end)
-        end
+        toolbar.Visible=multi==true
+        options.Position=UDim2.fromOffset(10,multi and 110 or 74)
+        options.Size=UDim2.new(1,-20,1,multi and -120 or -84)
+        active={choices=choices,current=current,callback=callback,multi=multi==true,prefix=optionPrefix or "DifficultyOption_"}
         options.CanvasPosition=Vector2.new(0,0)
-        dismiss.Visible=true popup.Visible=true
+        dismiss.Visible=true popup.Visible=true renderOptions()
     end
 end
 
@@ -1980,7 +2125,7 @@ do
         if state~=Enum.TeleportState.Started and state~=Enum.TeleportState.InProgress then return end
         local queue=queue_on_teleport or queueonteleport or (type(syn)=="table" and syn.queue_on_teleport)
         if type(queue)~="function" then show("Auto execute unavailable: no teleport queue API.") return end
-        local success=pcall(queue,"if not game:IsLoaded() then game.Loaded:Wait() end; loadstring(game:HttpGet('https://raw.githubusercontent.com/aquapy1075-blip/animecardclashscript/main/SkillTreeUI.lua?v=10'))()")
+        local success=pcall(queue,"if not game:IsLoaded() then game.Loaded:Wait() end; loadstring(game:HttpGet('https://raw.githubusercontent.com/aquapy1075-blip/animecardclashscript/main/SkillTreeUI.lua?v=11'))()")
         queued=success show(success and "Script queued for the next server. Save Config to restore preferences." or "Teleport queue failed.")
     end) end
     if teleports and teleports.TeleportInitFailed then connections[#connections+1]=teleports.TeleportInitFailed:Connect(function(who,_,message)
