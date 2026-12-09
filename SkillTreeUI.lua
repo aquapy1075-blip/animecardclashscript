@@ -30,7 +30,7 @@ if type(gethui)=="function" then
     if ok and typeof(host)=="Instance" then uiHost=host end
 end
 local old=uiHost:FindFirstChild("SkillTreeBuildUI") or (uiHost~=playerGui and playerGui:FindFirstChild("SkillTreeBuildUI"))
-if old and old:GetAttribute("BuildVersion") == 14 then
+if old and old:GetAttribute("BuildVersion") == 15 then
     old.Enabled = true
     old.DisplayOrder=2147483647
     local window = old:FindFirstChild("Window")
@@ -217,7 +217,7 @@ local window = make("Frame", gui, {
     Position = UDim2.fromScale(0.5, 0.5), AnchorPoint = Vector2.new(0.5, 0.5),
     BackgroundColor3 = C.bg, BorderSizePixel = 0,
 })
-gui:SetAttribute("BuildVersion", 14)
+gui:SetAttribute("BuildVersion", 15)
 round(window, 18)
 make("UIStroke", window, {Thickness=1, Transparency=0.38, Color=C.accent})
 make("Frame", window, {Name="AccentLine", Position=UDim2.fromOffset(18, 0), Size=UDim2.new(1, -36, 0, 2), BackgroundColor3=C.accent, BorderSizePixel=0})
@@ -427,9 +427,20 @@ manager.ui.loadoutList=listHost(loadoutPane)
 manager.ui.loadoutSelector=button(panelRow(loadoutPane,44),"Loadout 1  v",UDim2.fromOffset(6,6),UDim2.new(1,-12,0,32))
 manager.ui.loadoutSelector.Name="LoadoutSelector"
 manager.ui.loadoutSelector.Activated:Connect(function() manager.chooseLoadout() end)
-panelLabel(loadoutPane, "Config > SAVE keeps all loadouts for next time.")
+panelLabel(loadoutPane, "Auto Save keeps changes every 5 seconds when enabled.")
 
 local configPane = scrollPage("Config")
+panelLabel(configPane,"AUTO SAVE")
+do
+    local row=panelRow(configPane,44)
+    text(row,"Auto Save / 5 seconds",UDim2.fromOffset(10,0),UDim2.new(1,-125,1,0),13).Font=Enum.Font.BuilderSansBold
+    local stateLabel=text(row,"ON",UDim2.new(1,-114,0,0),UDim2.fromOffset(46,44),11) stateLabel.TextXAlignment=Enum.TextXAlignment.Right
+    local toggle=button(row,"",UDim2.new(1,-62,.5,-14),UDim2.fromOffset(48,28)) toggle.Name="AutoSaveConfigToggle" round(toggle,14)
+    local thumb=make("Frame",toggle,{Name="ToggleThumb",Position=UDim2.fromOffset(24,4),Size=UDim2.fromOffset(20,20),BackgroundColor3=C.text,BorderSizePixel=0}) round(thumb,10)
+    manager.ui.autoSaveToggle=toggle manager.ui.autoSaveState=stateLabel manager.ui.autoSaveThumb=thumb
+    toggle.Activated:Connect(function() manager.toggleAutoSave() end)
+end
+manager.ui.autoSaveStatus=text(panelRow(configPane,40),"Saves changes to the selected profile every 5 seconds.",UDim2.fromOffset(10,0),UDim2.new(1,-20,1,0),12)
 panelLabel(configPane, "PROFILES")
 do
     local row=panelRow(configPane)
@@ -1315,13 +1326,20 @@ do
     manager.names={}
     manager.auto=session.auto
     manager.profile="Default"
+    manager.autoSaveEnabled=session.autoSaveEnabled~=false
+    local lastSaved={}
+    local autoSaveBound=false
+    local autoSaveStopped=false
+    local autoSaveWriting=false
+    local deletedAutoSaveProfile
+    local autoLoadCleared=session.autoLoadCleared==true
     manager.storage=disk and "Local storage ready." or "Session only. File APIs unavailable."
     local function stash() manager.loadouts[manager.active]=pack(state) end
     local function snapshot()
         stash()
         local builds={}
         for name,build in pairs(manager.loadouts) do builds[name]=pack(unpackBuild(build)) end
-        return {version=1,hideBossSyncUI=manager.hideBossSyncUI,loadouts=builds,active=manager.active,theme=themeName,opacity=opacity,geometry=copyGeometry(geometry),boss=boss:exportConfig(),server={antiAfk=manager.serverOptions["Anti-AFK"],autoExecute=manager.serverOptions["Auto Execute After Hop"],autoReconnect=manager.serverOptions["Auto Reconnect"]}}
+        return {version=1,misc={eggESP=manager.eggESPEnabled==true},selections={mainMap=manager.bossViews.Bosses.map,miniMap=manager.bossViews["Mini Bosses"].map,category=manager.bossView.kind,eggGroup=manager.eggKey},hideBossSyncUI=manager.hideBossSyncUI,loadouts=builds,active=manager.active,theme=themeName,opacity=opacity,geometry=copyGeometry(geometry),boss=boss:exportConfig(),server={antiAfk=manager.serverOptions["Anti-AFK"],autoExecute=manager.serverOptions["Auto Execute After Hop"],autoReconnect=manager.serverOptions["Auto Reconnect"]}}
     end
     remember=function() session.current=snapshot() end
     local function message(value)
@@ -1352,6 +1370,14 @@ do
         themeName=themes[raw.theme] and raw.theme or "Midnight"
         opacity=finite(raw.opacity,15,0,65)
         geometry=copyGeometry(raw.geometry)
+        local selections=type(raw.selections)=="table" and raw.selections or {}
+        local maps={["All maps"]=true} for _,item in ipairs(manager.bossCatalog) do maps[item.Map]=true end
+        manager.bossViews.Bosses.map=maps[selections.mainMap] and selections.mainMap or "All maps"
+        manager.bossViews["Mini Bosses"].map=maps[selections.miniMap] and selections.miniMap or "All maps"
+        manager.bossView=manager.bossViews[selections.category] or manager.bossViews.Bosses
+        for _,group in ipairs(manager.eggGroups) do if group.Key==selections.eggGroup then manager.eggKey=group.Key break end end
+        local eggESP=type(raw.misc)=="table" and raw.misc.eggESP==true
+        if manager.toggleEggESP and eggESP~=(manager.eggESPEnabled==true) then manager.toggleEggESP() end
         boss:importConfig(raw.boss)
         manager.hideBossSyncUI=raw.hideBossSyncUI==true or (raw.hideBossSyncUI==nil and raw.hideBattleUI==true)
         if manager.refreshBossSyncVisibility then manager.refreshBossSyncVisibility() end
@@ -1410,10 +1436,13 @@ do
         local value=snapshot()
         if disk and not writeJson(folder.."/profiles/"..name..".json",value) then message("Save failed. Check local storage.") return false end
         session.profiles[name]=value addName(name) manager.profile=name
+        manager.autoSaveProfile=name session.autoSaveProfile=name autoSaveBound=true
+        lastSaved[name]=value deletedAutoSaveProfile=nil
         local indexed=not disk or writeJson(folder.."/index.json",sorted(manager.names))
         local automatic=not disk or writeJson(folder.."/autoload.json",{profile=name})
-        if automatic then manager.auto=name session.auto=name end
-        if not indexed or not automatic then message("Saved "..name..". Index or Auto Load write failed.")
+        if automatic then manager.auto=name session.auto=name autoLoadCleared=false session.autoLoadCleared=false end
+        if manager.persistAutoSavePreferences then manager.persistAutoSavePreferences() end
+        if not indexed or not automatic then lastSaved[name]=nil message("Saved "..name..". Index or Auto Load write failed.")
         else message((disk and "Saved: " or "Saved for this session: ")..name..". Auto Load set.") end
         remember()
         return true
@@ -1426,6 +1455,8 @@ do
         if disk then value=readJson(folder.."/profiles/"..name..".json") else value=session.profiles[name] end
         if not restore(value) then message("Profile missing or invalid.") return false end
         addName(name) manager.profile=name
+        manager.autoSaveProfile=name session.autoSaveProfile=name autoSaveBound=true
+        lastSaved[name]=snapshot() deletedAutoSaveProfile=nil
         message("Loaded "..name..". No points spent.") remember()
         return true
     end
@@ -1435,7 +1466,8 @@ do
         if not name or not manager.names[name] then message("Select a saved profile.") return end
         if manager.auto==name then message("Clear Auto Load before deleting this profile.") return end
         if disk and (type(delfile)~="function" or not pcall(delfile,folder.."/profiles/"..name..".json")) then message("Delete failed or unavailable.") return end
-        session.profiles[name]=nil manager.names[name]=nil
+        session.profiles[name]=nil manager.names[name]=nil lastSaved[name]=nil
+        if manager.profile==name then deletedAutoSaveProfile=name end
         local indexed=not disk or writeJson(folder.."/index.json",sorted(manager.names))
         message(indexed and "Profile deleted." or "Deleted. Profile index write failed.")
     end
@@ -1444,12 +1476,16 @@ do
         local name=profileName()
         if not name or not manager.names[name] then message("Save the profile first.") return end
         if disk and not writeJson(folder.."/autoload.json",{profile=name}) then message("Auto Load write failed.") return end
-        manager.auto=name session.auto=name message("Auto Load: "..name)
+        manager.auto=name session.auto=name autoLoadCleared=false session.autoLoadCleared=false
+        if manager.persistAutoSavePreferences then manager.persistAutoSavePreferences() end
+        message("Auto Load: "..name)
     end
     function manager.clearAutoProfile()
         if not idle() then return end
         if disk and not writeJson(folder.."/autoload.json",{}) then message("Auto Load write failed.") return end
-        manager.auto=nil session.auto=nil message("Auto Load off.")
+        manager.auto=nil session.auto=nil autoLoadCleared=true session.autoLoadCleared=true
+        if manager.persistAutoSavePreferences then manager.persistAutoSavePreferences() end
+        message("Auto Load off.")
     end
     function manager.setDimension(key,value)
         geometry[key]=math.floor(finite(value,geometry[key],key=="width" and 600 or 420,key=="width" and 1200 or 1000))
@@ -1476,17 +1512,98 @@ do
         end,manager.ui.profileSelector,"ProfileOption_")
     end
     refreshManagers=function()
+        if manager.refreshAutoSaveUI then manager.refreshAutoSaveUI() end
         manager.ui.storage.Text=manager.storage
         manager.ui.autoStatus.Text="Auto Load: "..(manager.auto or "Off")
         manager.ui.loadoutSelector.Text=manager.active.."  v"
         manager.ui.profileSelector.Text=(manager.profile or "Select profile").."  v"
         manager.refreshGeometry()
     end
+    local function same(a,b)
+        if type(a)~=type(b) then return false end
+        if type(a)~="table" then return a==b end
+        for key,value in pairs(a) do if not same(value,b[key]) then return false end end
+        for key in pairs(b) do if a[key]==nil then return false end end
+        return true
+    end
+    manager.autoSaveProfile=nameOf(session.autoSaveProfile,true) or "Default"
+    function manager.refreshAutoSaveUI()
+        local enabled=manager.autoSaveEnabled
+        manager.ui.autoSaveToggle:SetAttribute("ToggleState",enabled)
+        manager.ui.autoSaveToggle.BackgroundColor3=enabled and C.accent or C.line
+        manager.ui.autoSaveState.Text=enabled and "ON" or "OFF"
+        manager.ui.autoSaveState.TextColor3=enabled and C.accent or C.muted
+        manager.ui.autoSaveThumb.Position=UDim2.fromOffset(enabled and 24 or 4,4)
+        manager.ui.autoSaveThumb.BackgroundColor3=enabled and C.bg or C.text
+        if not enabled then manager.ui.autoSaveStatus.Text="Auto Save is off. Use SAVE to keep changes." end
+    end
+    function manager.persistAutoSavePreferences()
+        session.autoSaveEnabled=manager.autoSaveEnabled session.autoSaveProfile=manager.autoSaveProfile
+        session.autoLoadCleared=autoLoadCleared
+        if not disk then return true end
+        return writeJson(folder.."/autosave.json",{enabled=manager.autoSaveEnabled,profile=manager.autoSaveProfile,autoLoadCleared=autoLoadCleared})
+    end
+    function manager.toggleAutoSave()
+        manager.autoSaveEnabled=not manager.autoSaveEnabled
+        deletedAutoSaveProfile=nil
+        manager.refreshAutoSaveUI()
+        local saved=manager.persistAutoSavePreferences()
+        if not saved then manager.ui.autoSaveStatus.Text="Auto Save preference write failed. Current toggle applies this session."
+        elseif manager.autoSaveEnabled then manager.ui.autoSaveStatus.Text="Auto Save -> "..manager.autoSaveProfile.." / every 5 seconds." end
+    end
+    function manager.autoSaveTick()
+        if autoSaveStopped or autoSaveWriting or not manager.autoSaveEnabled then return end
+        local name=nameOf(manager.autoSaveProfile,true)
+        if not name then manager.ui.autoSaveStatus.Text="Auto Save needs a valid profile. Save or load one first." return end
+        if deletedAutoSaveProfile==name then manager.ui.autoSaveStatus.Text="Auto Save paused for deleted profile. Save/load another profile to continue." return end
+        if not lastSaved[name] and manager.names[name] and not autoSaveBound then
+            manager.ui.autoSaveStatus.Text="Load or SAVE "..name.." before Auto Save can update it." return
+        end
+        local value=snapshot()
+        session.current=value
+        if same(value,lastSaved[name]) then return end
+        autoSaveWriting=true
+        local ok,problem=pcall(function()
+            assert(manager.persistAutoSavePreferences(),"preferences write failed")
+            if disk then assert(writeJson(folder.."/profiles/"..name..".json",value),"profile write failed") end
+            autoSaveBound=true
+            session.profiles[name]=value addName(name)
+            if disk then assert(writeJson(folder.."/index.json",sorted(manager.names)),"profile index write failed") end
+            if not manager.auto and not autoLoadCleared then
+                if disk then assert(writeJson(folder.."/autoload.json",{profile=name}),"Auto Load write failed") end
+                manager.auto=name session.auto=name
+            end
+            lastSaved[name]=value
+            manager.ui.autoSaveStatus.Text=(disk and "Auto saved: " or "Session saved: ")..name.." / "..os.date("%H:%M:%S")..(disk and "" or " / File APIs unavailable.")
+            refreshManagers()
+        end)
+        autoSaveWriting=false
+        if not ok then manager.ui.autoSaveStatus.Text="Auto Save failed; retry in 5s: "..tostring(problem) end
+    end
+    function manager.startAutoSave()
+        manager.refreshAutoSaveUI()
+        if type(task.delay)~="function" then manager.ui.autoSaveStatus.Text="Auto Save unavailable: task scheduler missing." return end
+        local function pulse()
+            if autoSaveStopped or not alive then return end
+            local ok,problem=pcall(manager.autoSaveTick)
+            if not ok then manager.ui.autoSaveStatus.Text="Auto Save failed; retry in 5s: "..tostring(problem) end
+            if not autoSaveStopped and alive then task.delay(5,pulse) end
+        end
+        task.delay(5,pulse)
+    end
+    gui.Destroying:Connect(function() autoSaveStopped=true end)
+
     function manager.initialize()
+        local prefs=readJson(folder.."/autosave.json")
+        if prefs then
+            if type(prefs.enabled)=="boolean" then manager.autoSaveEnabled=prefs.enabled session.autoSaveEnabled=prefs.enabled end
+            manager.autoSaveProfile=nameOf(prefs.profile,true) or manager.autoSaveProfile
+            autoLoadCleared=prefs.autoLoadCleared==true session.autoLoadCleared=autoLoadCleared
+        end
         local index=readJson(folder.."/index.json")
         if index then for _,name in ipairs(index) do if nameOf(name,true) then addName(name) end end end
         for name in pairs(session.profiles) do if nameOf(name,true) then addName(name) end end
-        if session.current then restore(session.current) end
+        if session.current then autoSaveBound=restore(session.current) and nameOf(session.autoSaveProfile,true)~=nil end
         local auto=readJson(folder.."/autoload.json")
         if auto then manager.auto=nameOf(auto.profile,true) session.auto=manager.auto end
         if manager.auto then
@@ -2038,6 +2155,7 @@ do
     end
     manager.toggleEggESP=function()
         enabled=not enabled generation=generation+1
+        manager.eggESPEnabled=enabled
         manager.ui.eggEspButton.Text="Easter Egg ESP: "..(enabled and "ON" or "OFF")
         manager.ui.eggEspButton:SetAttribute("ToggleState",enabled)
         clear()
@@ -2182,7 +2300,7 @@ do
         if state~=Enum.TeleportState.Started and state~=Enum.TeleportState.InProgress then return end
         local queue=queue_on_teleport or queueonteleport or (type(syn)=="table" and syn.queue_on_teleport)
         if type(queue)~="function" then show("Auto execute unavailable: no teleport queue API.") return end
-        local success=pcall(queue,"if not game:IsLoaded() then game.Loaded:Wait() end; loadstring(game:HttpGet('https://raw.githubusercontent.com/aquapy1075-blip/animecardclashscript/main/SkillTreeUI.lua?v=14'))()")
+        local success=pcall(queue,"if not game:IsLoaded() then game.Loaded:Wait() end; loadstring(game:HttpGet('https://raw.githubusercontent.com/aquapy1075-blip/animecardclashscript/main/SkillTreeUI.lua?v=15'))()")
         queued=success show(success and "Script queued for the next server. Save Config to restore preferences." or "Teleport queue failed.")
     end) end
     if teleports and teleports.TeleportInitFailed then connections[#connections+1]=teleports.TeleportInitFailed:Connect(function(who,_,message)
@@ -2258,5 +2376,6 @@ end
 
 manager.initialize()
 manager.refreshServerServices()
+manager.startAutoSave()
 watchCamera()
 applyAppearance()
