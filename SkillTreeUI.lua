@@ -10,7 +10,7 @@ local env = getgenv and getgenv() or _G
 local session = type(env.SkillTreeBuildSession)=="table" and env.SkillTreeBuildSession or {}
 session.profiles = type(session.profiles)=="table" and session.profiles or {}
 env.SkillTreeBuildSession = session
-local manager = {ui={}}
+local manager = {ui={},serverOptions={["Anti-AFK"]=false,["Auto Execute After Hop"]=false,["Auto Reconnect"]=false}}
 local nav={page="Auto Boss",skill="Build",misc="NPCs",core=1,buttons={},subButtons={},miscButtons={}}
 local selected=-3
 local navigate=function() end
@@ -30,7 +30,7 @@ if type(gethui)=="function" then
     if ok and typeof(host)=="Instance" then uiHost=host end
 end
 local old=uiHost:FindFirstChild("SkillTreeBuildUI") or (uiHost~=playerGui and playerGui:FindFirstChild("SkillTreeBuildUI"))
-if old and old:GetAttribute("BuildVersion") == 9 then
+if old and old:GetAttribute("BuildVersion") == 10 then
     old.Enabled = true
     old.DisplayOrder=2147483647
     local window = old:FindFirstChild("Window")
@@ -188,7 +188,7 @@ local window = make("Frame", gui, {
     Position = UDim2.fromScale(0.5, 0.5), AnchorPoint = Vector2.new(0.5, 0.5),
     BackgroundColor3 = C.bg, BorderSizePixel = 0,
 })
-gui:SetAttribute("BuildVersion", 9)
+gui:SetAttribute("BuildVersion", 10)
 round(window, 18)
 make("UIStroke", window, {Thickness=1, Transparency=0.38, Color=C.accent})
 make("Frame", window, {Name="AccentLine", Position=UDim2.fromOffset(18, 0), Size=UDim2.new(1, -36, 0, 2), BackgroundColor3=C.accent, BorderSizePixel=0})
@@ -308,6 +308,19 @@ local function listHost(page)
     return host
 end
 local appearancePane = scrollPage("Appearance")
+
+panelLabel(appearancePane,"SERVER")
+manager.ui.serverStatus=text(panelRow(appearancePane,54),"Ready. Hop selects a different public server.",UDim2.fromOffset(10,0),UDim2.new(1,-20,1,0),13)
+actions(appearancePane,{{"HOP SERVER",function() manager.hopServer() end},{"REJOIN",function() manager.rejoinServer() end},{"COPY SERVER ID",function() manager.copyServerId() end}})
+manager.ui.serverToggles={}
+for _,key in ipairs({"Anti-AFK","Auto Execute After Hop","Auto Reconnect"}) do
+ local option=key
+ local row=panelRow(appearancePane,40)
+ local b=button(row,key..": OFF",UDim2.fromOffset(6,4),UDim2.new(1,-12,0,32))
+ b.Name="ServerToggle_"..key manager.ui.serverToggles[key]=b
+ b.Activated:Connect(function() manager.serverOptions[option]=not manager.serverOptions[option] manager.refreshServerServices() remember() end)
+end
+
 panelLabel(appearancePane, "THEME")
 local themeButtons = {}
 do
@@ -1161,7 +1174,7 @@ do
         stash()
         local builds={}
         for name,build in pairs(manager.loadouts) do builds[name]=pack(unpackBuild(build)) end
-        return {version=1,loadouts=builds,active=manager.active,theme=themeName,opacity=opacity,geometry=copyGeometry(geometry),boss=boss:exportConfig()}
+        return {version=1,loadouts=builds,active=manager.active,theme=themeName,opacity=opacity,geometry=copyGeometry(geometry),boss=boss:exportConfig(),server={antiAfk=manager.serverOptions["Anti-AFK"],autoExecute=manager.serverOptions["Auto Execute After Hop"],autoReconnect=manager.serverOptions["Auto Reconnect"]}}
     end
     remember=function() session.current=snapshot() end
     local function message(value)
@@ -1192,6 +1205,11 @@ do
         opacity=finite(raw.opacity,15,0,65)
         geometry=copyGeometry(raw.geometry)
         boss:importConfig(raw.boss)
+        local incoming=type(raw.server)=="table" and raw.server or {}
+        manager.serverOptions["Anti-AFK"]=incoming.antiAfk==true
+        manager.serverOptions["Auto Execute After Hop"]=incoming.autoExecute==true
+        manager.serverOptions["Auto Reconnect"]=incoming.autoReconnect==true
+        if manager.refreshServerServices then manager.refreshServerServices() end
         if render and resize then resize() applyAppearance() end
         return true
     end
@@ -1851,6 +1869,130 @@ do
     gui.Destroying:Connect(function() enabled=false generation=generation+1 clear() end)
 end
 
+do
+    local ok,teleport=pcall(function() return game:GetService("TeleportService") end)
+    local teleports=ok and teleport or nil
+    local connections={}
+    local busyHop=false
+    local queued=false
+    local lastReconnect=-math.huge
+    local reconnects=0
+    local monitorToken=0
+    session.visitedServers=type(session.visitedServers)=="table" and session.visitedServers or {}
+    local visited=session.visitedServers
+    local function show(message)
+        if alive then manager.ui.serverStatus.Text=message end
+    end
+    local function stopRuns()
+        cancelled=true
+        manager.stopBoss()
+        remember()
+    end
+    local function join(id)
+        assert(teleports,"TeleportService unavailable")
+        stopRuns()
+        teleports:TeleportToPlaceInstance(game.PlaceId,id,player)
+    end
+    function manager.rejoinServer()
+        local success,err=pcall(function() join(game.JobId) end)
+        show(success and "Rejoin requested." or ("Rejoin failed: "..tostring(err)))
+    end
+    function manager.copyServerId()
+        if type(setclipboard)~="function" then show("Clipboard unavailable. Job ID: "..tostring(game.JobId)) return end
+        local success=pcall(setclipboard,tostring(game.JobId))
+        show(success and "Server ID copied." or "Clipboard failed.")
+    end
+    function manager.hopServer()
+        if busyHop then return end
+        busyHop=true show("Searching public servers...")
+        task.spawn(function()
+            local success,err=pcall(function()
+                assert(teleports,"TeleportService unavailable")
+                local pool,seen,cursors={},{},{}
+                local cursor
+                for page=1,3 do
+                    if not alive then return end
+                    local url="https://games.roblox.com/v1/games/"..tostring(game.PlaceId).."/servers/Public?sortOrder=Asc&excludeFullGames=true&limit=100"
+                    if cursor then url=url.."&cursor="..HttpService:UrlEncode(cursor) end
+                    local client=request or http_request or (type(syn)=="table" and syn.request)
+                    local body
+                    if type(client)=="function" then
+                        local response=client({Url=url,Method="GET"})
+                        assert(type(response)=="table" and tonumber(response.StatusCode)==200,"Server list request failed")
+                        body=response.Body
+                    else body=game:HttpGet(url) end
+                    local data=HttpService:JSONDecode(body)
+                    assert(type(data)=="table" and type(data.data)=="table","Invalid server list")
+                    for _,server in ipairs(data.data) do
+                        local id=server.id local count=tonumber(server.playing) local cap=tonumber(server.maxPlayers)
+                        if type(id)=="string" and id~="" and id~=game.JobId and not seen[id] and count and cap and count>=0 and count<cap then
+                            seen[id]=true
+                            pool[#pool+1]={id=id,count=count,ping=tonumber(server.ping) or math.huge,visited=visited[id]~=nil}
+                        end
+                    end
+                    cursor=data.nextPageCursor
+                    if #pool>=20 or type(cursor)~="string" or cursor=="" or cursors[cursor] then break end
+                    cursors[cursor]=true
+                end
+                assert(#pool>0,"No other available server found")
+                table.sort(pool,function(a,b)
+                    if a.visited~=b.visited then return not a.visited end
+                    if a.count~=b.count then return a.count<b.count end
+                    return a.ping<b.ping
+                end)
+                if not alive then return end
+                local best=pool[1]
+                visited[tostring(game.JobId)]=os.time() visited[best.id]=os.time()
+                local ids={} for id,time in pairs(visited) do ids[#ids+1]={id=id,time=time} end
+                table.sort(ids,function(a,b) return a.time>b.time end)
+                for index=21,#ids do visited[ids[index].id]=nil end
+                show("Joining server with "..best.count.." players. Ping is an estimate.")
+                join(best.id)
+            end)
+            if not success then show("Hop failed: "..tostring(err)) end
+            if alive then task.delay(15,function() busyHop=false end) else busyHop=false end
+        end)
+    end
+    function manager.refreshServerServices()
+        for key,b in pairs(manager.ui.serverToggles) do b.Text=key..": "..(manager.serverOptions[key] and "ON" or "OFF") end
+        monitorToken=monitorToken+1
+        local token=monitorToken
+        local function monitor()
+            if not alive or token~=monitorToken or not manager.serverOptions["Auto Reconnect"] then return end
+            local success,message=pcall(function() return game:GetService("GuiService"):GetErrorMessage() end)
+            message=success and tostring(message):lower() or ""
+            local excluded=message:find("kick",1,true) or message:find("ban",1,true) or message:find("moderation",1,true) or message:find("267",1,true) or message:find("268",1,true)
+            local disconnected=message:find("disconnected",1,true) or message:find("lost connection",1,true) or message:find("277",1,true) or message:find("279",1,true)
+            if not excluded and disconnected and reconnects<3 and os.clock()-lastReconnect>=10 then
+                reconnects=reconnects+1 lastReconnect=os.clock() manager.rejoinServer()
+            end
+            task.delay(3,monitor)
+        end
+        if manager.serverOptions["Auto Reconnect"] then monitor() end
+    end
+    if player.Idled then connections[#connections+1]=player.Idled:Connect(function()
+        if not alive or not manager.serverOptions["Anti-AFK"] then return end
+        local success=pcall(function() game:GetService("VirtualUser"):CaptureController() game:GetService("VirtualUser"):ClickButton2(Vector2.new(0,0)) end)
+        show(success and "Anti-AFK input sent." or "Anti-AFK unavailable in this executor.")
+    end) end
+    if player.OnTeleport then connections[#connections+1]=player.OnTeleport:Connect(function(state)
+        if not alive or not manager.serverOptions["Auto Execute After Hop"] or queued then return end
+        if state~=Enum.TeleportState.Started and state~=Enum.TeleportState.InProgress then return end
+        local queue=queue_on_teleport or queueonteleport or (type(syn)=="table" and syn.queue_on_teleport)
+        if type(queue)~="function" then show("Auto execute unavailable: no teleport queue API.") return end
+        local success=pcall(queue,"if not game:IsLoaded() then game.Loaded:Wait() end; loadstring(game:HttpGet('https://raw.githubusercontent.com/aquapy1075-blip/animecardclashscript/main/SkillTreeUI.lua?v=10'))()")
+        queued=success show(success and "Script queued for the next server. Save Config to restore preferences." or "Teleport queue failed.")
+    end) end
+    if teleports and teleports.TeleportInitFailed then connections[#connections+1]=teleports.TeleportInitFailed:Connect(function(who,_,message)
+        if who==player then busyHop=false queued=false show("Teleport failed: "..tostring(message)) end
+    end) end
+    gui.Destroying:Connect(function()
+        monitorToken=monitorToken+1
+        for _,connection in ipairs(connections) do connection:Disconnect() end
+    end)
+end
+
 manager.initialize()
+manager.refreshServerServices()
 watchCamera()
 applyAppearance()
