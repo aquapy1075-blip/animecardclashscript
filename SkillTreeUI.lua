@@ -11,6 +11,10 @@ local session = type(env.SkillTreeBuildSession)=="table" and env.SkillTreeBuildS
 session.profiles = type(session.profiles)=="table" and session.profiles or {}
 env.SkillTreeBuildSession = session
 local manager = {ui={}}
+local nav={page="Auto Boss",skill="Build",core=1,buttons={},subButtons={}}
+local selected=-3
+local navigate=function() end
+local layoutPages=function() end
 local boss
 local refreshBoss=function() end
 local geometry = {width=805,height=565,zoom=0,x=.5,y=.5}
@@ -21,7 +25,7 @@ local player = Players.LocalPlayer
 assert(player, "Run SkillTreeUI on the client.")
 local playerGui = player:WaitForChild("PlayerGui")
 local old = playerGui:FindFirstChild("SkillTreeBuildUI")
-if old and old:GetAttribute("BuildVersion") == 4 then
+if old and old:GetAttribute("BuildVersion") == 5 then
     old.Enabled = true
     local window = old:FindFirstChild("Window")
     local restore = old:FindFirstChild("Restore")
@@ -36,6 +40,29 @@ local remote = RS:WaitForChild("SkillTreeRemote", 10)
 assert(dataModule and remote and remote:IsA("RemoteFunction"), "Missing SkillTreeData / SkillTreeRemote.")
 local data = require(dataModule)
 assert(type(data) == "table" and type(data.CORES) == "table", "SkillTreeData.CORES unavailable.")
+
+
+-- EvoQuestData.StoryDiff contains the game's six story-boss difficulty IDs.
+manager.bossDifficulties={
+    {Id="Easy",Label="Sealed (Easy)"},{Id="Normal",Label="Gold (Normal)"},
+    {Id="Hard",Label="Prismatic (Hard)"},{Id="Extreme",Label="Stellar (Extreme)"},
+    {Id="Nightmare",Label="Paragon (Nightmare)"},{Id="Death",Label="Zenith (Death)"},
+}
+do
+    local module=RS:FindFirstChild("EvoQuestData")
+    local ok,live=pcall(function() return module and require(module) end)
+    if ok and type(live)=="table" and type(live.StoryDiff)=="table" then
+        local items={}
+        for id,rank in pairs(live.StoryDiff) do
+            if type(id)=="string" and #id<=32 and type(rank)=="number" and rank==rank and rank>=1 and rank<=64 then
+                local alias=type(live.DiffNames)=="table" and live.DiffNames[rank]
+                items[#items+1]={Id=id,Rank=rank,Label=type(alias)=="string" and (alias.." ("..id..")") or id}
+            end
+        end
+        table.sort(items,function(a,b) return a.Rank==b.Rank and a.Id<b.Id or a.Rank<b.Rank end)
+        if #items>0 then manager.bossDifficulties=items end
+    end
+end
 
 local themes={
     Midnight={bg='071522',side='091D2B',panel='0C2634',row='102F3E',text='EAFBFF',muted='88A8B8',accent='42DDEB',line='2D6274',selected='104B59',selectedText='D8FFFF',mint='53E1B0',gold='FFD47A',rose='FFA4BE',violet='C1AAFF'},
@@ -119,12 +146,12 @@ local window = make("Frame", gui, {
     Position = UDim2.fromScale(0.5, 0.5), AnchorPoint = Vector2.new(0.5, 0.5),
     BackgroundColor3 = C.bg, BorderSizePixel = 0,
 })
-gui:SetAttribute("BuildVersion", 4)
+gui:SetAttribute("BuildVersion", 5)
 round(window, 18)
 make("UIStroke", window, {Thickness=1, Transparency=0.38, Color=C.accent})
 make("Frame", window, {Name="AccentLine", Position=UDim2.fromOffset(18, 0), Size=UDim2.new(1, -36, 0, 2), BackgroundColor3=C.accent, BorderSizePixel=0})
 local scale = make("UIScale", window, {Scale = 1})
-local restore = button(gui, "Skill Tree", UDim2.fromOffset(12, 80), UDim2.fromOffset(112, 38), C.accent)
+local restore = button(gui, "Open UI", UDim2.fromOffset(12, 80), UDim2.fromOffset(112, 38), C.accent)
 restore.Name = "Restore"
 restore.Visible = false
 local header = make("Frame", window, {
@@ -134,13 +161,13 @@ local iconTile = make("Frame", header, {Position=UDim2.fromOffset(12, 8), Size=U
 round(iconTile, 10)
 local icon = make("ImageLabel", iconTile, {BackgroundTransparency=1, Size=UDim2.fromScale(1, 1), Image="rbxthumb://type=GameIcon&id=" .. tostring(game.GameId or game.PlaceId) .. "&w=150&h=150", ScaleType=Enum.ScaleType.Crop})
 round(icon, 10)
-text(header, "SKILL TREE", UDim2.fromOffset(54, 4), UDim2.new(1, -62, 0, 22), 17).Font = Enum.Font.BuilderSansBold
-text(header, "BUILD MANAGER  /  DUEL STYLE", UDim2.fromOffset(54, 25), UDim2.new(1, -62, 0, 16), 10).TextColor3 = C.muted
+text(header, "AUTO MANAGER", UDim2.fromOffset(54, 4), UDim2.new(1, -62, 0, 22), 17).Font = Enum.Font.BuilderSansBold
+text(header, "BOSSES / SKILL TREE", UDim2.fromOffset(54, 25), UDim2.new(1, -62, 0, 16), 10).TextColor3 = C.muted
 local badge = text(window, "READY", UDim2.new(1, -240, 0, 13), UDim2.fromOffset(96, 22), 11)
 badge.TextXAlignment = Enum.TextXAlignment.Center
 badge.TextColor3 = C.green
 local minimize = button(window, "-", UDim2.new(1, -88, 0, 10), UDim2.fromOffset(32, 28))
-button(window,"Size",UDim2.new(1,-136,0,10),UDim2.fromOffset(40,28)).Activated:Connect(function() selected=0 render() end)
+button(window,"Size",UDim2.new(1,-136,0,10),UDim2.fromOffset(40,28)).Activated:Connect(function() navigate("Settings") end)
 local close = button(window, "X", UDim2.new(1, -48, 0, 10), UDim2.fromOffset(32, 28), C.red)
 local tabs = make("ScrollingFrame", window, {
     Name="Sidebar", Position = UDim2.fromOffset(0, 48), Size = UDim2.new(1, 0, 0, 40),
@@ -151,39 +178,53 @@ local tabs = make("ScrollingFrame", window, {
 make("UIPadding", tabs, {PaddingTop = UDim.new(0, 4), PaddingLeft = UDim.new(0, 8), PaddingRight = UDim.new(0, 8), PaddingBottom = UDim.new(0, 4)})
 make("UIListLayout", tabs, {Padding = UDim.new(0, 4), FillDirection=Enum.FillDirection.Horizontal, SortOrder = Enum.SortOrder.LayoutOrder})
 make("Frame", window, {Position=UDim2.fromOffset(12, 88), Size=UDim2.new(1, -24, 0, 1), BackgroundColor3=C.accent, BackgroundTransparency=0.55, BorderSizePixel=0})
-local pane = make("Frame", window, {
+local body=make("Frame",window,{Name="WindowBody",Position=UDim2.fromOffset(0,89),Size=UDim2.new(1,0,1,-113),BackgroundTransparency=1,ClipsDescendants=true})
+local skillRoot=make("Frame",body,{Name="SkillTree",Size=UDim2.fromScale(1,1),BackgroundTransparency=1,Visible=false})
+local skillTabs=make("Frame",skillRoot,{Name="SkillSections",Size=UDim2.new(1,0,0,40),BackgroundTransparency=1})
+local activeLoadout=text(skillTabs,"",UDim2.fromOffset(224,3),UDim2.new(1,-236,0,32),12)
+activeLoadout.TextTruncate=Enum.TextTruncate.AtEnd
+activeLoadout.TextWrapped=false
+local skillBuild=make("Frame",skillRoot,{Name="Build",Position=UDim2.fromOffset(0,44),Size=UDim2.new(1,0,1,-44),BackgroundTransparency=1})
+
+local pane = make("Frame", skillBuild, {
     Position = UDim2.fromOffset(10, 100), Size = UDim2.new(1, -20, 0, 290),
     BackgroundColor3 = C.panel, BorderSizePixel = 0,
 })
 round(pane)
-local title = text(pane, "", UDim2.fromOffset(12, 8), UDim2.new(1, -190, 0, 28), 17)
+local title=button(pane,"Tree: Luck",UDim2.fromOffset(12,8),UDim2.new(1,-212,0,30))
+title.Name="TreeSelector"
+local treeMenu=make("Frame",pane,{Name="TreeMenu",Position=UDim2.fromOffset(12,44),Size=UDim2.new(1,-24,0,120),BackgroundColor3=C.panel,BorderSizePixel=0,Visible=false,ZIndex=51})
+round(treeMenu)
 text(pane, "Use this tree", UDim2.new(1, -178, 0, 10), UDim2.fromOffset(108, 28), 13).TextColor3 = C.muted
 local enabledButton = button(pane, "", UDim2.new(1, -60, 0, 10), UDim2.fromOffset(48, 28))
 round(enabledButton, 14)
 local enabledKnob = make("Frame", enabledButton, {Size=UDim2.fromOffset(20, 20), Position=UDim2.fromOffset(4, 4), BackgroundColor3=C.muted, BorderSizePixel=0})
 round(enabledKnob, 10)
-local description = text(pane, "", UDim2.fromOffset(12, 42), UDim2.new(1, -24, 0, 42), 12)
+local description = text(pane, "", UDim2.fromOffset(12, 42), UDim2.new(1, -24, 0, 28), 12)
 description.TextColor3 = C.muted
 local paths = make("ScrollingFrame", pane, {
-    Position = UDim2.fromOffset(12, 92), Size = UDim2.new(1, -24, 1, -104),
+    Name="TreePaths",
+    Position = UDim2.fromOffset(12, 76), Size = UDim2.new(1, -24, 1, -88),
     BackgroundTransparency = 1, BorderSizePixel = 0, ScrollBarThickness = 4,
     CanvasSize = UDim2.new(), AutomaticCanvasSize = Enum.AutomaticSize.Y,
 })
 make("UIListLayout", paths, {Padding = UDim.new(0, 6), SortOrder = Enum.SortOrder.LayoutOrder})
 make("UIPadding", paths, {PaddingBottom = UDim.new(0, 6), PaddingRight = UDim.new(0, 6)})
-local summary = text(window, "", UDim2.fromOffset(18, 400), UDim2.new(1, -36, 0, 48), 13)
-local status = text(window, "Ready. Choose paths, then apply.",
+local summary = text(skillBuild, "", UDim2.fromOffset(18, 400), UDim2.new(1, -36, 0, 48), 13)
+local status = text(skillBuild, "Ready. Choose paths, then apply.",
     UDim2.fromOffset(18, 452), UDim2.new(1, -36, 0, 42), 13)
 status.TextColor3 = C.muted
-local apply = button(window, "APPLY BUILD", UDim2.fromOffset(18, geometry.height-59), UDim2.fromOffset(180, 36), C.green)
-local resetApply = button(window, "RESET + APPLY", UDim2.fromOffset(210, geometry.height-59), UDim2.fromOffset(210, 36), C.accent)
-local stop = button(window, "STOP", UDim2.fromOffset(432, geometry.height-59), UDim2.fromOffset(100, 36), C.red)
-local clear = button(window, "CLEAR BUILD", UDim2.fromOffset(544, geometry.height-59), UDim2.fromOffset(160, 36))
+local apply = button(skillBuild, "APPLY BUILD", UDim2.fromOffset(18, geometry.height-59), UDim2.fromOffset(180, 36), C.green)
+local resetApply = button(skillBuild, "RESET + APPLY", UDim2.fromOffset(210, geometry.height-59), UDim2.fromOffset(210, 36), C.accent)
+local stop = button(skillBuild, "STOP", UDim2.fromOffset(432, geometry.height-59), UDim2.fromOffset(100, 36), C.red)
+local clear = button(skillBuild, "CLEAR BUILD", UDim2.fromOffset(544, geometry.height-59), UDim2.fromOffset(160, 36))
 local footer = text(window, "Luck  /  Select paths to build", UDim2.new(0, 18, 1, -20), UDim2.new(1, -36, 0, 16), 10)
 footer.TextColor3 = C.muted
-local function scrollPage(name)
-    local page = make("ScrollingFrame", window, {
-        Name=name, Position=UDim2.fromOffset(10, 100), Size=UDim2.new(1, -20, 0, 290),
+footer.TextWrapped=false
+footer.TextTruncate=Enum.TextTruncate.AtEnd
+local function scrollPage(name,parent)
+    local page = make("ScrollingFrame", parent or body, {
+        Name=name, Position=UDim2.new(), Size=UDim2.fromScale(1,1),
         BackgroundColor3=C.panel, BorderSizePixel=0, Visible=false,
         CanvasSize=UDim2.new(), AutomaticCanvasSize=Enum.AutomaticSize.Y, ScrollBarThickness=4,
     })
@@ -276,8 +317,11 @@ end
 panelLabel(appearancePane, "Right Shift: show/hide. Drag the corner to resize.")
 actions(appearancePane, {{"UNLOAD UI",function() gui:Destroy() end}})
 
-local loadoutPane = scrollPage("Loadouts")
+local loadoutPane = scrollPage("Loadouts",skillRoot)
+loadoutPane.Position=UDim2.fromOffset(0,44)
+loadoutPane.Size=UDim2.new(1,0,1,-44)
 panelLabel(loadoutPane, "LOADOUTS")
+manager.ui.loadoutStatus=text(panelRow(loadoutPane,42),"Choose a loadout or create a copy.",UDim2.fromOffset(10,0),UDim2.new(1,-20,1,0),13)
 do
     local row=panelRow(loadoutPane)
     text(row,"Name",UDim2.fromOffset(10,0),UDim2.fromOffset(70,44),13)
@@ -304,38 +348,47 @@ actions(configPane, {{"SET AUTO LOAD",function() manager.setAutoProfile() end}, 
 manager.ui.storage=text(panelRow(configPane,56),"",UDim2.fromOffset(10,0),UDim2.new(1,-20,1,0),13)
 panelLabel(configPane, "Profiles include builds, boss choices and appearance.")
 
+local miscPane=scrollPage("Misc")
+panelLabel(miscPane,"TELEPORT / NPC SERVICES")
+manager.ui.npcStatus=text(panelRow(miscPane,46),"Click Refresh to find NPC services.",UDim2.fromOffset(10,0),UDim2.new(1,-20,1,0),13)
+do
+    local row=panelRow(miscPane,44)
+    manager.ui.npcSearch=field(row,"NPCSearch","",UDim2.fromOffset(6,6),UDim2.new(1,-114,0,32))
+    manager.ui.npcSearch.PlaceholderText="Search NPCs..."
+    button(row,"REFRESH",UDim2.new(1,-100,0,6),UDim2.fromOffset(94,32)).Activated:Connect(function() manager.scanNpcs() end)
+    manager.ui.npcSearch:GetPropertyChangedSignal("Text"):Connect(function() manager.refreshNpcs() end)
+end
+manager.ui.npcList=listHost(miscPane)
+
 local bossPane=scrollPage("AutoBoss")
 panelLabel(bossPane,"AUTO BOSS")
-manager.ui.bossStatus=text(panelRow(bossPane,50),"Stopped.",UDim2.fromOffset(10,0),UDim2.new(1,-20,1,0),13)
+manager.ui.bossStatus=text(panelRow(bossPane,54),"Stopped.",UDim2.fromOffset(10,0),UDim2.new(1,-20,1,0),13)
 actions(bossPane,{{"START AUTO",function() manager.startBoss() end},{"STOP AUTO",function() manager.stopBoss() end}})
-panelLabel(bossPane,"One difficulty per boss. Losses retry automatically.")
+panelLabel(bossPane,"BOSSES")
 manager.ui.bossRows={}
 for _,name in ipairs({"Galactic Tyrant","War Sovereign","Lightning God","Illusion King"}) do
     local target=name
-    local row=panelRow(bossPane,126)
-    text(row,name,UDim2.fromOffset(10,2),UDim2.new(1,-90,0,30),14).Font=Enum.Font.BuilderSansBold
-    local toggle=button(row,"OFF",UDim2.new(1,-66,0,4),UDim2.fromOffset(56,26))
+    local row=panelRow(bossPane,78)
+    row.Name="BossOptions_"..name
+    text(row,name,UDim2.fromOffset(10,3),UDim2.new(1,-84,0,28),14).Font=Enum.Font.BuilderSansBold
+    local toggle=button(row,"OFF",UDim2.new(1,-66,0,5),UDim2.fromOffset(56,26))
     toggle.Name="AutoBossToggle_"..name
-    local timer=text(row,"Not synced",UDim2.fromOffset(10,32),UDim2.new(1,-20,0,22),12)
-    text(row,"Difficulty",UDim2.fromOffset(10,58),UDim2.fromOffset(80,28),13)
-    local input=field(row,"BossDifficulty_"..name,"",UDim2.fromOffset(96,56),UDim2.new(1,-106,0,30))
-    local choices={}
-    for index,diff in ipairs({"Easy","Normal","Extreme"}) do
-        local difficulty=diff
-        local b=button(row,diff,UDim2.new((index-1)/3,6,0,92),UDim2.new(1/3,-12,0,28))
-        b.Name="AutoBossDiff_"..name.."_"..diff
-        choices[diff]=b
-        b.Activated:Connect(function() manager.editBoss(target,nil,difficulty) end)
-    end
+    local timer=text(row,"Not synced",UDim2.fromOffset(10,38),UDim2.new(.43,-16,0,30),12)
+    local choose=button(row,"Difficulty",UDim2.new(.43,4,0,38),UDim2.new(.57,-14,0,30))
+    choose.Name="BossDifficulty_"..name
+    choose.Activated:Connect(function()
+        manager.openChoice("Difficulty / "..target,manager.bossDifficulties,boss.config[target].difficulty,function(value)
+            manager.editBoss(target,nil,value)
+        end,choose)
+    end)
     toggle.Activated:Connect(function() manager.editBoss(target,not boss.config[target].enabled,nil) end)
-    input.FocusLost:Connect(function() manager.editBoss(target,nil,input.Text) end)
-    manager.ui.bossRows[name]={toggle=toggle,timer=timer,input=input,choices=choices}
+    manager.ui.bossRows[name]={toggle=toggle,timer=timer,choose=choose}
 end
-panelLabel(bossPane,"Cooldown: NPCCooldown. Results: BattleUpdate. Unknown cooldown gets one start attempt.")
+panelLabel(bossPane,"One difficulty per boss. Losses retry automatically.")
 
 local state, tabButtons = {}, {}
-local settingsTab, loadoutsTab, configTab, bossTab
-local selected = 1
+
+
 local compact = false
 local busy, cancelled, alive = false, false, true
 for index, core in ipairs(data.CORES) do
@@ -350,12 +403,20 @@ local newBossController=(function()
 return function(io)
     local app={running=false,active=nil,external=nil,cursor=1,cooldowns={},retryAt={},wins=0,losses=0,status="Stopped.",priority=nil}
     app.names={"Galactic Tyrant","War Sovereign","Lightning God","Illusion King"}
+    app.difficulties=io.difficulties or {
+        {Id="Easy",Label="Sealed (Easy)"},{Id="Normal",Label="Gold (Normal)"},
+        {Id="Hard",Label="Prismatic (Hard)"},{Id="Extreme",Label="Stellar (Extreme)"},
+        {Id="Nightmare",Label="Paragon (Nightmare)"},{Id="Death",Label="Zenith (Death)"},
+    }
+    local allowed={}
+    for _,item in ipairs(app.difficulties) do allowed[item.Id]=true end
     app.config={}
     local defaults={"Extreme","Normal","Normal","Easy"}
+    for i,value in ipairs(defaults) do if not allowed[value] then defaults[i]=app.difficulties[1].Id end end
     for i,name in ipairs(app.names) do app.config[name]={enabled=false,difficulty=defaults[i]} end
     local function finite(n) return type(n)=="number" and n==n and math.abs(n)<math.huge end
     local function validDifficulty(value)
-        return type(value)=="string" and #value>=1 and #value<=32 and value:match("^[%a][%w _%-]*$")~=nil
+        return type(value)=="string" and allowed[value]==true
     end
     function app:exportConfig()
         local out={}
@@ -508,7 +569,7 @@ do
         if remoteEvent and remoteEvent:IsA("RemoteEvent") then ports[key]=remoteEvent end
     end
     manager.bossAvailable=ports.FightUISync and ports.StartBattle and ports.NPCCooldown and ports.BattleUpdate
-    boss=newBossController({clock=os.clock,
+    boss=newBossController({clock=os.clock,difficulties=manager.bossDifficulties,
         sync=function(name) assert(ports.FightUISync,"FightUISync unavailable"):FireServer(name) end,
         start=function(name,difficulty) assert(ports.StartBattle,"StartBattle unavailable"):FireServer(name,true,difficulty) end})
     local generation=0
@@ -525,16 +586,18 @@ do
             row.toggle.Text=config.enabled and "ON" or "OFF"
             row.toggle.BackgroundColor3=config.enabled and C.selected or C.field
             row.toggle.TextColor3=config.enabled and C.accent or C.muted
-            if UIS:GetFocusedTextBox()~=row.input then row.input.Text=config.difficulty end
+            local label=config.difficulty
+            for _,choice in ipairs(manager.bossDifficulties) do if choice.Id==config.difficulty then label=choice.Label break end end
+            row.choose.Text=label.."  v"
             local remaining=boss:remaining(name)
             local description=remaining==nil and "Not synced" or remaining>0 and ("Cooldown: "..math.ceil(remaining).."s") or "Ready"
-            if boss.active and boss.active.name==name then description=boss.active.phase end
-            row.timer.Text=description.." / "..config.difficulty
-            row.timer.TextColor3=remaining and remaining>0 and C.gold or C.muted
-            for difficulty,b in pairs(row.choices) do
-                b.BackgroundColor3=config.difficulty==difficulty and C.selected or C.field
-                b.TextColor3=config.difficulty==difficulty and C.accent or C.text
+            if boss.active and boss.active.name==name then
+                description=({syncing="Syncing",starting="Starting",fighting="In battle"})[boss.active.phase] or "Waiting"
             end
+            row.timer.Text=description
+            row.timer.TextColor3=remaining and remaining>0 and C.gold or C.muted
+            row.choose.BackgroundColor3=C.field
+            row.choose.TextColor3=C.text
         end
     end
     function manager.editBoss(name,enabled,difficulty)
@@ -594,6 +657,188 @@ do
         generation=generation+1 boss:stop()
         for _,connection in ipairs(signalConnections) do connection:Disconnect() end
     end)
+end
+
+local newServiceTeleporter=(function()
+-- Discover NPC services only. Never fires prompts or starts an interaction.
+return function(ctx)
+    local app={entries={},status="Click Refresh to find NPC services."}
+    local fightNames={"Ego Prince","Hungry Warrior","Galactic Tyrant","Rogue Shinobi","Fox Vessel","War Sovereign","Ball Priest","Sky Knight","Iron Priest","Airhead Priest","Lightning God","Savage Panther","Cifer","Hollow Gunslinger","Illusion King","Volcano Curse","Brain Sorcerer","Soul Shaper","King of Curses","Walking Arsenal","Crystal Architect","Dreadnought","Predatory Maw","Humanity's Blade","Skyborne Predator","The Devil of Paradise","Evolved Heavenly Demon","Evolved Hell Angel","Freedom Titan","Evolved Cape Warrior","Evolved Battle Maniac","Evolved War Sovereign","Evolved Mind Weaver","Evolved Cursed Weapon Master","BattleNPC"}
+    local excluded={}
+    local function norm(s) return (tostring(s):lower():gsub("[^%w]","")):gsub("npc$","") end
+    for _,name in ipairs(fightNames) do excluded[norm(name)]=true end
+    local function children(obj)
+        return obj and obj:GetDescendants() or {}
+    end
+    local function tagBoss(obj)
+        if not ctx.collection then return false end
+        local ok,result=pcall(function() return ctx.collection:HasTag(obj,"RoamingBossNPC") end)
+        return ok and result==true
+    end
+    function app:isBoss(model)
+        local ancestor=model
+        while ancestor and ancestor~=ctx.root do
+            local name=tostring(ancestor.Name):lower()
+            if excluded[norm(name)] or name:find("boss",1,true) and not name:find("shop",1,true) or tagBoss(ancestor) then return true end
+            if ancestor:IsA("Model") and ctx.players and type(ctx.players.GetPlayerFromCharacter)=="function" and ctx.players:GetPlayerFromCharacter(ancestor) then return true end
+            ancestor=ancestor.Parent
+        end
+        for _,item in ipairs(children(model)) do
+            if tagBoss(item) then return true end
+            if item:IsA("ProximityPrompt") then
+                local action=tostring(item.ActionText):lower()
+                if action:find("challenge",1,true) or action=="fight" or action=="battle" then return true end
+            end
+        end
+        return false
+    end
+    local function position(model)
+        if not model then return nil end
+        local ok,value=pcall(function()
+            local point=model:IsA("Model") and model:GetPivot().Position or model.Position
+            return {point.X,point.Y,point.Z}
+        end)
+        if ok and value[1] and value[2] and value[3] then return value end
+    end
+    function app:scan()
+        local all=ctx.root:GetDescendants()
+        local byName={}
+        for _,item in ipairs(all) do
+            if item:IsA("Model") then
+                byName[item.Name]=byName[item.Name] or {}
+                table.insert(byName[item.Name],item)
+            end
+        end
+        local entries,known={},{}
+        for _,saved in ipairs(ctx.catalog) do
+            local model
+            local best=math.huge
+            for _,candidate in ipairs(byName[saved.Name] or {}) do
+                local p=position(candidate)
+                if p then
+                    local d=(p[1]-saved.Position[1])^2+(p[2]-saved.Position[2])^2+(p[3]-saved.Position[3])^2
+                    if d<best then model=candidate best=d end
+                end
+            end
+            known[saved.Name]=true
+            if not model or not self:isBoss(model) then
+                entries[#entries+1]={Id=saved.Name,Name=saved.Name,Label=saved.Label,Position=saved.Position,Model=model,Live=model~=nil}
+            end
+        end
+        for _,model in ipairs(all) do
+            if model:IsA("Model") and not known[model.Name] then
+                local humanoid=model:FindFirstChildOfClass("Humanoid")
+                if humanoid or model.Name:match("NPC$") then
+                    local prompt=model:FindFirstChildWhichIsA("ProximityPrompt",true)
+                    local click=model:FindFirstChildWhichIsA("ClickDetector",true)
+                    if (prompt or click) and position(model) and not self:isBoss(model) then
+                    local label=prompt and prompt.ObjectText
+                    if type(label)~="string" or label=="" then label=(model.Name:gsub("NPC$",""):gsub("(%l)(%u)","%1 %2")) end
+                    entries[#entries+1]={Id=model:GetFullName(),Name=model.Name,Label=label,Model=model,Live=true}
+                    known[model.Name]=true
+                    end
+                end
+            end
+        end
+        table.sort(entries,function(a,b) return a.Label==b.Label and a.Id<b.Id or a.Label<b.Label end)
+        self.entries=entries
+        self.status=("%d NPC services. Bosses excluded."):format(#entries)
+        return entries
+    end
+    function app:teleport(entry)
+        if ctx.blocked and ctx.blocked() then self.status="Stop active runs before teleporting." return false end
+        if type(entry)~="table" then self.status="Select an NPC first." return false end
+        local found=false
+        for _,item in ipairs(self.entries) do if item==entry then found=true break end end
+        if not found then self.status="Refresh the NPC list first." return false end
+        local target=entry.Model
+        if target and (not target.Parent or not target:IsDescendantOf(ctx.root)) then target=nil end
+        if target and self:isBoss(target) then self.status="Boss NPCs are excluded." return false end
+        local point=position(target) or entry.Position
+        if not point then self.status="NPC not loaded. Refresh the list." return false end
+        local ok,result=pcall(ctx.move,point,target)
+        if not ok then self.status="Teleport failed: "..tostring(result) return false end
+        self.status="Teleported to "..entry.Label.."."
+        return true
+    end
+    return app
+end
+
+end)()
+manager.npcCatalog={
+    {Name="TraitNPC",Label="Trait Reroll",Position={-380.229,5.919,69.518}},
+    {Name="SkinNPC",Label="Wardrobe",Position={-125.941,5.787,24.669}},
+    {Name="Deku",Label="Card Merger",Position={-203.25,4.0,-187.75}},
+    {Name="EvoBossShopNPC",Label="Evo Boss Shop",Position={-334.596,3.536,-36.488}},
+    {Name="LANDSHARK1246EE3",Label="Landshark (EE3)",Position={-393.857,22.303,-6.107}},
+    {Name="Index Chud",Label="Card Index",Position={-344.938,4.858,26.488}},
+    {Name="TowerGuardianNPC",Label="Infinite Tower",Position={-120.855,24.256,-855.109}},
+    {Name="PotionCrafterNPC",Label="Craft Potions",Position={-5.701,4.565,-95.007}},
+    {Name="RaidNPC",Label="Raid Lobby",Position={-84.0,4.0,-80.7}},
+    {Name="CardPackNPC",Label="Card Packs",Position={-267.0,5.802,-36.0}},
+    {Name="LANDSHARK1246Infinite",Label="Landshark (Infinite)",Position={-119.411,23.177,-874.419}},
+    {Name="BattleTowerNPC",Label="Battle Tower",Position={-69.505,23.931,-812.619}},
+    {Name="LANDSHARK1246CodeLock",Label="Landshark (Code Lock)",Position={171.391,4.17,76.627}},
+    {Name="AdvCharmMerchantNPC",Label="Advanced Charms",Position={-173.515,23.337,-795.383}},
+    {Name="LANDSHARK1246Boat",Label="Landshark (Boat)",Position={10801.264,-546.839,-5051.923}},
+    {Name="LANDSHARK1246EE2",Label="Landshark (EE2)",Position={6819.502,-166.505,8562.192}},
+    {Name="BorderTrialsNPC",Label="Border Trials",Position={-93.407,4.0,-77.309}},
+    {Name="SoleumSkins",Label="Soleum Wardrobe",Position={-443.427,38.936,-125.029}},
+    {Name="LuckFountainNPC",Label="Luck Fountain",Position={-127.37,14.624,49.292}},
+    {Name="LANDSHARK1246EE1",Label="Landshark (EE1)",Position={-2789.799,3.94,-650.438}},
+    {Name="Muzashi PVP",Label="PVP",Position={-309.337,11.125,-178.892}},
+    {Name="CharmMerchantNPC",Label="Craft Charms",Position={111.3,25.715,122.815}},
+}
+do
+    local ok,collection=pcall(function() return game:GetService("CollectionService") end)
+    local npcApp=newServiceTeleporter({root=workspace,player=player,players=Players,collection=ok and collection or nil,catalog=manager.npcCatalog,
+        blocked=function() return busy or boss.running or boss.active~=nil end,
+        move=function(point,target)
+            local character=player.Character
+            local root=character and (character:FindFirstChild("HumanoidRootPart") or character.PrimaryPart)
+            assert(character and root,"Character not ready")
+            local direction=Vector3.new(0,0,1)
+            if target then
+                local look=target:GetPivot().LookVector
+                local flat=Vector3.new(look.X,0,look.Z)
+                if flat.Magnitude>.01 then direction=flat.Unit end
+            end
+            local origin=Vector3.new(point[1],point[2],point[3])
+            local destination=origin+direction*5+Vector3.new(0,2,0)
+            root.AssemblyLinearVelocity=Vector3.new(0,0,0)
+            root.AssemblyAngularVelocity=Vector3.new(0,0,0)
+            character:PivotTo(CFrame.lookAt(destination,Vector3.new(origin.X,destination.Y,origin.Z)))
+        end})
+    manager.refreshNpcs=function()
+        if not alive then return end
+        manager.ui.npcStatus.Text=npcApp.status
+        local query=tostring(manager.ui.npcSearch.Text):lower()
+        for _,child in ipairs(manager.ui.npcList:GetChildren()) do if child:IsA("Frame") then child:Destroy() end end
+        local count=0
+        for _,entry in ipairs(npcApp.entries) do
+            if query=="" or (entry.Label.." "..entry.Name):lower():find(query,1,true) then
+                count=count+1
+                local destination=entry
+                local row=make("Frame",manager.ui.npcList,{Name="NPCRow_"..entry.Id,Size=UDim2.new(1,0,0,48),BackgroundColor3=C.field,BorderSizePixel=0,LayoutOrder=count})
+                round(row)
+                text(row,entry.Label,UDim2.fromOffset(10,1),UDim2.new(1,-118,0,26),13).Font=Enum.Font.BuilderSansBold
+                text(row,entry.Live and "Live NPC" or "Saved map location",UDim2.fromOffset(10,25),UDim2.new(1,-118,0,18),11).TextColor3=C.muted
+                local b=button(row,"TELEPORT",UDim2.new(1,-102,0,8),UDim2.fromOffset(92,32))
+                b.Name="TeleportNPC_"..entry.Id
+                b.Activated:Connect(function() npcApp:teleport(destination) manager.ui.npcStatus.Text=npcApp.status end)
+            end
+        end
+        if count==0 then
+            local empty=make("Frame",manager.ui.npcList,{Size=UDim2.new(1,0,0,36),BackgroundTransparency=1})
+            text(empty,"No matching NPCs.",UDim2.fromOffset(10,0),UDim2.new(1,-20,1,0),13)
+        end
+    end
+    manager.scanNpcs=function()
+        local success,err=pcall(function() npcApp:scan() end)
+        if not success then npcApp.status="Refresh failed: "..tostring(err) end
+        manager.miscScanned=true
+        manager.refreshNpcs()
+    end
 end
 
 -- Loadouts keep independent builds. Profiles also include appearance/geometry.
@@ -679,6 +924,7 @@ do
     local function message(value)
         manager.storage=value
         status.Text=value
+        manager.ui.loadoutStatus.Text=value
         refreshManagers()
     end
     local function idle()
@@ -713,6 +959,7 @@ do
         manager.ui.loadoutName.Text=name
         render()
         status.Text="Selected "..name..". Apply when ready."
+        manager.ui.loadoutStatus.Text=status.Text
     end
     function manager.createLoadout()
         if not idle() then return end
@@ -901,36 +1148,46 @@ local function updateSummary()
     summary.Text = ("%s | %d trees | %d nodes | %d points from empty.\n%s")
         :format(manager.active, active, nodes, nodes * (tonumber(data.COST) or 2), err or "Apply sends the selected build.")
     summary.TextColor3 = err and C.gold or C.text
-    for key, b in pairs({[-1]=loadoutsTab,[-2]=configTab,[-3]=bossTab}) do
-        b.BackgroundColor3=selected==key and C.selected or C.side
-        b.TextColor3=selected==key and C.accent or C.muted
+    for name,b in pairs(nav.buttons) do
+        b.BackgroundColor3=nav.page==name and C.selected or C.side
+        b.TextColor3=nav.page==name and C.accent or C.muted
     end
-    if settingsTab then
-        settingsTab.BackgroundColor3 = selected == 0 and C.selected or C.side
-        settingsTab.TextColor3 = selected == 0 and C.accent or C.muted
+    for name,b in pairs(nav.subButtons) do
+        b.BackgroundColor3=nav.skill==name and C.selected or C.field
+        b.TextColor3=nav.skill==name and C.accent or C.muted
     end
 end
 
 render = function()
-    bossPane.Visible = selected == -3
-    pane.Visible = selected > 0
-    loadoutPane.Visible = selected == -1
-    configPane.Visible = selected == -2
-    appearancePane.Visible = selected == 0
+    selected=nav.page=="Auto Boss" and -3 or nav.page=="Misc" and -4 or nav.page=="Config" and -2 or nav.page=="Settings" and 0 or nav.skill=="Loadouts" and -1 or nav.core
+    local isSkill=nav.page=="Skill Tree"
+    local isBuild=isSkill and nav.skill=="Build"
+    miscPane.Visible=nav.page=="Misc"
+    bossPane.Visible=nav.page=="Auto Boss"
+    configPane.Visible=nav.page=="Config"
+    appearancePane.Visible=nav.page=="Settings"
+    skillRoot.Visible=isSkill
+    skillBuild.Visible=isBuild
+    pane.Visible=isBuild
+    loadoutPane.Visible=isSkill and nav.skill=="Loadouts"
+    treeMenu.Visible=false
+    for _,obj in ipairs({summary,status,apply,resetApply,stop,clear}) do obj.Visible=isBuild end
+    manager.closeChoice()
+    layoutPages(window.Size.Y.Offset,window.Size.X.Offset)
     updateSummary()
     remember()
     refreshManagers()
     refreshBoss()
-    if selected <= 0 then
-        footer.Text = (selected==0 and "Settings" or selected==-1 and "Loadouts" or selected==-2 and "Config" or "Auto Boss") .. "  /  Right Shift: show/hide"
-        return
-    end
+    if nav.page=="Misc" and not manager.miscScanned then manager.scanNpcs() end
+    activeLoadout.Text="Loadout: "..manager.active
+    footer.Text=nav.page..(isSkill and (" / "..nav.skill.." / "..manager.active) or "").."  |  Right Shift: show/hide"
+    if not isBuild then return end
     for _, child in ipairs(paths:GetChildren()) do
         if child:IsA("Frame") then child:Destroy() end
     end
     local core, config = data.CORES[selected], state[selected]
-    title.Text = core.Name
-    footer.Text = core.Name .. "  /  Right Shift: show/hide"
+    title.Text = "Tree: "..core.Name.."  v"
+
     enabledButton.Text = ""
     enabledButton.BackgroundColor3 = config.enabled and C.selected or C.field
     enabledKnob.Position = UDim2.fromOffset(config.enabled and 24 or 4, 4)
@@ -995,29 +1252,38 @@ render = function()
     updateSummary()
 end
 
-for index, core in ipairs(data.CORES) do
-    local coreIndex = index
-    local b = button(tabs, core.Name, UDim2.new(), UDim2.fromOffset(#core.Name * 6 + 72, 32))
-    b.LayoutOrder = index
-    tabButtons[index] = b
+for index,core in ipairs(data.CORES) do
+    local coreIndex=index
+    local b=button(treeMenu,core.Name,UDim2.new((index-1)%2/2,6,0,6+math.floor((index-1)/2)*36),UDim2.new(.5,-12,0,30))
+    b.LayoutOrder=index b.ZIndex=52
+    tabButtons[index]=b
     b.Activated:Connect(function()
         if busy then return end
-        selected = coreIndex
+        nav.page="Skill Tree" nav.skill="Build" nav.core=coreIndex
         render()
     end)
 end
-settingsTab = button(tabs, "Settings", UDim2.new(), UDim2.fromOffset(104, 32))
-loadoutsTab = button(tabs, "Loadouts", UDim2.new(), UDim2.fromOffset(104, 32))
-loadoutsTab.LayoutOrder = #data.CORES + 1
-loadoutsTab.Activated:Connect(function() selected=-1 render() end)
-configTab = button(tabs, "Config", UDim2.new(), UDim2.fromOffset(90, 32))
-configTab.LayoutOrder = #data.CORES + 2
-configTab.Activated:Connect(function() selected=-2 render() end)
-bossTab=button(tabs,"Auto Boss",UDim2.new(),UDim2.fromOffset(112,32))
-bossTab.LayoutOrder=0
-bossTab.Activated:Connect(function() selected=-3 render() end)
-settingsTab.LayoutOrder = #data.CORES + 4
-settingsTab.Activated:Connect(function() selected = 0 render() end)
+title.Activated:Connect(function() treeMenu.Visible=not treeMenu.Visible end)
+for index,name in ipairs({"Auto Boss","Skill Tree","Misc","Config","Settings"}) do
+    local pageName=name
+    local b=button(tabs,name,UDim2.new(),UDim2.fromOffset(name=="Skill Tree" and 118 or 104,32))
+    b.Name="MainNav_"..name b.LayoutOrder=index
+    nav.buttons[name]=b
+    b.Activated:Connect(function() navigate(pageName) end)
+end
+for index,name in ipairs({"Build","Loadouts"}) do
+    local section=name
+    local b=button(skillTabs,name,UDim2.fromOffset(10+(index-1)*104,4),UDim2.fromOffset(96,30))
+    b.Name="SkillNav_"..name
+    nav.subButtons[name]=b
+    b.Activated:Connect(function() nav.page="Skill Tree" nav.skill=section render() end)
+end
+navigate=function(page)
+    if not nav.buttons[page] then return end
+    nav.page=page
+    render()
+end
+
 refreshAppearance = function()
     for name, b in pairs(themeButtons) do
         b.BackgroundColor3 = name == themeName and C.selected or C.field
@@ -1033,7 +1299,7 @@ enabledButton.Activated:Connect(function()
     render()
 end)
 clear.Activated:Connect(function()
-    if busy then return end
+    if busy or nav.page~="Skill Tree" or nav.skill~="Build" then return end
     for _, config in ipairs(state) do
         config.enabled = false
         for _, branch in ipairs(config.paths) do branch.enabled = false end
@@ -1042,7 +1308,7 @@ clear.Activated:Connect(function()
 end)
 
 local function run(withReset)
-    if busy then return end
+    if busy or nav.page~="Skill Tree" or nav.skill~="Build" then return end
     if boss.running or boss.active then status.Text="Stop Auto Boss and finish the battle first." return end
     local plan, _, err = getPlan()
     if not plan then status.Text = err return end
@@ -1105,16 +1371,55 @@ end
 apply.Activated:Connect(function() run(false) end)
 resetApply.Activated:Connect(function() run(true) end)
 stop.Activated:Connect(function()
-    manager.stopBoss()
+    if nav.page~="Skill Tree" or nav.skill~="Build" then return end
     if busy then
         cancelled = true
         status.Text = "Stopping after the pending request."
     end
 end)
-minimize.Activated:Connect(function() window.Visible = false restore.Visible = true end)
+minimize.Activated:Connect(function() manager.closeChoice() treeMenu.Visible=false window.Visible = false restore.Visible = true end)
 restore.Activated:Connect(function() window.Visible = true restore.Visible = false end)
-close.Activated:Connect(function() window.Visible = false restore.Visible = true end)
+close.Activated:Connect(function() manager.closeChoice() treeMenu.Visible=false window.Visible = false restore.Visible = true end)
 gui.Destroying:Connect(function() remember() alive = false cancelled = true end)
+
+do
+    local dismiss=make("TextButton",window,{Name="ChoiceDismiss",Text="",Size=UDim2.fromScale(1,1),BackgroundColor3=Color3.fromRGB(0,0,0),BackgroundTransparency=.6,BorderSizePixel=0,Visible=false,ZIndex=90,AutoButtonColor=false})
+    local popup=make("Frame",window,{Name="ChoiceMenu",Size=UDim2.fromOffset(330,278),BackgroundColor3=C.panel,BorderSizePixel=0,Visible=false,ZIndex=91})
+    round(popup,12)
+    make("UIStroke",popup,{Thickness=1,Transparency=.35,Color=C.accent})
+    local heading=text(popup,"Difficulty",UDim2.fromOffset(12,4),UDim2.new(1,-54,0,32),14)
+    heading.ZIndex=92
+    local closeMenu=button(popup,"X",UDim2.new(1,-40,0,7),UDim2.fromOffset(28,26)) closeMenu.ZIndex=92
+    local options=make("ScrollingFrame",popup,{Position=UDim2.fromOffset(10,42),Size=UDim2.new(1,-20,1,-52),BackgroundTransparency=1,CanvasSize=UDim2.new(),AutomaticCanvasSize=Enum.AutomaticSize.Y,ScrollBarThickness=4,BorderSizePixel=0,ZIndex=92})
+    make("UIListLayout",options,{Padding=UDim.new(0,5),SortOrder=Enum.SortOrder.LayoutOrder})
+    manager.closeChoice=function() popup.Visible=false dismiss.Visible=false end
+    dismiss.Activated:Connect(manager.closeChoice)
+    closeMenu.Activated:Connect(manager.closeChoice)
+    manager.openChoice=function(caption,choices,current,callback,anchor)
+        for _,child in ipairs(options:GetChildren()) do if child:IsA("TextButton") then child:Destroy() end end
+        heading.Text=caption
+        local w=math.min(350,window.Size.X.Offset-24)
+        local h=math.min(278,window.Size.Y.Offset-32)
+        local x=(window.Size.X.Offset-w)/2
+        local y=math.min(110,window.Size.Y.Offset-h-12)
+        -- Anchor on desktop; fit inside the window on narrow displays.
+        if anchor and anchor.AbsolutePosition and anchor.AbsoluteSize and window.AbsolutePosition then
+            x=math.clamp((anchor.AbsolutePosition.X-window.AbsolutePosition.X)/scale.Scale,12,math.max(12,window.Size.X.Offset-w-12))
+            local below=(anchor.AbsolutePosition.Y-window.AbsolutePosition.Y+anchor.AbsoluteSize.Y)/scale.Scale+6
+            y=below+h<=window.Size.Y.Offset-12 and below or math.max(12,below-h-anchor.AbsoluteSize.Y/scale.Scale-12)
+        end
+        popup.Size=UDim2.fromOffset(w,h) popup.Position=UDim2.fromOffset(x,y)
+        for index,option in ipairs(choices) do
+            local choice=option.Id
+            local b=button(options,option.Label,UDim2.new(),UDim2.new(1,-6,0,32),choice==current and C.selected or C.field)
+            b.Name="DifficultyOption_"..choice b.LayoutOrder=index b.ZIndex=93
+            b.TextColor3=choice==current and C.accent or C.text
+            b.Activated:Connect(function() manager.closeChoice() callback(choice) end)
+        end
+        options.CanvasPosition=Vector2.new(0,0)
+        dismiss.Visible=true popup.Visible=true
+    end
+end
 
 local resizeHandle=button(window,"/",UDim2.new(1,-28,1,-25),UDim2.fromOffset(20,20))
 resizeHandle.Name="ResizeHandle"
@@ -1124,6 +1429,7 @@ local resizing, resizeStart, resizeWidth, resizeHeight, resizeInput
 local connections = {}
 table.insert(connections, UIS.InputBegan:Connect(function(input, used)
     if not used and input.KeyCode == Enum.KeyCode.RightShift and not UIS:GetFocusedTextBox() then
+        manager.closeChoice() treeMenu.Visible=false
         window.Visible = not window.Visible
         restore.Visible = not window.Visible
     end
@@ -1171,6 +1477,29 @@ table.insert(connections, UIS.InputEnded:Connect(function(input)
         remember()
     end
 end))
+layoutPages=function(height,width)
+    local buildHeight=height-157
+    local reserve=compact and 220 or 154
+    pane.Position=UDim2.fromOffset(10,0)
+    pane.Size=UDim2.new(1,-20,0,math.max(100,buildHeight-reserve))
+    summary.Position=UDim2.fromOffset(12,buildHeight-(compact and 212 or 148))
+    summary.Size=UDim2.new(1,-24,0,compact and 56 or 42)
+    status.Position=UDim2.fromOffset(12,buildHeight-(compact and 152 or 102))
+    status.Size=UDim2.new(1,-24,0,compact and 48 or 36)
+    if compact then
+        apply.Position=UDim2.fromOffset(12,buildHeight-96)
+        resetApply.Position=UDim2.new(.5,6,0,buildHeight-96)
+        stop.Position=UDim2.fromOffset(12,buildHeight-52)
+        clear.Position=UDim2.new(.5,6,0,buildHeight-52)
+        for _,b in ipairs({apply,resetApply,stop,clear}) do b.Size=UDim2.new(.5,-18,0,36) end
+    else
+        for index,b in ipairs({apply,resetApply,stop,clear}) do
+            b.Position=UDim2.new((index-1)/4,12-(index-1)*4,0,buildHeight-56)
+            b.Size=UDim2.new(.25,-12,0,36)
+        end
+    end
+end
+
 resize = function()
     local camera = workspace.CurrentCamera
     if camera then
@@ -1186,26 +1515,9 @@ resize = function()
         local actualW,actualH=width*scale.Scale,height*scale.Scale
         window.Position=UDim2.fromOffset(actualW/2+(size.X-actualW)*geometry.x,actualH/2+(size.Y-actualH)*geometry.y)
         badge.Visible = not compact
-        pane.Size = UDim2.new(1, -20, 0, height-(compact and 370 or 275))
-        appearancePane.Size = pane.Size
-        loadoutPane.Size=pane.Size configPane.Size=pane.Size bossPane.Size=pane.Size
         resizeHandle.Visible=not compact
-        summary.Position = UDim2.fromOffset(18, height-(compact and 260 or 165))
-        summary.Size = UDim2.new(1, -36, 0, compact and 64 or 48)
-        status.Position = UDim2.fromOffset(18, height-(compact and 190 or 113))
-        status.Size = UDim2.new(1, -36, 0, compact and 64 or 42)
-        if compact then
-            apply.Position = UDim2.fromOffset(18, height-114)
-            resetApply.Position = UDim2.new(0.5, 6, 0, height-114)
-            stop.Position = UDim2.fromOffset(18, height-68)
-            clear.Position = UDim2.new(0.5, 6, 0, height-68)
-            for _, b in ipairs({apply, resetApply, stop, clear}) do b.Size = UDim2.new(0.5, -24, 0, 36) end
-        else
-            for index,b in ipairs({apply,resetApply,stop,clear}) do
-                b.Position=UDim2.new((index-1)/4,18-(index-1)*6,0,height-59)
-                b.Size=UDim2.new(.25,-18,0,36)
-            end
-        end
+        manager.closeChoice()
+        layoutPages(height,width)
         manager.refreshGeometry()
         remember()
         if compact ~= wasCompact then render() end
