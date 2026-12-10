@@ -30,7 +30,7 @@ if type(gethui)=="function" then
     if ok and typeof(host)=="Instance" then uiHost=host end
 end
 local old=uiHost:FindFirstChild("SkillTreeBuildUI") or (uiHost~=playerGui and playerGui:FindFirstChild("SkillTreeBuildUI"))
-if old and old:GetAttribute("BuildVersion") == 37 then
+if old and old:GetAttribute("BuildVersion") == 38 then
     old.Enabled = true
     old.DisplayOrder=2147483647
     local window = old:FindFirstChild("Window")
@@ -272,7 +272,7 @@ local window = make("Frame", gui, {
     Position = UDim2.fromScale(0.5, 0.5), AnchorPoint = Vector2.new(0.5, 0.5),
     BackgroundColor3 = C.bg, BorderSizePixel = 0,
 })
-gui:SetAttribute("BuildVersion", 37)
+gui:SetAttribute("BuildVersion", 38)
 round(window, 18)
 make("UIStroke", window, {Thickness=1, Transparency=0.38, Color=C.accent})
 make("Frame", window, {Name="AccentLine", Position=UDim2.fromOffset(18, 0), Size=UDim2.new(1, -36, 0, 2), BackgroundColor3=C.accent, BorderSizePixel=0})
@@ -288,7 +288,7 @@ round(iconTile, 10)
 local icon = make("ImageLabel", iconTile, {BackgroundTransparency=1, Size=UDim2.fromScale(1, 1), Image="rbxthumb://type=GameIcon&id=" .. tostring(game.GameId or game.PlaceId) .. "&w=150&h=150", ScaleType=Enum.ScaleType.Crop})
 round(icon, 10)
 text(header, "ZENITH", UDim2.fromOffset(54, 6), UDim2.new(1, -62, 0, 19), 16).Font = Enum.Font.BuilderSansBold
-local versionTag=text(header,"V37",UDim2.fromOffset(54,27),UDim2.fromOffset(32,14),10)
+local versionTag=text(header,"V38",UDim2.fromOffset(54,27),UDim2.fromOffset(32,14),10)
 versionTag.TextXAlignment=Enum.TextXAlignment.Center versionTag.BackgroundTransparency=.08 round(versionTag,4)
 skin(versionTag,"BackgroundColor3","selected") skin(versionTag,"TextColor3","accent")
 do
@@ -2655,7 +2655,7 @@ do
         if state~=Enum.TeleportState.Started and state~=Enum.TeleportState.InProgress then return end
         local queue=queue_on_teleport or queueonteleport or (type(syn)=="table" and syn.queue_on_teleport)
         if type(queue)~="function" then show("Auto execute unavailable: no teleport queue API.") return end
-        local success=pcall(queue,"if not game:IsLoaded() then game.Loaded:Wait() end; loadstring(game:HttpGet('https://raw.githubusercontent.com/aquapy1075-blip/animecardclashscript/main/SkillTreeUI.lua?v=37'))()")
+        local success=pcall(queue,"if not game:IsLoaded() then game.Loaded:Wait() end; loadstring(game:HttpGet('https://raw.githubusercontent.com/aquapy1075-blip/animecardclashscript/main/SkillTreeUI.lua?v=38'))()")
         queued=success show(success and "Script queued for the next server. Save Config to restore preferences." or "Teleport queue failed.")
     end) end
     if teleports and teleports.TeleportInitFailed then connections[#connections+1]=teleports.TeleportInitFailed:Connect(function(who,_,message)
@@ -3556,6 +3556,24 @@ do
     local ok,data=pcall(function() return require(RS:FindFirstChild("RaidData")) end)
     data=ok and type(data)=="table" and data or {Raids={}}
     local party,finished,walking=nil,false,false
+    local jumpBoost=nil
+    local function restoreJump()
+        local saved=jumpBoost jumpBoost=nil
+        if saved and saved.humanoid.Parent then
+            pcall(function()
+                if saved.humanoid[saved.property]==saved.boosted then saved.humanoid[saved.property]=saved.original end
+            end)
+        end
+    end
+    local function boostJump(humanoid)
+        restoreJump()
+        local property=humanoid.UseJumpPower==false and "JumpHeight" or "JumpPower"
+        local original=humanoid[property]
+        if type(original)~="number" or original<=0 then return end
+        local boosted=original*1.2
+        jumpBoost={humanoid=humanoid,property=property,original=original,boosted=boosted}
+        humanoid[property]=boosted
+    end
     local dashForce=nil
     local lastDash,lastJump=-math.huge,-math.huge
     local function stopDash()
@@ -3617,7 +3635,7 @@ do
         manager.refreshAutoRaid()
     end
     local function stopMoving()
-        stopDash()
+        stopDash() restoreJump()
         generation=generation+1
         local char=player.Character local humanoid=char and char:FindFirstChildOfClass("Humanoid") local root=char and char:FindFirstChild("HumanoidRootPart")
         if walking and humanoid and root then humanoid:MoveTo(root.Position) end
@@ -3688,6 +3706,7 @@ do
         local token=generation walking=true
         task.spawn(function()
             local ok,err=pcall(function()
+                boostJump(humanoid)
                 local function active()
                     return valid(token,char) and humanoid.Health>0 and root.Parent and target.model.Parent and target.part.Parent and not cleared[target.model:GetAttribute("Stage") or ""]
                 end
@@ -3705,6 +3724,34 @@ do
                 if RaycastParams then
                     params=RaycastParams.new() params.FilterType=Enum.RaycastFilterType.Exclude
                     params.FilterDescendantsInstances={char,target.model} params.RespectCanCollide=true
+                end
+                local function jumpNow()
+                    local now=os.clock()
+                    if humanoid.FloorMaterial~=Enum.Material.Air and now-lastJump>=1.1 then
+                        stopDash() humanoid.Jump=true lastJump=now
+                        return true
+                    end
+                    return false
+                end
+                local function hopTarget(position)
+                    if not params then return nil end
+                    local delta=position-root.Position
+                    local flat=Vector3.new(delta.X,0,delta.Z)
+                    if flat.Magnitude<8 then return nil end
+                    local direction=flat.Unit
+                    local distance=math.min(12,flat.Magnitude)
+                    local feet=(humanoid.HipHeight or 2)+(root.Size and root.Size.Y/2 or 1)
+                    local low=workspace:Raycast(root.Position-Vector3.new(0,feet-.5,0),direction*7,params)
+                    local landing=workspace:Raycast(root.Position+direction*distance+Vector3.new(0,5,0),Vector3.new(0,-26,0),params)
+                    if not landing or landing.Normal.Y<.55 then return nil end
+                    local goal=landing.Position+Vector3.new(0,feet,0)
+                    local drop=root.Position.Y-goal.Y
+                    if drop>16 or drop< -3 or (not low and drop<3) then return nil end
+                    local side=Vector3.new(-direction.Z,0,direction.X)*2
+                    for _,offset in ipairs({Vector3.new(0,0,0),side,side*-1}) do
+                        if workspace:Raycast(root.Position+offset+Vector3.new(0,3,0),direction*(distance+2),params) then return nil end
+                    end
+                    return goal
                 end
                 local function clearRoute(position)
                     if not params then return false end
@@ -3731,7 +3778,10 @@ do
                     local goal=delta.Magnitude>160 and root.Position+delta.Unit*160 or destination
                     local points
                     statusLabel.Text="Moving to "..target.model.Name.." | "..math.floor(delta.Magnitude).." studs"
-                    if clearRoute(goal) then
+                    local hop=hopTarget(goal)
+                    if hop then
+                        points={{Position=hop,Action=Enum.PathWaypointAction.Jump}}
+                    elseif clearRoute(goal) then
                         points={{Position=goal}}
                     else
                         local path=game:GetService("PathfindingService"):CreatePath({AgentRadius=2,AgentHeight=5,AgentCanJump=true,WaypointSpacing=12})
@@ -3753,7 +3803,7 @@ do
                         if not active() or reached() then break end
                         -- Path waypoint 1 is usually under the feet, not at root height.
                         if not nearWaypoint(waypoint.Position) then
-                            if waypoint.Action==Enum.PathWaypointAction.Jump then humanoid.Jump=true end
+                            if waypoint.Action==Enum.PathWaypointAction.Jump then jumpNow() end
                             local previousPosition=root.Position
                             local lastProgress=os.clock()
                             local deadline=os.clock()+8
@@ -3764,12 +3814,12 @@ do
                                 if now-lastMove>=.25 then humanoid:MoveTo(waypoint.Position) lastMove=now end
                                 if flatDistance(root.Position,previousPosition)>1 then previousPosition=root.Position lastProgress=now end
                                 if nearWaypoint(waypoint.Position) then break end
-                                if now-lastProgress>.65 and now-lastJump>=1.1 and humanoid.FloorMaterial~=Enum.Material.Air then humanoid.Jump=true lastJump=now end
+                                if hopTarget(waypoint.Position) or now-lastProgress>.65 then jumpNow() end
                                 if now-lastProgress>1.5 or now>deadline then break end
                         local delta=waypoint.Position-root.Position
                         local flat=Vector3.new(delta.X,0,delta.Z)
                         -- Match the game's dash speed; shorten bursts near turns/NPCs.
-                        if params and flat.Magnitude>12 and math.abs(delta.Y)<5 and now-lastDash>=1.1 and not dashForce then
+                        if params and flat.Magnitude>7 and delta.Y<5 and delta.Y> -18 and now-lastJump>=.15 and now-lastDash>=1.1 and not dashForce then
                             local params=RaycastParams.new()
                             params.FilterType=Enum.RaycastFilterType.Exclude
                             params.FilterDescendantsInstances={char}
@@ -3777,13 +3827,18 @@ do
                             local direction=flat.Unit
                             local distance=math.min(25,flat.Magnitude-6,math.max(0,(root.Position-destination).Magnitude-arrivalRange))
                             local side=Vector3.new(-direction.Z,0,direction.X)*2
-                            local clear=distance>6
+                            local clear=distance>3
                             for _,offset in ipairs({Vector3.new(0,0,0),side,side*-1}) do
                                 if workspace:Raycast(root.Position+offset,direction*(distance+4),params) then clear=false break end
                             end
-                            if clear and clearRoute(root.Position+direction*(distance+4)) then
+                            -- Airborne dash needs foot clearance and a nearby landing, not a flat navmesh.
+                            local feet=(humanoid.HipHeight or 2)+(root.Size and root.Size.Y/2 or 1)
+                            if workspace:Raycast(root.Position-Vector3.new(0,feet-.5,0),direction*(distance+2),params) then clear=false end
+                            local landing=workspace:Raycast(root.Position+direction*(distance+2)+Vector3.new(0,3,0),Vector3.new(0,-24,0),params)
+                            if clear and landing and landing.Normal.Y>=.55 then
                                 lastDash=now
-                                if humanoid.FloorMaterial~=Enum.Material.Air and now-lastJump>=1.1 then humanoid.Jump=true lastJump=now end
+                                if humanoid.FloorMaterial~=Enum.Material.Air then jumpNow() end
+                                if humanoid.FloorMaterial==Enum.Material.Air then
                                 local force=Instance.new("BodyVelocity")
                                 force.Name="RaidDash"
                                 force.Velocity=direction*100
@@ -3794,6 +3849,7 @@ do
                                     force:Destroy()
                                     if dashForce==force then dashForce=nil end
                                 end)
+                                else lastDash=-math.huge end
                             end
                         end
 
@@ -3824,7 +3880,7 @@ do
                     task.wait(.5)
                 end
             end)
-            stopDash()
+            stopDash() restoreJump()
             walking=false
             if not ok then statusLabel.Text="Raid movement error: "..tostring(err) end
         end)
