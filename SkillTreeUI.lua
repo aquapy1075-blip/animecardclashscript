@@ -30,7 +30,7 @@ if type(gethui)=="function" then
     if ok and typeof(host)=="Instance" then uiHost=host end
 end
 local old=uiHost:FindFirstChild("SkillTreeBuildUI") or (uiHost~=playerGui and playerGui:FindFirstChild("SkillTreeBuildUI"))
-if old and old:GetAttribute("BuildVersion") == 40 then
+if old and old:GetAttribute("BuildVersion") == 41 then
     old.Enabled = true
     old.DisplayOrder=2147483647
     local window = old:FindFirstChild("Window")
@@ -202,7 +202,7 @@ local function vortexIcon(parent,kind,size,role)
         Config={{3,6,10,6,12,9,21,9,21,21,3,21,3,6},{3,12,21,12}},
         Settings={{9,3,15,3,21,9,21,15,15,21,9,21,3,15,3,9,9,3},{12,8,16,12,12,16,8,12,12,8}},
     }
-    paths["Skill Tree"]=paths.EX paths.Misc=paths.Hunt paths.Raid=paths.Boss paths.Weather=paths.EX paths.Infinite=paths["Divinity Tower"]
+    paths["Skill Tree"]=paths.EX paths.Misc=paths.Hunt paths.Guild=paths.Boss paths.Raid=paths.Boss paths.Weather=paths.EX paths.Infinite=paths["Divinity Tower"]
     for _,path in ipairs(paths[kind]or paths.Config)do
         for index=1,#path-2,2 do
             local x1,y1,x2,y2=path[index],path[index+1],path[index+2],path[index+3]
@@ -272,7 +272,7 @@ local window = make("Frame", gui, {
     Position = UDim2.fromScale(0.5, 0.5), AnchorPoint = Vector2.new(0.5, 0.5),
     BackgroundColor3 = C.bg, BorderSizePixel = 0,
 })
-gui:SetAttribute("BuildVersion", 40)
+gui:SetAttribute("BuildVersion", 41)
 round(window, 18)
 make("UIStroke", window, {Thickness=1, Transparency=0.38, Color=C.accent})
 make("Frame", window, {Name="AccentLine", Position=UDim2.fromOffset(18, 0), Size=UDim2.new(1, -36, 0, 2), BackgroundColor3=C.accent, BorderSizePixel=0})
@@ -288,7 +288,7 @@ round(iconTile, 10)
 local icon = make("ImageLabel", iconTile, {BackgroundTransparency=1, Size=UDim2.fromScale(1, 1), Image="rbxthumb://type=GameIcon&id=" .. tostring(game.GameId or game.PlaceId) .. "&w=150&h=150", ScaleType=Enum.ScaleType.Crop})
 round(icon, 10)
 text(header, "ZENITH", UDim2.fromOffset(54, 6), UDim2.new(1, -62, 0, 19), 16).Font = Enum.Font.BuilderSansBold
-local versionTag=text(header,"V40",UDim2.fromOffset(54,27),UDim2.fromOffset(32,14),10)
+local versionTag=text(header,"V41",UDim2.fromOffset(54,27),UDim2.fromOffset(32,14),10)
 versionTag.TextXAlignment=Enum.TextXAlignment.Center versionTag.BackgroundTransparency=.08 round(versionTag,4)
 skin(versionTag,"BackgroundColor3","selected") skin(versionTag,"TextColor3","accent")
 do
@@ -406,6 +406,7 @@ local function listHost(page)
 end
 local raidPane=scrollPage("Raid")
 local weatherPane=scrollPage("Weather")
+manager.ui.guildPane=scrollPage("Guild")
 local infinitePane=scrollPage("Infinite")
 local appearancePane = scrollPage("Appearance")
 
@@ -1651,7 +1652,7 @@ do
         for name,build in pairs(manager.loadouts) do builds[name]=pack(unpackBuild(build)) end
         local weather={}
         for _,name in ipairs(manager.weatherCatalog or {}) do if manager.weatherSelected[name] then weather[#weather+1]=name end end
-        return {version=2,misc={eggESP=manager.eggESPEnabled==true,autoYamato=manager.autoYamato,autoGateway=manager.autoGateway,gatewayChoice=manager.gatewayChoice,gatewayWebhook=manager.gatewayWebhook,weatherSelected=weather,roamEnabled=manager.roamEnabled,roamMode=manager.roamMode,weatherPotion=manager.exportWeatherPotion and manager.exportWeatherPotion() or nil,autoEndInfinite=manager.exportAutoEndInfinite and manager.exportAutoEndInfinite() or nil,autoRaid=manager.exportAutoRaid and manager.exportAutoRaid() or nil},selections={mainMap=manager.bossViews.Bosses.map,miniMap=manager.bossViews["Mini Bosses"].map,category=manager.bossView.kind,eggGroup=manager.eggKey},bossKindsEnabled={Bosses=manager.bossKindsEnabled.Bosses,["Mini Bosses"]=manager.bossKindsEnabled["Mini Bosses"]},hideBossSyncUI=manager.hideBossSyncUI,hideBattleUI=manager.hideBattleUI,loadouts=builds,active=manager.active,theme=themeName,opacity=opacity,geometry=copyGeometry(geometry),boss=boss:exportConfig(),server={antiAfk=manager.serverOptions["Anti-AFK"],autoExecute=manager.serverOptions["Auto Execute After Hop"],autoReconnect=manager.serverOptions["Auto Reconnect"]}}
+        return {version=2,misc={eggESP=manager.eggESPEnabled==true,autoYamato=manager.autoYamato,autoGateway=manager.autoGateway,gatewayChoice=manager.gatewayChoice,gatewayWebhook=manager.gatewayWebhook,weatherSelected=weather,roamEnabled=manager.roamEnabled,roamMode=manager.roamMode,weatherPotion=manager.exportWeatherPotion and manager.exportWeatherPotion() or nil,autoEndInfinite=manager.exportAutoEndInfinite and manager.exportAutoEndInfinite() or nil,autoRaid=manager.exportAutoRaid and manager.exportAutoRaid() or nil,expedition=manager.exportExpedition and manager.exportExpedition() or nil},selections={mainMap=manager.bossViews.Bosses.map,miniMap=manager.bossViews["Mini Bosses"].map,category=manager.bossView.kind,eggGroup=manager.eggKey},bossKindsEnabled={Bosses=manager.bossKindsEnabled.Bosses,["Mini Bosses"]=manager.bossKindsEnabled["Mini Bosses"]},hideBossSyncUI=manager.hideBossSyncUI,hideBattleUI=manager.hideBattleUI,loadouts=builds,active=manager.active,theme=themeName,opacity=opacity,geometry=copyGeometry(geometry),boss=boss:exportConfig(),server={antiAfk=manager.serverOptions["Anti-AFK"],autoExecute=manager.serverOptions["Auto Execute After Hop"],autoReconnect=manager.serverOptions["Auto Reconnect"]}}
     end
     remember=function() session.current=snapshot() end
     local function message(value)
@@ -1718,6 +1719,7 @@ do
         if manager.restoreWeatherPotion then manager.restoreWeatherPotion(type(raw.misc)=="table" and raw.misc.weatherPotion) end
         if manager.restoreAutoEndInfinite then manager.restoreAutoEndInfinite(type(raw.misc)=="table" and raw.misc.autoEndInfinite) end
         if manager.restoreAutoRaid then manager.restoreAutoRaid(type(raw.misc)=="table" and raw.misc.autoRaid) end
+        if manager.restoreExpedition then manager.restoreExpedition(type(raw.misc)=="table" and raw.misc.expedition) end
         if activeKinds.Bosses then manager.startBoss("Bosses") end
         if activeKinds["Mini Bosses"] then manager.startBoss("Mini Bosses") end
         if manager.refreshBoss then manager.refreshBoss() end
@@ -2044,6 +2046,7 @@ render = function()
     bossPane.Visible=nav.page=="Auto Boss"
     raidPane.Visible=nav.page=="Raid"
     weatherPane.Visible=nav.page=="Weather"
+    manager.ui.guildPane.Visible=nav.page=="Guild"
     infinitePane.Visible=nav.page=="Infinite"
     configPane.Visible=nav.page=="Config"
     appearancePane.Visible=nav.page=="Settings"
@@ -2141,7 +2144,7 @@ title.Activated:Connect(function()
         nav.page="Skill Tree" nav.skill="Build" nav.core=tonumber(value) selected=nav.core render()
     end,title,"TreeOption_")
 end)
-for index,name in ipairs({"Auto Boss","Raid","Weather","Infinite","Skill Tree","Misc","Config","Settings"}) do
+for index,name in ipairs({"Auto Boss","Raid","Guild","Weather","Infinite","Skill Tree","Misc","Config","Settings"}) do
     local pageName=name
     local caption=name=="Auto Boss" and "Boss" or name
     local b=button(tabs,"",UDim2.new(),UDim2.fromOffset(#caption*6+48,32))
@@ -2655,7 +2658,7 @@ do
         if state~=Enum.TeleportState.Started and state~=Enum.TeleportState.InProgress then return end
         local queue=queue_on_teleport or queueonteleport or (type(syn)=="table" and syn.queue_on_teleport)
         if type(queue)~="function" then show("Auto execute unavailable: no teleport queue API.") return end
-        local success=pcall(queue,"if not game:IsLoaded() then game.Loaded:Wait() end; loadstring(game:HttpGet('https://raw.githubusercontent.com/aquapy1075-blip/animecardclashscript/main/SkillTreeUI.lua?v=40'))()")
+        local success=pcall(queue,"if not game:IsLoaded() then game.Loaded:Wait() end; loadstring(game:HttpGet('https://raw.githubusercontent.com/aquapy1075-blip/animecardclashscript/main/SkillTreeUI.lua?v=41'))()")
         queued=success show(success and "Script queued for the next server. Save Config to restore preferences." or "Teleport queue failed.")
     end) end
     if teleports and teleports.TeleportInitFailed then connections[#connections+1]=teleports.TeleportInitFailed:Connect(function(who,_,message)
@@ -3950,6 +3953,152 @@ do
     if type(task.delay)=="function" then task.delay(.25,pulse) end
     gui.Destroying:Connect(function() stopped=true stopMoving() if connection then connection:Disconnect() end end)
 end
+
+do
+    local pane=manager.ui.guildPane
+    local ok,data=pcall(function() return require(RS:FindFirstChild("GuildExpeditionData")) end)
+    data=ok and type(data)=="table" and type(data.TIERS)=="table" and data or {TIERS={}}
+    local options={enabled=false,tiers={},weather={}}
+    local stopped=false
+    local snapshot,receivedAt,lastPoll=nil,0,-math.huge
+    local planned=nil
+    local revision=0
+    local weatherName=player:GetAttribute("CurrentWeather")
+    local connections={}
+    panelLabel(pane,"GUILD EXPEDITIONS")
+    local row=panelRow(pane,44)
+    text(row,"Auto Claim / Restart",UDim2.fromOffset(10,0),UDim2.new(1,-130,1,0),13)
+    local toggle=button(row,"OFF",UDim2.new(1,-110,0,6),UDim2.fromOffset(100,32)) toggle.Name="AutoExpeditionToggle"
+    local function dropdown(label,name)
+        local r=panelRow(pane,44)
+        text(r,label,UDim2.fromOffset(10,0),UDim2.new(1,-195,1,0),13)
+        local b=button(r,"None",UDim2.new(1,-180,0,6),UDim2.fromOffset(170,32)) b.Name=name dropdownChevron(b) return b
+    end
+    local tiersButton=dropdown("Expeditions (choose 2)","ExpeditionSelector")
+    local weatherButton=dropdown("Claim only in weather","ExpeditionWeatherSelector")
+    local statusLabel=text(panelRow(pane,78),"Off. Choose 2 expeditions and allowed weather.",UDim2.fromOffset(10,0),UDim2.new(1,-20,1,0),12) statusLabel.Name="ExpeditionStatus"
+    local runLabel=text(panelRow(pane,88),"Run status: waiting",UDim2.fromOffset(10,0),UDim2.new(1,-20,1,0),12) runLabel.Name="ExpeditionRuns"
+    panelLabel(pane,"Waits for all current runs. Uses the lowest eligible free card. Closed runs are retried.")
+    local function copy(values) local out={} for k,v in pairs(values) do if v then out[k]=true end end return out end
+    local function count(values) local n=0 for _,v in pairs(values) do if v then n=n+1 end end return n end
+    local function weatherChoices()
+        local choices={{Id="Clear",Label="Clear"}}
+        for _,name in ipairs(manager.weatherCatalog or {}) do choices[#choices+1]={Id=name,Label=name} end
+        return choices
+    end
+    local function refresh()
+        toggle.Text=options.enabled and "ON" or "OFF" toggle:SetAttribute("ToggleState",options.enabled)
+        toggle.BackgroundColor3=options.enabled and C.selected or C.field
+        tiersButton.Text=count(options.tiers).." selected" weatherButton.Text=count(options.weather).." selected"
+    end
+    manager.exportExpedition=function() return {enabled=options.enabled,tiers=copy(options.tiers),weather=copy(options.weather)} end
+    manager.restoreExpedition=function(raw)
+        raw=type(raw)=="table" and raw or {}
+        options={enabled=raw.enabled==true,tiers={},weather={}}
+        for index in ipairs(data.TIERS) do if type(raw.tiers)=="table" and raw.tiers[tostring(index)]==true then options.tiers[tostring(index)]=true end end
+        for _,choice in ipairs(weatherChoices()) do if type(raw.weather)=="table" and raw.weather[choice.Id]==true then options.weather[choice.Id]=true end end
+        planned=nil snapshot=nil revision=revision+1 refresh()
+    end
+    toggle.Activated:Connect(function() options.enabled=not options.enabled revision=revision+1 planned=nil snapshot=nil refresh() remember() end)
+    tiersButton.Activated:Connect(function()
+        local choices={} for index,tier in ipairs(data.TIERS) do choices[#choices+1]={Id=tostring(index),Label=tier.Numeral.." - "..tier.Name} end
+        manager.openChoice("Choose 2 expeditions",choices,function() return options.tiers end,function(values)
+            if #values>2 then statusLabel.Text="Choose at most 2 expeditions." return end
+            options.tiers={} for _,id in ipairs(values) do options.tiers[id]=true end
+            revision=revision+1 planned=nil refresh() remember()
+        end,tiersButton,"ExpeditionOption_",true)
+    end)
+    weatherButton.Activated:Connect(function()
+        manager.openChoice("Allowed claim weather",weatherChoices(),function() return options.weather end,function(values)
+            options.weather={} for _,name in ipairs(values) do options.weather[name]=true end
+            revision=revision+1 planned=nil refresh() remember()
+        end,weatherButton,"ExpeditionWeatherOption_",true)
+    end)
+    local weatherRemote=RS:FindFirstChild("WeatherSync")
+    if weatherRemote then connections[#connections+1]=weatherRemote.OnClientEvent:Connect(function(packet)
+        if type(packet)=="table" then weatherName=packet.Active and packet.Name or "Clear" end
+    end) end
+    connections[#connections+1]=player:GetAttributeChangedSignal("CurrentWeather"):Connect(function() weatherName=player:GetAttribute("CurrentWeather") end)
+    local function request(action,...)
+        local folder=RS:FindFirstChild("GuildExpeditionRemotes") local remote=folder and folder:FindFirstChild("Request")
+        if not remote or not remote:IsA("RemoteFunction") then return false,"Guild Expedition remote unavailable." end
+        local token=revision
+        local success,result=pcall(remote.InvokeServer,remote,action,...)
+        if stopped or not alive or not options.enabled or token~=revision then return false,"Cancelled" end
+        if not success or type(result)~="table" then return false,"Request failed. Retrying." end
+        if result.ok~=true then return false,tostring(result.err or "Server rejected request.") end
+        return true,result.data
+    end
+    local function step()
+        if not options.enabled then statusLabel.Text="Off." return end
+        if count(options.tiers)~=2 then statusLabel.Text="Choose exactly 2 expeditions." return end
+        if count(options.weather)==0 then statusLabel.Text="Choose allowed weather before enabling claims." return end
+        if not snapshot or os.clock()-lastPoll>=6 then
+            local success,state=request("State") lastPoll=os.clock()
+            if success and type(state)=="table" and type(state.Now)=="number" and type(state.Mine)=="table" then snapshot=state receivedAt=os.clock()
+            else snapshot=nil statusLabel.Text=tostring(state) end
+            return
+        end
+        if not snapshot.InGuild then statusLabel.Text="Join a guild first." return end
+        local now=snapshot.Now+(os.clock()-receivedAt)
+        local ready,active,mine,lines=0,0,{},{}
+        for _,run in ipairs(snapshot.Mine) do
+            mine[run.Tier]=true
+            if type(run.EndsAt)~="number" then snapshot=nil return end
+            local remaining=math.max(0,math.ceil(run.EndsAt-now))
+            if remaining==0 then ready=ready+1 else active=active+1 end
+            local tier=data.TIERS[run.Tier]
+            lines[#lines+1]=(tier and tier.Name or tostring(run.Tier))..": "..(remaining==0 and "Ready" or string.format("%02d:%02d:%02d",math.floor(remaining/3600),math.floor(remaining/60)%60,remaining%60))
+        end
+        runLabel.Text=#lines>0 and table.concat(lines,"\n") or "No active expeditions."
+        if ready>0 then
+            planned=nil
+            if active>0 or ready<2 then statusLabel.Text="Waiting for both runs to finish. No individual claims." return end
+            if not weatherName or not options.weather[weatherName] then statusLabel.Text="Ready. Waiting for allowed weather (now: "..tostring(weatherName or "Unknown")..")." return end
+            local success,message=request("Claim","all")
+            snapshot=nil
+            statusLabel.Text=success and "Claim sent. Confirming before restart." or tostring(message)
+            return
+        end
+        if active>=math.min(2,data.MAX_ACTIVE or 2) then planned=nil statusLabel.Text="Both expeditions running." return end
+        local waiting="Waiting for selected expeditions to open."
+        for index in ipairs(data.TIERS) do
+            if options.tiers[tostring(index)] and not mine[index] then
+                local tier=snapshot.Tiers and snapshot.Tiers[index]
+                local run=tier and tier.Run
+                local closed=run and type(run.EndsAt)=="number" and run.EndsAt>now and run.EndsAt-now<(data.JOIN_CUTOFF or 14400)
+                if not closed and tier and tier.Fit and (tonumber(tier.Fit.Count) or 0)>0 then
+                    if planned and planned.tier==index then
+                        local card=planned.card planned=nil
+                        local success,message=request("Join",index,card.BaseName,card.BorderLevel,card.IsShiny==true)
+                        snapshot=nil statusLabel.Text=success and "Run sent. Confirming server state." or tostring(message)
+                    else
+                        local success,cards=request("Cards",index)
+                        if success and type(cards)=="table" then
+                            local best
+                            for _,card in ipairs(cards) do
+                                if type(card.BaseName)=="string" and type(card.BorderLevel)=="number" and type(card.FinalN)=="number" and (tonumber(card.Free) or 1)>0 and (not best or card.FinalN<best.FinalN) then best=card end
+                            end
+                            planned=best and {tier=index,card=best} or nil
+                            statusLabel.Text=best and "Preparing "..data.TIERS[index].Name.." with "..best.BaseName or "No free eligible card."
+                        else statusLabel.Text=tostring(cards) end
+                    end
+                    return
+                elseif not closed then waiting="No eligible free card for "..data.TIERS[index].Name.."." end
+            end
+        end
+        planned=nil statusLabel.Text=waiting
+    end
+    local function pulse()
+        if stopped or not alive then return end
+        local success,err=pcall(step)
+        if not success then snapshot=nil planned=nil statusLabel.Text="Expedition error: "..tostring(err) end
+        if not stopped and alive then task.delay(2,pulse) end
+    end
+    refresh() if type(task.delay)=="function" then task.delay(2,pulse) end
+    gui.Destroying:Connect(function() stopped=true revision=revision+1 for _,c in ipairs(connections) do c:Disconnect() end end)
+end
+
 
 for _,control in ipairs({manager.ui.BossMapSelector,manager.ui.bossTargets,manager.ui.themeSelector,manager.ui.scaleSelector,manager.ui.loadoutSelector,manager.ui.profileSelector,manager.ui.eggSelector,title}) do dropdownChevron(control) end
 for _,row in pairs(manager.ui.bossRows) do dropdownChevron(row.choose) end
