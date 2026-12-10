@@ -30,7 +30,7 @@ if type(gethui)=="function" then
     if ok and typeof(host)=="Instance" then uiHost=host end
 end
 local old=uiHost:FindFirstChild("SkillTreeBuildUI") or (uiHost~=playerGui and playerGui:FindFirstChild("SkillTreeBuildUI"))
-if old and old:GetAttribute("BuildVersion") == 32 then
+if old and old:GetAttribute("BuildVersion") == 33 then
     old.Enabled = true
     old.DisplayOrder=2147483647
     local window = old:FindFirstChild("Window")
@@ -272,7 +272,7 @@ local window = make("Frame", gui, {
     Position = UDim2.fromScale(0.5, 0.5), AnchorPoint = Vector2.new(0.5, 0.5),
     BackgroundColor3 = C.bg, BorderSizePixel = 0,
 })
-gui:SetAttribute("BuildVersion", 32)
+gui:SetAttribute("BuildVersion", 33)
 round(window, 18)
 make("UIStroke", window, {Thickness=1, Transparency=0.38, Color=C.accent})
 make("Frame", window, {Name="AccentLine", Position=UDim2.fromOffset(18, 0), Size=UDim2.new(1, -36, 0, 2), BackgroundColor3=C.accent, BorderSizePixel=0})
@@ -288,7 +288,7 @@ round(iconTile, 10)
 local icon = make("ImageLabel", iconTile, {BackgroundTransparency=1, Size=UDim2.fromScale(1, 1), Image="rbxthumb://type=GameIcon&id=" .. tostring(game.GameId or game.PlaceId) .. "&w=150&h=150", ScaleType=Enum.ScaleType.Crop})
 round(icon, 10)
 text(header, "ZENITH", UDim2.fromOffset(54, 6), UDim2.new(1, -62, 0, 19), 16).Font = Enum.Font.BuilderSansBold
-local versionTag=text(header,"V32",UDim2.fromOffset(54,27),UDim2.fromOffset(32,14),10)
+local versionTag=text(header,"V33",UDim2.fromOffset(54,27),UDim2.fromOffset(32,14),10)
 versionTag.TextXAlignment=Enum.TextXAlignment.Center versionTag.BackgroundTransparency=.08 round(versionTag,4)
 skin(versionTag,"BackgroundColor3","selected") skin(versionTag,"TextColor3","accent")
 do
@@ -1077,6 +1077,7 @@ do
     end
     manager.schedulerStep=function()
         local ok,err=pcall(function()
+            if manager.autoRaid and manager.autoRaid.enabled then return end
             local occupied=manager.roamTick and manager.roamTick()
             if boss.running and not occupied then boss:tick() end
             refreshBoss()
@@ -1633,7 +1634,7 @@ do
         for name,build in pairs(manager.loadouts) do builds[name]=pack(unpackBuild(build)) end
         local weather={}
         for _,name in ipairs(manager.weatherCatalog or {}) do if manager.weatherSelected[name] then weather[#weather+1]=name end end
-        return {version=2,misc={eggESP=manager.eggESPEnabled==true,autoYamato=manager.autoYamato,autoGateway=manager.autoGateway,gatewayChoice=manager.gatewayChoice,gatewayWebhook=manager.gatewayWebhook,weatherSelected=weather,roamEnabled=manager.roamEnabled,roamMode=manager.roamMode,weatherPotion=manager.exportWeatherPotion and manager.exportWeatherPotion() or nil,autoEndInfinite=manager.exportAutoEndInfinite and manager.exportAutoEndInfinite() or nil},selections={mainMap=manager.bossViews.Bosses.map,miniMap=manager.bossViews["Mini Bosses"].map,category=manager.bossView.kind,eggGroup=manager.eggKey},bossKindsEnabled={Bosses=manager.bossKindsEnabled.Bosses,["Mini Bosses"]=manager.bossKindsEnabled["Mini Bosses"]},hideBossSyncUI=manager.hideBossSyncUI,hideBattleUI=manager.hideBattleUI,loadouts=builds,active=manager.active,theme=themeName,opacity=opacity,geometry=copyGeometry(geometry),boss=boss:exportConfig(),server={antiAfk=manager.serverOptions["Anti-AFK"],autoExecute=manager.serverOptions["Auto Execute After Hop"],autoReconnect=manager.serverOptions["Auto Reconnect"]}}
+        return {version=2,misc={eggESP=manager.eggESPEnabled==true,autoYamato=manager.autoYamato,autoGateway=manager.autoGateway,gatewayChoice=manager.gatewayChoice,gatewayWebhook=manager.gatewayWebhook,weatherSelected=weather,roamEnabled=manager.roamEnabled,roamMode=manager.roamMode,weatherPotion=manager.exportWeatherPotion and manager.exportWeatherPotion() or nil,autoEndInfinite=manager.exportAutoEndInfinite and manager.exportAutoEndInfinite() or nil,autoRaid=manager.exportAutoRaid and manager.exportAutoRaid() or nil},selections={mainMap=manager.bossViews.Bosses.map,miniMap=manager.bossViews["Mini Bosses"].map,category=manager.bossView.kind,eggGroup=manager.eggKey},bossKindsEnabled={Bosses=manager.bossKindsEnabled.Bosses,["Mini Bosses"]=manager.bossKindsEnabled["Mini Bosses"]},hideBossSyncUI=manager.hideBossSyncUI,hideBattleUI=manager.hideBattleUI,loadouts=builds,active=manager.active,theme=themeName,opacity=opacity,geometry=copyGeometry(geometry),boss=boss:exportConfig(),server={antiAfk=manager.serverOptions["Anti-AFK"],autoExecute=manager.serverOptions["Auto Execute After Hop"],autoReconnect=manager.serverOptions["Auto Reconnect"]}}
     end
     remember=function() session.current=snapshot() end
     local function message(value)
@@ -1699,6 +1700,7 @@ do
         if manager.refreshRoam then manager.refreshRoam() end
         if manager.restoreWeatherPotion then manager.restoreWeatherPotion(type(raw.misc)=="table" and raw.misc.weatherPotion) end
         if manager.restoreAutoEndInfinite then manager.restoreAutoEndInfinite(type(raw.misc)=="table" and raw.misc.autoEndInfinite) end
+        if manager.restoreAutoRaid then manager.restoreAutoRaid(type(raw.misc)=="table" and raw.misc.autoRaid) end
         if activeKinds.Bosses then manager.startBoss("Bosses") end
         if activeKinds["Mini Bosses"] then manager.startBoss("Mini Bosses") end
         if manager.refreshBoss then manager.refreshBoss() end
@@ -2633,7 +2635,7 @@ do
         if state~=Enum.TeleportState.Started and state~=Enum.TeleportState.InProgress then return end
         local queue=queue_on_teleport or queueonteleport or (type(syn)=="table" and syn.queue_on_teleport)
         if type(queue)~="function" then show("Auto execute unavailable: no teleport queue API.") return end
-        local success=pcall(queue,"if not game:IsLoaded() then game.Loaded:Wait() end; loadstring(game:HttpGet('https://raw.githubusercontent.com/aquapy1075-blip/animecardclashscript/main/SkillTreeUI.lua?v=32'))()")
+        local success=pcall(queue,"if not game:IsLoaded() then game.Loaded:Wait() end; loadstring(game:HttpGet('https://raw.githubusercontent.com/aquapy1075-blip/animecardclashscript/main/SkillTreeUI.lua?v=33'))()")
         queued=success show(success and "Script queued for the next server. Save Config to restore preferences." or "Teleport queue failed.")
     end) end
     if teleports and teleports.TeleportInitFailed then connections[#connections+1]=teleports.TeleportInitFailed:Connect(function(who,_,message)
@@ -3478,6 +3480,184 @@ do
     manager.refreshAutoEndInfinite()
     if type(task.delay)=="function" then task.delay(.5,pulse) end
     gui.Destroying:Connect(function() stopped=true manager.infiniteEnding=false end)
+end
+
+do
+    manager.autoRaid={enabled=false,raid="Mahoraga",difficulty="Normal"}
+    local event=RS:FindFirstChild("RaidEvent")
+    local ok,data=pcall(function() return require(RS:FindFirstChild("RaidData")) end)
+    data=ok and type(data)=="table" and data or {Raids={}}
+    local party,finished,walking=nil,false,false
+    local cleared={}
+    local stopped=false
+    local generation,lastRequest=0,-math.huge
+    local visited=setmetatable({},{__mode="k"})
+    local function raidSpec()
+        for _,spec in ipairs(data.Raids or {}) do if spec.Id==manager.autoRaid.raid then return spec end end
+    end
+    panelLabel(automationPane,"AUTO RAID")
+    local row=panelRow(automationPane,44)
+    text(row,"Auto Start / Walk Raid",UDim2.fromOffset(10,0),UDim2.new(1,-130,1,0),13)
+    local toggle=button(row,"OFF",UDim2.new(1,-110,0,6),UDim2.fromOffset(100,32)) toggle.Name="AutoRaidToggle"
+    local raidRow=panelRow(automationPane,44)
+    text(raidRow,"Raid",UDim2.fromOffset(10,0),UDim2.new(1,-190,1,0),13)
+    local raidButton=button(raidRow,"Divine General",UDim2.new(1,-174,0,6),UDim2.fromOffset(164,32)) raidButton.Name="AutoRaidSelector" dropdownChevron(raidButton)
+    local diffRow=panelRow(automationPane,44)
+    text(diffRow,"Difficulty",UDim2.fromOffset(10,0),UDim2.new(1,-190,1,0),13)
+    local diffButton=button(diffRow,"Normal",UDim2.new(1,-174,0,6),UDim2.fromOffset(164,32)) diffButton.Name="AutoRaidDifficulty" dropdownChevron(diffButton)
+    local statusLabel=text(panelRow(automationPane,64),"Off. Walks into each NPC's range, waits 1s, then moves on.",UDim2.fromOffset(10,0),UDim2.new(1,-20,1,0),12) statusLabel.Name="AutoRaidStatus"
+    manager.refreshAutoRaid=function()
+        local spec=raidSpec()
+        toggle.Text=manager.autoRaid.enabled and "ON" or "OFF" toggle:SetAttribute("ToggleState",manager.autoRaid.enabled)
+        toggle.BackgroundColor3=manager.autoRaid.enabled and C.selected or C.field
+        raidButton.Text=spec and spec.Name or manager.autoRaid.raid diffButton.Text=manager.autoRaid.difficulty
+    end
+    manager.exportAutoRaid=function() local o=manager.autoRaid return {enabled=o.enabled,raid=o.raid,difficulty=o.difficulty} end
+    manager.restoreAutoRaid=function(raw)
+        raw=type(raw)=="table" and raw or {}
+        manager.autoRaid.enabled=raw.enabled==true
+        for _,spec in ipairs(data.Raids or {}) do if spec.Id==raw.raid then manager.autoRaid.raid=raw.raid break end end
+        manager.autoRaid.difficulty="Normal"
+        local spec=raidSpec()
+        for _,diff in ipairs(spec and spec.Difficulties or {}) do if diff.Id==raw.difficulty then manager.autoRaid.difficulty=diff.Id break end end
+        manager.refreshAutoRaid()
+    end
+    local function stopMoving()
+        generation=generation+1
+        local char=player.Character local humanoid=char and char:FindFirstChildOfClass("Humanoid") local root=char and char:FindFirstChild("HumanoidRootPart")
+        if walking and humanoid and root then humanoid:MoveTo(root.Position) end
+    end
+    toggle.Activated:Connect(function()
+        manager.autoRaid.enabled=not manager.autoRaid.enabled
+        if not manager.autoRaid.enabled then stopMoving() end
+        manager.refreshAutoRaid() remember()
+    end)
+    raidButton.Activated:Connect(function()
+        local choices={} for _,spec in ipairs(data.Raids or {}) do choices[#choices+1]={Id=spec.Id,Label=spec.Name} end
+        manager.openChoice("Raid",choices,manager.autoRaid.raid,function(value)
+            if player:GetAttribute("InRaid") then statusLabel.Text="Leave your current raid before changing raid." return end
+            manager.autoRaid.raid=value manager.autoRaid.difficulty="Normal" party=nil finished=false stopMoving() manager.refreshAutoRaid() remember()
+        end,raidButton,"AutoRaidOption_")
+    end)
+    diffButton.Activated:Connect(function()
+        local choices={} local spec=raidSpec()
+        for _,diff in ipairs(spec and spec.Difficulties or {}) do choices[#choices+1]={Id=diff.Id,Label=diff.Name or diff.Id} end
+        manager.openChoice("Raid difficulty",choices,manager.autoRaid.difficulty,function(value)
+            if player:GetAttribute("InRaid") then statusLabel.Text="Difficulty will apply to the next raid." end
+            manager.autoRaid.difficulty=value manager.refreshAutoRaid() remember()
+        end,diffButton,"AutoRaidDifficultyOption_")
+    end)
+    local connection
+    if event and event:IsA("RemoteEvent") then
+        connection=event.OnClientEvent:Connect(function(kind,packet)
+            if not alive then return end
+            if kind=="party" or kind=="started" then
+                party=packet
+                if type(party)=="table" and (party.State=="boss" or party.State=="cinematic") then stopMoving() end
+                if type(party)=="table" and party.State=="lobby" then finished=false end
+                if kind=="started" then finished=false cleared={} visited=setmetatable({},{__mode="k"}) generation=generation+1 end
+            elseif kind=="stageCleared" and type(packet)=="table" then cleared[packet.Marker or ""]=true
+            elseif kind=="raidView" then party=party or {Raid=manager.autoRaid.raid} party.State="boss" stopMoving()
+            elseif kind=="result" then finished=true stopMoving() lastRequest=os.clock()
+            elseif kind=="closed" then party=nil finished=false stopMoving()
+            elseif kind=="toast" and manager.autoRaid.enabled then statusLabel.Text=tostring(packet) end
+        end)
+    end
+    local function valid(token,char)
+        return not stopped and alive and manager.autoRaid.enabled and generation==token and player.Character==char and not finished and player:GetAttribute("InRaid")==manager.autoRaid.raid
+    end
+    local function targets(spec,root)
+        local folder=workspace:FindFirstChild(spec.Map and spec.Map.Folder or "")
+        local run=folder and folder:FindFirstChild("Run")
+        if not run then return {} end
+        local list={}
+        local ranks={} for index,stage in ipairs(spec.Stages or {}) do ranks[stage.Marker]={rank=index,range=stage.Range or 30} end
+        for _,obj in ipairs(run:GetChildren()) do
+            if obj:IsA("Model") then
+                local stage=ranks[obj:GetAttribute("Stage")]
+                local targetRoot=obj:FindFirstChild("HumanoidRootPart") or obj.PrimaryPart
+                local humanoid=obj:FindFirstChildOfClass("Humanoid")
+                local isBoss=spec.Map and obj.Name==spec.Map.BossModel or obj.Name:lower():find("boss",1,true)
+                if targetRoot and not cleared[obj:GetAttribute("Stage") or ""] and (stage or isBoss) and (not humanoid or humanoid.Health>0) and not visited[obj] then
+                    list[#list+1]={model=obj,part=targetRoot,rank=stage and stage.rank or 100,range=stage and stage.range or 35,distance=(targetRoot.Position-root.Position).Magnitude}
+                end
+            end
+        end
+        table.sort(list,function(a,b) return a.rank==b.rank and a.distance<b.distance or a.rank<b.rank end)
+        return list
+    end
+    local function walk(target)
+        local char=player.Character local humanoid=char and char:FindFirstChildOfClass("Humanoid") local root=char and char:FindFirstChild("HumanoidRootPart")
+        if not humanoid or not root then return end
+        local token=generation walking=true
+        task.spawn(function()
+            local ok,err=pcall(function()
+                local destination=target.part.Position
+                statusLabel.Text="Walking to "..target.model.Name
+                local path=game:GetService("PathfindingService"):CreatePath({AgentRadius=2,AgentHeight=5,AgentCanJump=true,WaypointSpacing=5})
+                path:ComputeAsync(root.Position,destination)
+                local points=path.Status==Enum.PathStatus.Success and path:GetWaypoints() or {{Position=destination}}
+                local arrived=false local began=os.clock()
+                for _,waypoint in ipairs(points) do
+                    if not valid(token,char) or not target.model.Parent then return end
+                    if (root.Position-destination).Magnitude<=math.min(12,target.range-2) then arrived=true break end
+                    if waypoint.Action==Enum.PathWaypointAction.Jump then humanoid.Jump=true end
+                    humanoid:MoveTo(waypoint.Position)
+                    local deadline=os.clock()+6
+                    repeat
+                        task.wait(.1)
+                        if not valid(token,char) or not target.model.Parent then return end
+                        if (root.Position-destination).Magnitude<=math.min(12,target.range-2) then arrived=true break end
+                    until (root.Position-waypoint.Position).Magnitude<4 or os.clock()>deadline or os.clock()-began>60
+                    if arrived or os.clock()>deadline or os.clock()-began>60 then break end
+                end
+                if not arrived and target.part.Parent then arrived=(root.Position-target.part.Position).Magnitude<=target.range-2 end
+                visited[target.model]=true
+                if arrived and valid(token,char) then
+                    humanoid:MoveTo(root.Position)
+                    local prompt=target.model:FindFirstChildWhichIsA("ProximityPrompt",true)
+                    if prompt and prompt.Enabled and type(fireproximityprompt)=="function" and (root.Position-target.part.Position).Magnitude<=(prompt.MaxActivationDistance or 10) then fireproximityprompt(prompt) end
+                    statusLabel.Text="Reached "..target.model.Name..". Next NPC in 1s."
+                    task.wait(1)
+                else statusLabel.Text="Path blocked near "..target.model.Name.."; trying another NPC." end
+            end)
+            walking=false
+            if not ok then statusLabel.Text="Raid movement error: "..tostring(err) end
+        end)
+    end
+    local function pulse()
+        if stopped or not alive then return end
+        if manager.autoRaid.enabled and not walking then
+            local spec=raidSpec() local now=os.clock()
+            if not spec or not event then statusLabel.Text="Raid data/remotes unavailable."
+            elseif finished then
+                if now-lastRequest>4 then event:FireServer("return") lastRequest=now end
+            elseif player:GetAttribute("InRaid") then
+                if party and (party.State=="boss" or party.State=="cinematic") then statusLabel.Text="Raid boss / cinematic active. Waiting for the run result."
+                elseif player:GetAttribute("InRaid")~=manager.autoRaid.raid then statusLabel.Text="Waiting until you leave the other raid."
+                else
+                    local char=player.Character local root=char and char:FindFirstChild("HumanoidRootPart")
+                    local list=root and targets(spec,root) or {}
+                    if list[1] then walk(list[1])
+                    elseif now-lastRequest>8 then visited=setmetatable({},{__mode="k"}) lastRequest=now statusLabel.Text="Route visited. Checking for next stage / retry."
+                    else statusLabel.Text="Waiting for raid NPCs / next stage." end
+                end
+            elseif now-lastRequest>=3 then
+                if not party then event:FireServer("create",manager.autoRaid.raid) statusLabel.Text="Creating raid lobby."
+                elseif party.Leader~=player.UserId then statusLabel.Text="Waiting for your party leader."
+                elseif party.Raid~=manager.autoRaid.raid then statusLabel.Text="Current party belongs to another raid. Leave it before switching."
+                elseif party.State=="lobby" then
+                    if party.Difficulty~=manager.autoRaid.difficulty then event:FireServer("difficulty",manager.autoRaid.difficulty) statusLabel.Text="Setting raid difficulty."
+                    else event:FireServer("start") statusLabel.Text="Starting "..spec.Name.." / "..manager.autoRaid.difficulty end
+                end
+                lastRequest=now
+            end
+        end
+        task.delay(.25,pulse)
+    end
+    manager.refreshAutoRaid()
+    if type(task.delay)=="function" then task.delay(.25,pulse) end
+    gui.Destroying:Connect(function() stopped=true stopMoving() if connection then connection:Disconnect() end end)
 end
 
 for _,control in ipairs({manager.ui.BossMapSelector,manager.ui.bossTargets,manager.ui.themeSelector,manager.ui.scaleSelector,manager.ui.loadoutSelector,manager.ui.profileSelector,manager.ui.eggSelector,title}) do dropdownChevron(control) end
