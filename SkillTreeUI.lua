@@ -30,7 +30,7 @@ if type(gethui)=="function" then
     if ok and typeof(host)=="Instance" then uiHost=host end
 end
 local old=uiHost:FindFirstChild("SkillTreeBuildUI") or (uiHost~=playerGui and playerGui:FindFirstChild("SkillTreeBuildUI"))
-if old and old:GetAttribute("BuildVersion") == 36 then
+if old and old:GetAttribute("BuildVersion") == 37 then
     old.Enabled = true
     old.DisplayOrder=2147483647
     local window = old:FindFirstChild("Window")
@@ -272,7 +272,7 @@ local window = make("Frame", gui, {
     Position = UDim2.fromScale(0.5, 0.5), AnchorPoint = Vector2.new(0.5, 0.5),
     BackgroundColor3 = C.bg, BorderSizePixel = 0,
 })
-gui:SetAttribute("BuildVersion", 36)
+gui:SetAttribute("BuildVersion", 37)
 round(window, 18)
 make("UIStroke", window, {Thickness=1, Transparency=0.38, Color=C.accent})
 make("Frame", window, {Name="AccentLine", Position=UDim2.fromOffset(18, 0), Size=UDim2.new(1, -36, 0, 2), BackgroundColor3=C.accent, BorderSizePixel=0})
@@ -288,7 +288,7 @@ round(iconTile, 10)
 local icon = make("ImageLabel", iconTile, {BackgroundTransparency=1, Size=UDim2.fromScale(1, 1), Image="rbxthumb://type=GameIcon&id=" .. tostring(game.GameId or game.PlaceId) .. "&w=150&h=150", ScaleType=Enum.ScaleType.Crop})
 round(icon, 10)
 text(header, "ZENITH", UDim2.fromOffset(54, 6), UDim2.new(1, -62, 0, 19), 16).Font = Enum.Font.BuilderSansBold
-local versionTag=text(header,"V36",UDim2.fromOffset(54,27),UDim2.fromOffset(32,14),10)
+local versionTag=text(header,"V37",UDim2.fromOffset(54,27),UDim2.fromOffset(32,14),10)
 versionTag.TextXAlignment=Enum.TextXAlignment.Center versionTag.BackgroundTransparency=.08 round(versionTag,4)
 skin(versionTag,"BackgroundColor3","selected") skin(versionTag,"TextColor3","accent")
 do
@@ -2655,7 +2655,7 @@ do
         if state~=Enum.TeleportState.Started and state~=Enum.TeleportState.InProgress then return end
         local queue=queue_on_teleport or queueonteleport or (type(syn)=="table" and syn.queue_on_teleport)
         if type(queue)~="function" then show("Auto execute unavailable: no teleport queue API.") return end
-        local success=pcall(queue,"if not game:IsLoaded() then game.Loaded:Wait() end; loadstring(game:HttpGet('https://raw.githubusercontent.com/aquapy1075-blip/animecardclashscript/main/SkillTreeUI.lua?v=36'))()")
+        local success=pcall(queue,"if not game:IsLoaded() then game.Loaded:Wait() end; loadstring(game:HttpGet('https://raw.githubusercontent.com/aquapy1075-blip/animecardclashscript/main/SkillTreeUI.lua?v=37'))()")
         queued=success show(success and "Script queued for the next server. Save Config to restore preferences." or "Teleport queue failed.")
     end) end
     if teleports and teleports.TeleportInitFailed then connections[#connections+1]=teleports.TeleportInitFailed:Connect(function(who,_,message)
@@ -3652,7 +3652,8 @@ do
                 if type(party)=="table" and party.State=="lobby" then finished=false end
                 if kind=="started" then raidStartedAt=os.clock() finished=false cleared={} visited=setmetatable({},{__mode="k"}) generation=generation+1 end
             elseif kind=="stageCleared" and type(packet)=="table" then cleared[packet.Marker or ""]=true
-            elseif kind=="raidView" then party=party or {Raid=manager.autoRaid.raid} party.State="boss" stopMoving()
+            -- raidView is emitted every combat tick, including ordinary raid NPCs.
+            -- Only authoritative party boss/cinematic states should stop the route.
             elseif kind=="result" then if not finished then recordRun(packet) end finished=true stopMoving() lastRequest=os.clock()
             elseif kind=="closed" then party=nil finished=false raidStartedAt=nil stopMoving()
             elseif kind=="toast" and manager.autoRaid.enabled then statusLabel.Text=tostring(packet) end
@@ -3683,46 +3684,104 @@ do
     end
     local function walk(target)
         local char=player.Character local humanoid=char and char:FindFirstChildOfClass("Humanoid") local root=char and char:FindFirstChild("HumanoidRootPart")
-        if not humanoid or not root then return end
+        if not humanoid or not root or humanoid.Health<=0 then return end
         local token=generation walking=true
         task.spawn(function()
             local ok,err=pcall(function()
-                local destination=target.part.Position
-                statusLabel.Text="Dash + walk to "..target.model.Name
-                local path=game:GetService("PathfindingService"):CreatePath({AgentRadius=2,AgentHeight=5,AgentCanJump=true,WaypointSpacing=20})
-                path:ComputeAsync(root.Position,destination)
-                local points=path.Status==Enum.PathStatus.Success and path:GetWaypoints() or {{Position=destination}}
-                local arrived=false local began=os.clock()
-                for _,waypoint in ipairs(points) do
-                    if not valid(token,char) or not target.model.Parent then return end
-                    if (root.Position-destination).Magnitude<=math.min(12,target.range-2) then arrived=true break end
-                    if waypoint.Action==Enum.PathWaypointAction.Jump then humanoid.Jump=true end
-                    humanoid:MoveTo(waypoint.Position)
-                    local deadline=os.clock()+6
-                    local previousPosition=root.Position
-                    local lastProgress=os.clock()
-                    repeat
-                        task.wait(.05)
-                        if not valid(token,char) or not target.model.Parent then return end
-                        if (root.Position-destination).Magnitude<=math.min(12,target.range-2) then arrived=true break end
-                        local now=os.clock()
-                        if (root.Position-previousPosition).Magnitude>1 then previousPosition=root.Position lastProgress=now end
+                local function active()
+                    return valid(token,char) and humanoid.Health>0 and root.Parent and target.model.Parent and target.part.Parent and not cleared[target.model:GetAttribute("Stage") or ""]
+                end
+                local function flatDistance(a,b)
+                    local d=a-b return Vector3.new(d.X,0,d.Z).Magnitude
+                end
+                local arrivalRange=math.max(4,target.range-3)
+                local function reached()
+                    return (root.Position-target.part.Position).Magnitude<=arrivalRange
+                end
+                local function nearWaypoint(position)
+                    return flatDistance(root.Position,position)<4 and math.abs(root.Position.Y-position.Y)<8
+                end
+                local params
+                if RaycastParams then
+                    params=RaycastParams.new() params.FilterType=Enum.RaycastFilterType.Exclude
+                    params.FilterDescendantsInstances={char,target.model} params.RespectCanCollide=true
+                end
+                local function clearRoute(position)
+                    if not params then return false end
+                    local delta=position-root.Position
+                    local flat=Vector3.new(delta.X,0,delta.Z)
+                    if flat.Magnitude<1 or math.abs(delta.Y)>6 then return false end
+                    local side=Vector3.new(-flat.Unit.Z,0,flat.Unit.X)*2
+                    for _,offset in ipairs({Vector3.new(0,0,0),side,side*-1}) do
+                        if workspace:Raycast(root.Position+offset,flat,params) then return false end
+                    end
+                    -- Do not steer/dash across a hole merely because the air is clear.
+                    for step=1,math.ceil(flat.Magnitude/6) do
+                        local distance=math.min(flat.Magnitude,step*6)
+                        if not workspace:Raycast(root.Position+flat.Unit*distance+Vector3.new(0,3,0),Vector3.new(0,-12,0),params) then return false end
+                    end
+                    return true
+                end
+                local began=os.clock()
+                local failures=0
+                while active() and not reached() and os.clock()-began<120 do
+                    local destination=target.part.Position
+                    local delta=destination-root.Position
+                    -- Bounded legs keep large maps within the pathfinder's useful range.
+                    local goal=delta.Magnitude>160 and root.Position+delta.Unit*160 or destination
+                    local points
+                    statusLabel.Text="Moving to "..target.model.Name.." | "..math.floor(delta.Magnitude).." studs"
+                    if clearRoute(goal) then
+                        points={{Position=goal}}
+                    else
+                        local path=game:GetService("PathfindingService"):CreatePath({AgentRadius=2,AgentHeight=5,AgentCanJump=true,WaypointSpacing=12})
+                        local computed=false local pathOK=false
+                        task.spawn(function() pathOK=pcall(function() path:ComputeAsync(root.Position,goal) end) computed=true end)
+                        local deadline=os.clock()+2
+                        while not computed and active() and os.clock()<deadline do task.wait(.05) end
+                        if not active() then return end
+                        if computed and pathOK and path.Status==Enum.PathStatus.Success then points=path:GetWaypoints() end
+                        if not points or #points==0 then
+                            -- Try a shorter, verified open leg when a distant endpoint has no navmesh.
+                            local flat=Vector3.new(delta.X,0,delta.Z)
+                            local short=flat.Magnitude>1 and root.Position+flat.Unit*math.min(32,flat.Magnitude) or goal
+                            if clearRoute(short) then points={{Position=short}} else points={} end
+                        end
+                    end
+                    local legStart=root.Position
+                    for _,waypoint in ipairs(points) do
+                        if not active() or reached() then break end
+                        -- Path waypoint 1 is usually under the feet, not at root height.
+                        if not nearWaypoint(waypoint.Position) then
+                            if waypoint.Action==Enum.PathWaypointAction.Jump then humanoid.Jump=true end
+                            local previousPosition=root.Position
+                            local lastProgress=os.clock()
+                            local deadline=os.clock()+8
+                            local lastMove=-math.huge
+                            repeat
+                                if not active() or reached() then break end
+                                local now=os.clock()
+                                if now-lastMove>=.25 then humanoid:MoveTo(waypoint.Position) lastMove=now end
+                                if flatDistance(root.Position,previousPosition)>1 then previousPosition=root.Position lastProgress=now end
+                                if nearWaypoint(waypoint.Position) then break end
+                                if now-lastProgress>.65 and now-lastJump>=1.1 and humanoid.FloorMaterial~=Enum.Material.Air then humanoid.Jump=true lastJump=now end
+                                if now-lastProgress>1.5 or now>deadline then break end
                         local delta=waypoint.Position-root.Position
                         local flat=Vector3.new(delta.X,0,delta.Z)
                         -- Match the game's dash speed; shorten bursts near turns/NPCs.
-                        if flat.Magnitude>12 and math.abs(delta.Y)<5 and now-lastDash>=1.1 and not dashForce then
+                        if params and flat.Magnitude>12 and math.abs(delta.Y)<5 and now-lastDash>=1.1 and not dashForce then
                             local params=RaycastParams.new()
                             params.FilterType=Enum.RaycastFilterType.Exclude
                             params.FilterDescendantsInstances={char}
                             params.RespectCanCollide=true
                             local direction=flat.Unit
-                            local distance=math.min(25,flat.Magnitude-6,math.max(0,(root.Position-destination).Magnitude-12))
+                            local distance=math.min(25,flat.Magnitude-6,math.max(0,(root.Position-destination).Magnitude-arrivalRange))
                             local side=Vector3.new(-direction.Z,0,direction.X)*2
                             local clear=distance>6
-                            for _,offset in ipairs({Vector3.new(0,0,0),side,-side}) do
+                            for _,offset in ipairs({Vector3.new(0,0,0),side,side*-1}) do
                                 if workspace:Raycast(root.Position+offset,direction*(distance+4),params) then clear=false break end
                             end
-                            if clear then
+                            if clear and clearRoute(root.Position+direction*(distance+4)) then
                                 lastDash=now
                                 if humanoid.FloorMaterial~=Enum.Material.Air and now-lastJump>=1.1 then humanoid.Jump=true lastJump=now end
                                 local force=Instance.new("BodyVelocity")
@@ -3737,22 +3796,33 @@ do
                                 end)
                             end
                         end
-                        if now-lastProgress>.7 and now-lastJump>=1.1 and humanoid.FloorMaterial~=Enum.Material.Air then
-                            humanoid.Jump=true lastJump=now
+
+                                task.wait(.05)
+                            until nearWaypoint(waypoint.Position)
+                            stopDash()
+                            if os.clock()-lastProgress>1.5 or os.clock()>deadline then break end
                         end
-                    until (root.Position-waypoint.Position).Magnitude<4 or os.clock()>deadline or os.clock()-began>60
-                    stopDash()
-                    if arrived or os.clock()>deadline or os.clock()-began>60 then break end
+                    end
+                    if flatDistance(root.Position,legStart)<2 then
+                        failures=failures+1
+                        statusLabel.Text="Replanning route to "..target.model.Name.." ("..failures..")"
+                        task.wait(.3)
+                        if failures>=3 then break end
+                    else failures=0 end
                 end
-                if not arrived and target.part.Parent then arrived=(root.Position-target.part.Position).Magnitude<=target.range-2 end
-                visited[target.model]=true
-                if arrived and valid(token,char) then
+                stopDash()
+                if active() and reached() then
+                    visited[target.model]=true
                     humanoid:MoveTo(root.Position)
                     local prompt=target.model:FindFirstChildWhichIsA("ProximityPrompt",true)
                     if prompt and prompt.Enabled and type(fireproximityprompt)=="function" and (root.Position-target.part.Position).Magnitude<=(prompt.MaxActivationDistance or 10) then fireproximityprompt(prompt) end
                     statusLabel.Text="Reached "..target.model.Name..". Next NPC in 1s."
                     task.wait(1)
-                else statusLabel.Text="Path blocked near "..target.model.Name.."; trying another NPC." end
+                elseif active() then
+                    humanoid:MoveTo(root.Position)
+                    statusLabel.Text="Route unavailable. Retrying "..target.model.Name.."."
+                    task.wait(.5)
+                end
             end)
             stopDash()
             walking=false
