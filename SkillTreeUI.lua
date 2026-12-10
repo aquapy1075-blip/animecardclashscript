@@ -3814,7 +3814,8 @@ do
                                 if now-lastMove>=.25 then humanoid:MoveTo(waypoint.Position) lastMove=now end
                                 if flatDistance(root.Position,previousPosition)>1 then previousPosition=root.Position lastProgress=now end
                                 if nearWaypoint(waypoint.Position) then break end
-                                if hopTarget(waypoint.Position) or now-lastProgress>.65 then jumpNow() end
+                                local travel=flatDistance(root.Position,waypoint.Position)
+                                if hopTarget(waypoint.Position) or now-lastProgress>.65 or (travel>10 and now-lastJump>=1.4) then jumpNow() end
                                 if now-lastProgress>1.5 or now>deadline then break end
                         local delta=waypoint.Position-root.Position
                         local flat=Vector3.new(delta.X,0,delta.Z)
