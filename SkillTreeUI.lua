@@ -3561,7 +3561,7 @@ do
         local saved=jumpBoost jumpBoost=nil
         if saved and saved.humanoid.Parent then
             pcall(function()
-                if saved.humanoid[saved.property]==saved.boosted then saved.humanoid[saved.property]=saved.original end
+                if math.abs(saved.humanoid[saved.property]-saved.boosted)<.001 then saved.humanoid[saved.property]=saved.original end
             end)
         end
     end
