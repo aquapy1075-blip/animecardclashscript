@@ -30,7 +30,7 @@ if type(gethui)=="function" then
     if ok and typeof(host)=="Instance" then uiHost=host end
 end
 local old=uiHost:FindFirstChild("SkillTreeBuildUI") or (uiHost~=playerGui and playerGui:FindFirstChild("SkillTreeBuildUI"))
-if old and old:GetAttribute("BuildVersion") == 35 then
+if old and old:GetAttribute("BuildVersion") == 36 then
     old.Enabled = true
     old.DisplayOrder=2147483647
     local window = old:FindFirstChild("Window")
@@ -272,7 +272,7 @@ local window = make("Frame", gui, {
     Position = UDim2.fromScale(0.5, 0.5), AnchorPoint = Vector2.new(0.5, 0.5),
     BackgroundColor3 = C.bg, BorderSizePixel = 0,
 })
-gui:SetAttribute("BuildVersion", 35)
+gui:SetAttribute("BuildVersion", 36)
 round(window, 18)
 make("UIStroke", window, {Thickness=1, Transparency=0.38, Color=C.accent})
 make("Frame", window, {Name="AccentLine", Position=UDim2.fromOffset(18, 0), Size=UDim2.new(1, -36, 0, 2), BackgroundColor3=C.accent, BorderSizePixel=0})
@@ -288,7 +288,7 @@ round(iconTile, 10)
 local icon = make("ImageLabel", iconTile, {BackgroundTransparency=1, Size=UDim2.fromScale(1, 1), Image="rbxthumb://type=GameIcon&id=" .. tostring(game.GameId or game.PlaceId) .. "&w=150&h=150", ScaleType=Enum.ScaleType.Crop})
 round(icon, 10)
 text(header, "ZENITH", UDim2.fromOffset(54, 6), UDim2.new(1, -62, 0, 19), 16).Font = Enum.Font.BuilderSansBold
-local versionTag=text(header,"V35",UDim2.fromOffset(54,27),UDim2.fromOffset(32,14),10)
+local versionTag=text(header,"V36",UDim2.fromOffset(54,27),UDim2.fromOffset(32,14),10)
 versionTag.TextXAlignment=Enum.TextXAlignment.Center versionTag.BackgroundTransparency=.08 round(versionTag,4)
 skin(versionTag,"BackgroundColor3","selected") skin(versionTag,"TextColor3","accent")
 do
@@ -2655,7 +2655,7 @@ do
         if state~=Enum.TeleportState.Started and state~=Enum.TeleportState.InProgress then return end
         local queue=queue_on_teleport or queueonteleport or (type(syn)=="table" and syn.queue_on_teleport)
         if type(queue)~="function" then show("Auto execute unavailable: no teleport queue API.") return end
-        local success=pcall(queue,"if not game:IsLoaded() then game.Loaded:Wait() end; loadstring(game:HttpGet('https://raw.githubusercontent.com/aquapy1075-blip/animecardclashscript/main/SkillTreeUI.lua?v=35'))()")
+        local success=pcall(queue,"if not game:IsLoaded() then game.Loaded:Wait() end; loadstring(game:HttpGet('https://raw.githubusercontent.com/aquapy1075-blip/animecardclashscript/main/SkillTreeUI.lua?v=36'))()")
         queued=success show(success and "Script queued for the next server. Save Config to restore preferences." or "Teleport queue failed.")
     end) end
     if teleports and teleports.TeleportInitFailed then connections[#connections+1]=teleports.TeleportInitFailed:Connect(function(who,_,message)
@@ -3556,6 +3556,11 @@ do
     local ok,data=pcall(function() return require(RS:FindFirstChild("RaidData")) end)
     data=ok and type(data)=="table" and data or {Raids={}}
     local party,finished,walking=nil,false,false
+    local dashForce=nil
+    local lastDash,lastJump=-math.huge,-math.huge
+    local function stopDash()
+        if dashForce then dashForce:Destroy() dashForce=nil end
+    end
     local raidStartedAt=nil
     local history={} -- session-only, capped at five; never restore stale run cache
     local cleared={}
@@ -3575,7 +3580,7 @@ do
     local diffRow=panelRow(raidPane,44)
     text(diffRow,"Difficulty",UDim2.fromOffset(10,0),UDim2.new(1,-190,1,0),13)
     local diffButton=button(diffRow,"Normal",UDim2.new(1,-174,0,6),UDim2.fromOffset(164,32)) diffButton.Name="AutoRaidDifficulty" dropdownChevron(diffButton)
-    local statusLabel=text(panelRow(raidPane,64),"Off. Walks into each NPC's range, waits 1s, then moves on.",UDim2.fromOffset(10,0),UDim2.new(1,-20,1,0),12) statusLabel.Name="AutoRaidStatus"
+    local statusLabel=text(panelRow(raidPane,64),"Off. Dash + jump to NPCs, wait 1s, then move on.",UDim2.fromOffset(10,0),UDim2.new(1,-20,1,0),12) statusLabel.Name="AutoRaidStatus"
     local runClock=text(panelRow(raidPane,40),"Run time: waiting for raid start",UDim2.fromOffset(10,0),UDim2.new(1,-20,1,0),12)
     runClock.Name="RaidRunTime"
     panelLabel(raidPane,"LAST 5 RAID RUNS")
@@ -3612,6 +3617,7 @@ do
         manager.refreshAutoRaid()
     end
     local function stopMoving()
+        stopDash()
         generation=generation+1
         local char=player.Character local humanoid=char and char:FindFirstChildOfClass("Humanoid") local root=char and char:FindFirstChild("HumanoidRootPart")
         if walking and humanoid and root then humanoid:MoveTo(root.Position) end
@@ -3682,8 +3688,8 @@ do
         task.spawn(function()
             local ok,err=pcall(function()
                 local destination=target.part.Position
-                statusLabel.Text="Walking to "..target.model.Name
-                local path=game:GetService("PathfindingService"):CreatePath({AgentRadius=2,AgentHeight=5,AgentCanJump=true,WaypointSpacing=5})
+                statusLabel.Text="Dash + walk to "..target.model.Name
+                local path=game:GetService("PathfindingService"):CreatePath({AgentRadius=2,AgentHeight=5,AgentCanJump=true,WaypointSpacing=20})
                 path:ComputeAsync(root.Position,destination)
                 local points=path.Status==Enum.PathStatus.Success and path:GetWaypoints() or {{Position=destination}}
                 local arrived=false local began=os.clock()
@@ -3693,11 +3699,49 @@ do
                     if waypoint.Action==Enum.PathWaypointAction.Jump then humanoid.Jump=true end
                     humanoid:MoveTo(waypoint.Position)
                     local deadline=os.clock()+6
+                    local previousPosition=root.Position
+                    local lastProgress=os.clock()
                     repeat
-                        task.wait(.1)
+                        task.wait(.05)
                         if not valid(token,char) or not target.model.Parent then return end
                         if (root.Position-destination).Magnitude<=math.min(12,target.range-2) then arrived=true break end
+                        local now=os.clock()
+                        if (root.Position-previousPosition).Magnitude>1 then previousPosition=root.Position lastProgress=now end
+                        local delta=waypoint.Position-root.Position
+                        local flat=Vector3.new(delta.X,0,delta.Z)
+                        -- Match the game's dash speed; shorten bursts near turns/NPCs.
+                        if flat.Magnitude>12 and math.abs(delta.Y)<5 and now-lastDash>=1.1 and not dashForce then
+                            local params=RaycastParams.new()
+                            params.FilterType=Enum.RaycastFilterType.Exclude
+                            params.FilterDescendantsInstances={char}
+                            params.RespectCanCollide=true
+                            local direction=flat.Unit
+                            local distance=math.min(25,flat.Magnitude-6,math.max(0,(root.Position-destination).Magnitude-12))
+                            local side=Vector3.new(-direction.Z,0,direction.X)*2
+                            local clear=distance>6
+                            for _,offset in ipairs({Vector3.new(0,0,0),side,-side}) do
+                                if workspace:Raycast(root.Position+offset,direction*(distance+4),params) then clear=false break end
+                            end
+                            if clear then
+                                lastDash=now
+                                if humanoid.FloorMaterial~=Enum.Material.Air and now-lastJump>=1.1 then humanoid.Jump=true lastJump=now end
+                                local force=Instance.new("BodyVelocity")
+                                force.Name="RaidDash"
+                                force.Velocity=direction*100
+                                force.MaxForce=Vector3.new(100000,0,100000)
+                                force.P=100000
+                                force.Parent=root dashForce=force
+                                task.delay(distance/100,function()
+                                    force:Destroy()
+                                    if dashForce==force then dashForce=nil end
+                                end)
+                            end
+                        end
+                        if now-lastProgress>.7 and now-lastJump>=1.1 and humanoid.FloorMaterial~=Enum.Material.Air then
+                            humanoid.Jump=true lastJump=now
+                        end
                     until (root.Position-waypoint.Position).Magnitude<4 or os.clock()>deadline or os.clock()-began>60
+                    stopDash()
                     if arrived or os.clock()>deadline or os.clock()-began>60 then break end
                 end
                 if not arrived and target.part.Parent then arrived=(root.Position-target.part.Position).Magnitude<=target.range-2 end
@@ -3710,6 +3754,7 @@ do
                     task.wait(1)
                 else statusLabel.Text="Path blocked near "..target.model.Name.."; trying another NPC." end
             end)
+            stopDash()
             walking=false
             if not ok then statusLabel.Text="Raid movement error: "..tostring(err) end
         end)
