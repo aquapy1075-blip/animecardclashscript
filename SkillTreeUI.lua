@@ -30,7 +30,7 @@ if type(gethui)=="function" then
     if ok and typeof(host)=="Instance" then uiHost=host end
 end
 local old=uiHost:FindFirstChild("SkillTreeBuildUI") or (uiHost~=playerGui and playerGui:FindFirstChild("SkillTreeBuildUI"))
-if old and old:GetAttribute("BuildVersion") == 39 then
+if old and old:GetAttribute("BuildVersion") == 40 then
     old.Enabled = true
     old.DisplayOrder=2147483647
     local window = old:FindFirstChild("Window")
@@ -272,7 +272,7 @@ local window = make("Frame", gui, {
     Position = UDim2.fromScale(0.5, 0.5), AnchorPoint = Vector2.new(0.5, 0.5),
     BackgroundColor3 = C.bg, BorderSizePixel = 0,
 })
-gui:SetAttribute("BuildVersion", 39)
+gui:SetAttribute("BuildVersion", 40)
 round(window, 18)
 make("UIStroke", window, {Thickness=1, Transparency=0.38, Color=C.accent})
 make("Frame", window, {Name="AccentLine", Position=UDim2.fromOffset(18, 0), Size=UDim2.new(1, -36, 0, 2), BackgroundColor3=C.accent, BorderSizePixel=0})
@@ -288,7 +288,7 @@ round(iconTile, 10)
 local icon = make("ImageLabel", iconTile, {BackgroundTransparency=1, Size=UDim2.fromScale(1, 1), Image="rbxthumb://type=GameIcon&id=" .. tostring(game.GameId or game.PlaceId) .. "&w=150&h=150", ScaleType=Enum.ScaleType.Crop})
 round(icon, 10)
 text(header, "ZENITH", UDim2.fromOffset(54, 6), UDim2.new(1, -62, 0, 19), 16).Font = Enum.Font.BuilderSansBold
-local versionTag=text(header,"V39",UDim2.fromOffset(54,27),UDim2.fromOffset(32,14),10)
+local versionTag=text(header,"V40",UDim2.fromOffset(54,27),UDim2.fromOffset(32,14),10)
 versionTag.TextXAlignment=Enum.TextXAlignment.Center versionTag.BackgroundTransparency=.08 round(versionTag,4)
 skin(versionTag,"BackgroundColor3","selected") skin(versionTag,"TextColor3","accent")
 do
@@ -2655,7 +2655,7 @@ do
         if state~=Enum.TeleportState.Started and state~=Enum.TeleportState.InProgress then return end
         local queue=queue_on_teleport or queueonteleport or (type(syn)=="table" and syn.queue_on_teleport)
         if type(queue)~="function" then show("Auto execute unavailable: no teleport queue API.") return end
-        local success=pcall(queue,"if not game:IsLoaded() then game.Loaded:Wait() end; loadstring(game:HttpGet('https://raw.githubusercontent.com/aquapy1075-blip/animecardclashscript/main/SkillTreeUI.lua?v=39'))()")
+        local success=pcall(queue,"if not game:IsLoaded() then game.Loaded:Wait() end; loadstring(game:HttpGet('https://raw.githubusercontent.com/aquapy1075-blip/animecardclashscript/main/SkillTreeUI.lua?v=40'))()")
         queued=success show(success and "Script queued for the next server. Save Config to restore preferences." or "Teleport queue failed.")
     end) end
     if teleports and teleports.TeleportInitFailed then connections[#connections+1]=teleports.TeleportInitFailed:Connect(function(who,_,message)
@@ -3805,19 +3805,44 @@ do
                         if not active() or reached() then break end
                         -- Path waypoint 1 is usually under the feet, not at root height.
                         if not nearWaypoint(waypoint.Position) then
-                            if waypoint.Action==Enum.PathWaypointAction.Jump then jumpNow() end
+                            local waypointStart=root.Position
+                            local segment=waypoint.Position-waypointStart
+                            local segmentFlat=Vector3.new(segment.X,0,segment.Z)
+                            local waypointJumped=false
+                            if waypoint.Action==Enum.PathWaypointAction.Jump then waypointJumped=jumpNow() end
+                            local function passedWaypoint()
+                                local remaining=flatDistance(root.Position,waypoint.Position)
+                                if remaining<4 then return true end
+                                if segmentFlat.Magnitude<1 then return false end
+                                local direction=segmentFlat.Unit
+                                local offset=root.Position-waypointStart
+                                local along=offset.X*direction.X+offset.Z*direction.Z
+                                local across=math.abs(offset.X*direction.Z-offset.Z*direction.X)
+                                return along>=segmentFlat.Magnitude-2 and across<6
+                            end
                             local previousPosition=root.Position
+                            local bestRemaining=flatDistance(root.Position,waypoint.Position)
                             local lastProgress=os.clock()
                             local deadline=os.clock()+8
                             local lastMove=-math.huge
                             repeat
                                 if not active() or reached() then break end
                                 local now=os.clock()
+                                -- Do not steer back toward a landing point already crossed in the air.
+                                if passedWaypoint() then
+                                    stopDash()
+                                    humanoid:MoveTo(root.Position)
+                                    break
+                                end
                                 if now-lastMove>=.25 then humanoid:MoveTo(waypoint.Position) lastMove=now end
-                                if flatDistance(root.Position,previousPosition)>1 then previousPosition=root.Position lastProgress=now end
+                                local remaining=flatDistance(root.Position,waypoint.Position)
+                                if remaining<bestRemaining-1 then bestRemaining=remaining lastProgress=now end
                                 if nearWaypoint(waypoint.Position) then break end
                                 local travel=flatDistance(root.Position,waypoint.Position)
-                                if hopTarget(waypoint.Position) or now-lastProgress>.65 or ((root.Position-destination).Magnitude>arrivalRange+8 and now-lastJump>=1.4) then jumpNow() end
+                                local levelTravel=math.abs(root.Position.Y-waypoint.Position.Y)<4 and travel>12
+                                if not waypointJumped and (hopTarget(waypoint.Position) or now-lastProgress>.65 or (levelTravel and now-lastJump>=1.4)) then
+                                    waypointJumped=jumpNow() or waypointJumped
+                                end
                                 if now-lastProgress>1.5 or now>deadline then break end
                         local delta=waypoint.Position-root.Position
                         local flat=Vector3.new(delta.X,0,delta.Z)
@@ -3856,6 +3881,11 @@ do
                                 task.wait(.05)
                             until nearWaypoint(waypoint.Position)
                             stopDash()
+                            if passedWaypoint() and humanoid.FloorMaterial==Enum.Material.Air then
+                                humanoid:MoveTo(root.Position)
+                                local landingDeadline=os.clock()+2.5
+                                while active() and humanoid.FloorMaterial==Enum.Material.Air and os.clock()<landingDeadline do task.wait(.05) end
+                            end
                             if os.clock()-lastProgress>1.5 or os.clock()>deadline then break end
                         end
                     end
