@@ -30,7 +30,7 @@ if type(gethui)=="function" then
     if ok and typeof(host)=="Instance" then uiHost=host end
 end
 local old=uiHost:FindFirstChild("SkillTreeBuildUI") or (uiHost~=playerGui and playerGui:FindFirstChild("SkillTreeBuildUI"))
-if old and old:GetAttribute("BuildVersion") == 34 then
+if old and old:GetAttribute("BuildVersion") == 35 then
     old.Enabled = true
     old.DisplayOrder=2147483647
     local window = old:FindFirstChild("Window")
@@ -272,7 +272,7 @@ local window = make("Frame", gui, {
     Position = UDim2.fromScale(0.5, 0.5), AnchorPoint = Vector2.new(0.5, 0.5),
     BackgroundColor3 = C.bg, BorderSizePixel = 0,
 })
-gui:SetAttribute("BuildVersion", 34)
+gui:SetAttribute("BuildVersion", 35)
 round(window, 18)
 make("UIStroke", window, {Thickness=1, Transparency=0.38, Color=C.accent})
 make("Frame", window, {Name="AccentLine", Position=UDim2.fromOffset(18, 0), Size=UDim2.new(1, -36, 0, 2), BackgroundColor3=C.accent, BorderSizePixel=0})
@@ -288,7 +288,7 @@ round(iconTile, 10)
 local icon = make("ImageLabel", iconTile, {BackgroundTransparency=1, Size=UDim2.fromScale(1, 1), Image="rbxthumb://type=GameIcon&id=" .. tostring(game.GameId or game.PlaceId) .. "&w=150&h=150", ScaleType=Enum.ScaleType.Crop})
 round(icon, 10)
 text(header, "ZENITH", UDim2.fromOffset(54, 6), UDim2.new(1, -62, 0, 19), 16).Font = Enum.Font.BuilderSansBold
-local versionTag=text(header,"V34",UDim2.fromOffset(54,27),UDim2.fromOffset(32,14),10)
+local versionTag=text(header,"V35",UDim2.fromOffset(54,27),UDim2.fromOffset(32,14),10)
 versionTag.TextXAlignment=Enum.TextXAlignment.Center versionTag.BackgroundTransparency=.08 round(versionTag,4)
 skin(versionTag,"BackgroundColor3","selected") skin(versionTag,"TextColor3","accent")
 do
@@ -2655,7 +2655,7 @@ do
         if state~=Enum.TeleportState.Started and state~=Enum.TeleportState.InProgress then return end
         local queue=queue_on_teleport or queueonteleport or (type(syn)=="table" and syn.queue_on_teleport)
         if type(queue)~="function" then show("Auto execute unavailable: no teleport queue API.") return end
-        local success=pcall(queue,"if not game:IsLoaded() then game.Loaded:Wait() end; loadstring(game:HttpGet('https://raw.githubusercontent.com/aquapy1075-blip/animecardclashscript/main/SkillTreeUI.lua?v=34'))()")
+        local success=pcall(queue,"if not game:IsLoaded() then game.Loaded:Wait() end; loadstring(game:HttpGet('https://raw.githubusercontent.com/aquapy1075-blip/animecardclashscript/main/SkillTreeUI.lua?v=35'))()")
         queued=success show(success and "Script queued for the next server. Save Config to restore preferences." or "Teleport queue failed.")
     end) end
     if teleports and teleports.TeleportInitFailed then connections[#connections+1]=teleports.TeleportInitFailed:Connect(function(who,_,message)
@@ -3349,6 +3349,52 @@ do
     manager.refreshWeatherPotion()
     if type(task.delay)=="function" then task.delay(.5,pulse) end
     gui.Destroying:Connect(function() stopped=true for _,connection in ipairs(connections) do connection:Disconnect() end end)
+end
+
+
+do
+    local remote=RS:FindFirstChild("TowerDialog")
+    local update=RS:FindFirstChild("TowerBattle")
+    local observedMode,observedFloor,observedRunning=nil,nil,false
+    local heading=panelLabel(infinitePane,"TOWER CONTROLS") heading.LayoutOrder=-100
+    local statusLabel=text(panelRow(infinitePane,44),"Waiting for tower state.",UDim2.fromOffset(10,0),UDim2.new(1,-20,1,0),12)
+    statusLabel.Name="TowerControlStatus" statusLabel.Parent.LayoutOrder=-97
+    local function command(action,mode)
+        if not remote or not remote:IsA("RemoteEvent") then statusLabel.Text="TowerDialog unavailable." return end
+        if action=="pause" and (observedMode~=mode or not observedRunning) then
+            statusLabel.Text="No active "..mode.." run confirmed. Waiting for its tower update."
+            return
+        end
+        local ok,err=pcall(function()
+            if action=="start" then remote:FireServer("start",mode)
+            else remote:FireServer("pause") end
+        end)
+        statusLabel.Text=ok and (action=="start" and "Start / resume requested: " or "Pause requested: ")..mode or "Request failed: "..tostring(err)
+    end
+    for index,mode in ipairs({"Infinite","Ascension"}) do
+        local selectedMode=mode
+        local row=panelRow(infinitePane,44) row.LayoutOrder=-100+index
+        local startButton=button(row,"Start "..mode,UDim2.fromOffset(6,6),UDim2.new(.5,-9,0,32))
+        local pauseButton=button(row,"Pause "..mode,UDim2.new(.5,3,0,6),UDim2.new(.5,-9,0,32))
+        startButton.Name="Start"..mode.."Button" pauseButton.Name="Pause"..mode.."Button"
+        startButton.Activated:Connect(function() command("start",selectedMode) end)
+        pauseButton.Activated:Connect(function() command("pause",selectedMode) end)
+    end
+    local connection
+    if update and update:IsA("RemoteEvent") then
+        connection=update.OnClientEvent:Connect(function(packet)
+            if not alive or type(packet)~="table" or packet.BT or packet.Trial or packet.FightNum then return end
+            local mode=packet.Mode or observedMode or "Infinite"
+            if mode~="Infinite" and mode~="Ascension" then return end
+            observedMode=mode
+            if type(packet.Floor)=="number" then observedFloor=packet.Floor end
+            local phase=packet.Phase
+            if phase=="lost" or phase=="giveup" or phase=="paused" or phase=="fled" or phase=="ended" then observedRunning=false
+            elseif type(packet.Floor)=="number" then observedRunning=true end
+            statusLabel.Text=mode.." | Floor "..tostring(observedFloor or "?").." | "..tostring(phase or (observedRunning and "Running" or "Waiting"))
+        end)
+    end
+    gui.Destroying:Connect(function() if connection then connection:Disconnect() end end)
 end
 
 do
