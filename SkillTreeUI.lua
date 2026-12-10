@@ -30,7 +30,7 @@ if type(gethui)=="function" then
     if ok and typeof(host)=="Instance" then uiHost=host end
 end
 local old=uiHost:FindFirstChild("SkillTreeBuildUI") or (uiHost~=playerGui and playerGui:FindFirstChild("SkillTreeBuildUI"))
-if old and old:GetAttribute("BuildVersion") == 38 then
+if old and old:GetAttribute("BuildVersion") == 39 then
     old.Enabled = true
     old.DisplayOrder=2147483647
     local window = old:FindFirstChild("Window")
@@ -272,7 +272,7 @@ local window = make("Frame", gui, {
     Position = UDim2.fromScale(0.5, 0.5), AnchorPoint = Vector2.new(0.5, 0.5),
     BackgroundColor3 = C.bg, BorderSizePixel = 0,
 })
-gui:SetAttribute("BuildVersion", 38)
+gui:SetAttribute("BuildVersion", 39)
 round(window, 18)
 make("UIStroke", window, {Thickness=1, Transparency=0.38, Color=C.accent})
 make("Frame", window, {Name="AccentLine", Position=UDim2.fromOffset(18, 0), Size=UDim2.new(1, -36, 0, 2), BackgroundColor3=C.accent, BorderSizePixel=0})
@@ -288,7 +288,7 @@ round(iconTile, 10)
 local icon = make("ImageLabel", iconTile, {BackgroundTransparency=1, Size=UDim2.fromScale(1, 1), Image="rbxthumb://type=GameIcon&id=" .. tostring(game.GameId or game.PlaceId) .. "&w=150&h=150", ScaleType=Enum.ScaleType.Crop})
 round(icon, 10)
 text(header, "ZENITH", UDim2.fromOffset(54, 6), UDim2.new(1, -62, 0, 19), 16).Font = Enum.Font.BuilderSansBold
-local versionTag=text(header,"V38",UDim2.fromOffset(54,27),UDim2.fromOffset(32,14),10)
+local versionTag=text(header,"V39",UDim2.fromOffset(54,27),UDim2.fromOffset(32,14),10)
 versionTag.TextXAlignment=Enum.TextXAlignment.Center versionTag.BackgroundTransparency=.08 round(versionTag,4)
 skin(versionTag,"BackgroundColor3","selected") skin(versionTag,"TextColor3","accent")
 do
@@ -2655,7 +2655,7 @@ do
         if state~=Enum.TeleportState.Started and state~=Enum.TeleportState.InProgress then return end
         local queue=queue_on_teleport or queueonteleport or (type(syn)=="table" and syn.queue_on_teleport)
         if type(queue)~="function" then show("Auto execute unavailable: no teleport queue API.") return end
-        local success=pcall(queue,"if not game:IsLoaded() then game.Loaded:Wait() end; loadstring(game:HttpGet('https://raw.githubusercontent.com/aquapy1075-blip/animecardclashscript/main/SkillTreeUI.lua?v=38'))()")
+        local success=pcall(queue,"if not game:IsLoaded() then game.Loaded:Wait() end; loadstring(game:HttpGet('https://raw.githubusercontent.com/aquapy1075-blip/animecardclashscript/main/SkillTreeUI.lua?v=39'))()")
         queued=success show(success and "Script queued for the next server. Save Config to restore preferences." or "Teleport queue failed.")
     end) end
     if teleports and teleports.TeleportInitFailed then connections[#connections+1]=teleports.TeleportInitFailed:Connect(function(who,_,message)
@@ -3728,7 +3728,9 @@ do
                 local function jumpNow()
                     local now=os.clock()
                     if humanoid.FloorMaterial~=Enum.Material.Air and now-lastJump>=1.1 then
-                        stopDash() humanoid.Jump=true lastJump=now
+                        humanoid.Jump=true
+                        humanoid:ChangeState(Enum.HumanoidStateType.Jumping)
+                        lastJump=now
                         return true
                     end
                     return false
@@ -3815,12 +3817,12 @@ do
                                 if flatDistance(root.Position,previousPosition)>1 then previousPosition=root.Position lastProgress=now end
                                 if nearWaypoint(waypoint.Position) then break end
                                 local travel=flatDistance(root.Position,waypoint.Position)
-                                if hopTarget(waypoint.Position) or now-lastProgress>.65 or (travel>10 and now-lastJump>=1.4) then jumpNow() end
+                                if hopTarget(waypoint.Position) or now-lastProgress>.65 or ((root.Position-destination).Magnitude>arrivalRange+8 and now-lastJump>=1.4) then jumpNow() end
                                 if now-lastProgress>1.5 or now>deadline then break end
                         local delta=waypoint.Position-root.Position
                         local flat=Vector3.new(delta.X,0,delta.Z)
                         -- Match the game's dash speed; shorten bursts near turns/NPCs.
-                        if params and flat.Magnitude>7 and delta.Y<5 and delta.Y> -18 and now-lastJump>=.15 and now-lastDash>=1.1 and not dashForce then
+                        if params and flat.Magnitude>7 and delta.Y<5 and delta.Y> -18 and now-lastDash>=1.1 and not dashForce then
                             local params=RaycastParams.new()
                             params.FilterType=Enum.RaycastFilterType.Exclude
                             params.FilterDescendantsInstances={char}
@@ -3834,12 +3836,10 @@ do
                             end
                             -- Airborne dash needs foot clearance and a nearby landing, not a flat navmesh.
                             local feet=(humanoid.HipHeight or 2)+(root.Size and root.Size.Y/2 or 1)
-                            if workspace:Raycast(root.Position-Vector3.new(0,feet-.5,0),direction*(distance+2),params) then clear=false end
+                            if humanoid.FloorMaterial==Enum.Material.Air and workspace:Raycast(root.Position-Vector3.new(0,feet-.5,0),direction*(distance+2),params) then clear=false end
                             local landing=workspace:Raycast(root.Position+direction*(distance+2)+Vector3.new(0,3,0),Vector3.new(0,-24,0),params)
                             if clear and landing and landing.Normal.Y>=.55 then
                                 lastDash=now
-                                if humanoid.FloorMaterial~=Enum.Material.Air then jumpNow() end
-                                if humanoid.FloorMaterial==Enum.Material.Air then
                                 local force=Instance.new("BodyVelocity")
                                 force.Name="RaidDash"
                                 force.Velocity=direction*100
@@ -3850,7 +3850,6 @@ do
                                     force:Destroy()
                                     if dashForce==force then dashForce=nil end
                                 end)
-                                else lastDash=-math.huge end
                             end
                         end
 
