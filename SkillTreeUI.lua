@@ -30,7 +30,7 @@ if type(gethui)=="function" then
     if ok and typeof(host)=="Instance" then uiHost=host end
 end
 local old=uiHost:FindFirstChild("SkillTreeBuildUI") or (uiHost~=playerGui and playerGui:FindFirstChild("SkillTreeBuildUI"))
-if old and old:GetAttribute("BuildVersion") == 33 then
+if old and old:GetAttribute("BuildVersion") == 34 then
     old.Enabled = true
     old.DisplayOrder=2147483647
     local window = old:FindFirstChild("Window")
@@ -202,7 +202,7 @@ local function vortexIcon(parent,kind,size,role)
         Config={{3,6,10,6,12,9,21,9,21,21,3,21,3,6},{3,12,21,12}},
         Settings={{9,3,15,3,21,9,21,15,15,21,9,21,3,15,3,9,9,3},{12,8,16,12,12,16,8,12,12,8}},
     }
-    paths["Skill Tree"]=paths.EX paths.Misc=paths.Hunt
+    paths["Skill Tree"]=paths.EX paths.Misc=paths.Hunt paths.Raid=paths.Boss paths.Weather=paths.EX paths.Infinite=paths["Divinity Tower"]
     for _,path in ipairs(paths[kind]or paths.Config)do
         for index=1,#path-2,2 do
             local x1,y1,x2,y2=path[index],path[index+1],path[index+2],path[index+3]
@@ -272,7 +272,7 @@ local window = make("Frame", gui, {
     Position = UDim2.fromScale(0.5, 0.5), AnchorPoint = Vector2.new(0.5, 0.5),
     BackgroundColor3 = C.bg, BorderSizePixel = 0,
 })
-gui:SetAttribute("BuildVersion", 33)
+gui:SetAttribute("BuildVersion", 34)
 round(window, 18)
 make("UIStroke", window, {Thickness=1, Transparency=0.38, Color=C.accent})
 make("Frame", window, {Name="AccentLine", Position=UDim2.fromOffset(18, 0), Size=UDim2.new(1, -36, 0, 2), BackgroundColor3=C.accent, BorderSizePixel=0})
@@ -288,7 +288,7 @@ round(iconTile, 10)
 local icon = make("ImageLabel", iconTile, {BackgroundTransparency=1, Size=UDim2.fromScale(1, 1), Image="rbxthumb://type=GameIcon&id=" .. tostring(game.GameId or game.PlaceId) .. "&w=150&h=150", ScaleType=Enum.ScaleType.Crop})
 round(icon, 10)
 text(header, "ZENITH", UDim2.fromOffset(54, 6), UDim2.new(1, -62, 0, 19), 16).Font = Enum.Font.BuilderSansBold
-local versionTag=text(header,"V33",UDim2.fromOffset(54,27),UDim2.fromOffset(32,14),10)
+local versionTag=text(header,"V34",UDim2.fromOffset(54,27),UDim2.fromOffset(32,14),10)
 versionTag.TextXAlignment=Enum.TextXAlignment.Center versionTag.BackgroundTransparency=.08 round(versionTag,4)
 skin(versionTag,"BackgroundColor3","selected") skin(versionTag,"TextColor3","accent")
 do
@@ -404,6 +404,9 @@ local function listHost(page)
     make("UIListLayout", host, {Padding=UDim.new(0, 5), SortOrder=Enum.SortOrder.LayoutOrder})
     return host
 end
+local raidPane=scrollPage("Raid")
+local weatherPane=scrollPage("Weather")
+local infinitePane=scrollPage("Infinite")
 local appearancePane = scrollPage("Appearance")
 
 panelLabel(appearancePane,"SERVER")
@@ -572,26 +575,40 @@ do
     manager.ui.gatewayToggle.Activated:Connect(function() manager.autoGateway=not manager.autoGateway manager.refreshGateway() remember() end)
 end
 actions(gatewayPane,{{"JOIN NOW",function() manager.joinGateway() end}})
-panelLabel(gatewayPane,"WEATHER ALERTS")
+panelLabel(weatherPane,"WEATHER ALERTS")
 do
-    local row=panelRow(gatewayPane,44)
+    local row=panelRow(weatherPane,44)
     text(row,"Weather to notify",UDim2.fromOffset(10,0),UDim2.new(1,-175,1,0),13)
     manager.ui.weatherSelector=button(row,"None",UDim2.new(1,-164,0,6),UDim2.fromOffset(156,32))
     manager.ui.weatherSelector.Name="WeatherSelector"
     manager.ui.weatherSelector.Activated:Connect(function() manager.chooseWeather() end)
 end
-manager.ui.weatherStatus=text(panelRow(gatewayPane,40),"Select weather names to notify when they begin.",UDim2.fromOffset(10,0),UDim2.new(1,-20,1,0),12)
-panelLabel(gatewayPane,"WEBHOOK (GATEWAY + WEATHER)")
+manager.ui.weatherStatus=text(panelRow(weatherPane,40),"Select weather names to notify when they begin.",UDim2.fromOffset(10,0),UDim2.new(1,-20,1,0),12)
+panelLabel(gatewayPane,"GATEWAY WEBHOOK")
 do
     local row=panelRow(gatewayPane,44)
     manager.ui.gatewayWebhook=field(row,"GatewayWebhook","",UDim2.fromOffset(8,6),UDim2.new(1,-16,0,32))
     manager.ui.gatewayWebhook.PlaceholderText="Discord webhook URL (optional)"
     manager.ui.gatewayWebhook.FocusLost:Connect(function()
         manager.gatewayWebhook=manager.ui.gatewayWebhook.Text
+        if manager.ui.weatherWebhook then manager.ui.weatherWebhook.Text=manager.gatewayWebhook end
         remember()
     end)
 end
 panelLabel(gatewayPane,"One alert per gateway/weather spawn. Uses @everyone. URL stays in your local profile.")
+
+panelLabel(weatherPane,"WEATHER WEBHOOK")
+do
+    local row=panelRow(weatherPane,44)
+    manager.ui.weatherWebhook=field(row,"WeatherWebhook","",UDim2.fromOffset(8,6),UDim2.new(1,-16,0,32))
+    manager.ui.weatherWebhook.PlaceholderText="Discord webhook URL (shared with Gateway)"
+    manager.ui.weatherWebhook.FocusLost:Connect(function()
+        manager.gatewayWebhook=manager.ui.weatherWebhook.Text
+        manager.ui.gatewayWebhook.Text=manager.gatewayWebhook
+        if manager.ui.weatherWebhook then manager.ui.weatherWebhook.Text=manager.gatewayWebhook end
+        remember()
+    end)
+end
 
 local eggPane=scrollPage("EasterEggs",miscRoot)
 eggPane.Position=UDim2.fromOffset(0,44) eggPane.Size=UDim2.new(1,0,1,-44)
@@ -2025,6 +2042,9 @@ render = function()
     automationPane.Visible=nav.page=="Misc" and nav.misc=="Automation"
     gatewayPane.Visible=nav.page=="Misc" and nav.misc=="Gateway"
     bossPane.Visible=nav.page=="Auto Boss"
+    raidPane.Visible=nav.page=="Raid"
+    weatherPane.Visible=nav.page=="Weather"
+    infinitePane.Visible=nav.page=="Infinite"
     configPane.Visible=nav.page=="Config"
     appearancePane.Visible=nav.page=="Settings"
     skillRoot.Visible=isSkill
@@ -2121,7 +2141,7 @@ title.Activated:Connect(function()
         nav.page="Skill Tree" nav.skill="Build" nav.core=tonumber(value) selected=nav.core render()
     end,title,"TreeOption_")
 end)
-for index,name in ipairs({"Auto Boss","Skill Tree","Misc","Config","Settings"}) do
+for index,name in ipairs({"Auto Boss","Raid","Weather","Infinite","Skill Tree","Misc","Config","Settings"}) do
     local pageName=name
     local caption=name=="Auto Boss" and "Boss" or name
     local b=button(tabs,"",UDim2.new(),UDim2.fromOffset(#caption*6+48,32))
@@ -2635,7 +2655,7 @@ do
         if state~=Enum.TeleportState.Started and state~=Enum.TeleportState.InProgress then return end
         local queue=queue_on_teleport or queueonteleport or (type(syn)=="table" and syn.queue_on_teleport)
         if type(queue)~="function" then show("Auto execute unavailable: no teleport queue API.") return end
-        local success=pcall(queue,"if not game:IsLoaded() then game.Loaded:Wait() end; loadstring(game:HttpGet('https://raw.githubusercontent.com/aquapy1075-blip/animecardclashscript/main/SkillTreeUI.lua?v=33'))()")
+        local success=pcall(queue,"if not game:IsLoaded() then game.Loaded:Wait() end; loadstring(game:HttpGet('https://raw.githubusercontent.com/aquapy1075-blip/animecardclashscript/main/SkillTreeUI.lua?v=34'))()")
         queued=success show(success and "Script queued for the next server. Save Config to restore preferences." or "Teleport queue failed.")
     end) end
     if teleports and teleports.TeleportInitFailed then connections[#connections+1]=teleports.TeleportInitFailed:Connect(function(who,_,message)
@@ -3180,28 +3200,28 @@ do
         if not ok or type(data)~="table" then return nil end
         return math.max(0,math.floor(tonumber(data["Weather Potion"]) or 0))
     end
-    panelLabel(automationPane,"AUTO WEATHER POTION")
-    local row=panelRow(automationPane,44)
+    panelLabel(weatherPane,"AUTO WEATHER POTION")
+    local row=panelRow(weatherPane,44)
     text(row,"Auto Weather Potion",UDim2.fromOffset(10,0),UDim2.new(1,-130,1,0),13)
     local toggle=button(row,"OFF",UDim2.new(1,-110,0,6),UDim2.fromOffset(100,32)) toggle.Name="AutoWeatherPotionToggle"
-    local countRow=panelRow(automationPane,44)
+    local countRow=panelRow(weatherPane,44)
     text(countRow,"Potions per use",UDim2.fromOffset(10,0),UDim2.new(1,-155,1,0),13)
     local countBox=field(countRow,"WeatherPotionCount","1",UDim2.new(1,-144,0,6),UDim2.fromOffset(134,32))
-    local floorRow=panelRow(automationPane,44)
+    local floorRow=panelRow(weatherPane,44)
     text(floorRow,"Start at Infinite floor",UDim2.fromOffset(10,0),UDim2.new(1,-155,1,0),13)
     local floorBox=field(floorRow,"WeatherPotionFloor","500",UDim2.new(1,-144,0,6),UDim2.fromOffset(134,32))
-    local floorReadout=text(panelRow(automationPane,44),"Infinite floor: Unknown | Waiting for TowerBattle data",UDim2.fromOffset(10,0),UDim2.new(1,-20,1,0),12)
+    local floorReadout=text(panelRow(weatherPane,44),"Infinite floor: Unknown | Waiting for TowerBattle data",UDim2.fromOffset(10,0),UDim2.new(1,-20,1,0),12)
     floorReadout.Name="InfiniteFloorStatus"
     local function refreshFloorReadout()
         floorReadout.Text="Infinite floor: "..(currentFloor and tostring(currentFloor) or "Unknown").." | "..(running and "Running" or "Waiting for live Infinite data")
     end
-    local stopRow=panelRow(automationPane,44)
+    local stopRow=panelRow(weatherPane,44)
     text(stopRow,"Stop on weather",UDim2.fromOffset(10,0),UDim2.new(1,-180,1,0),13)
     local stopButton=button(stopRow,"None",UDim2.new(1,-164,0,6),UDim2.fromOffset(154,32)) stopButton.Name="WeatherPotionStopSelector"
     dropdownChevron(stopButton)
-    local statusLabel=text(panelRow(automationPane,64),"Off. Select stop weather before enabling.",UDim2.fromOffset(10,0),UDim2.new(1,-20,1,0),12)
+    local statusLabel=text(panelRow(weatherPane,64),"Off. Select stop weather before enabling.",UDim2.fromOffset(10,0),UDim2.new(1,-20,1,0),12)
     statusLabel.Name="WeatherPotionStatus"
-    panelLabel(automationPane,"Pauses on selected weather. Resumes when it changes and the floor is ready.")
+    panelLabel(weatherPane,"Pauses on selected weather. Resumes when it changes and the floor is ready.")
     local function validInteger(value,fallback,minimum,maximum)
         local number=tonumber(value)
         if not number or number~=number or number==math.huge or number==-math.huge then return fallback end
@@ -3347,18 +3367,20 @@ do
         if not n or n~=n or n==math.huge or n==-math.huge then return fallback end
         return math.clamp(math.floor(n),minimum,maximum)
     end
-    panelLabel(automationPane,"AUTO END INFINITE")
-    local row=panelRow(automationPane,44)
+    panelLabel(infinitePane,"AUTO END INFINITE")
+    local row=panelRow(infinitePane,44)
     text(row,"Auto End Infinite",UDim2.fromOffset(10,0),UDim2.new(1,-130,1,0),13)
     local toggle=button(row,"OFF",UDim2.new(1,-110,0,6),UDim2.fromOffset(100,32)) toggle.Name="AutoEndInfiniteToggle"
-    local floorRow=panelRow(automationPane,44)
+    local floorRow=panelRow(infinitePane,44)
     text(floorRow,"End at floor",UDim2.fromOffset(10,0),UDim2.new(1,-155,1,0),13)
     local floorBox=field(floorRow,"AutoEndInfiniteFloor","500",UDim2.new(1,-144,0,6),UDim2.fromOffset(134,32))
-    local potionRow=panelRow(automationPane,44)
+    local potionRow=panelRow(infinitePane,44)
     text(potionRow,"Potions before ending",UDim2.fromOffset(10,0),UDim2.new(1,-185,1,0),13)
     local selector=button(potionRow,"None",UDim2.new(1,-164,0,6),UDim2.fromOffset(154,32)) selector.Name="AutoEndPotionSelector" dropdownChevron(selector)
+    local amountHost=listHost(infinitePane)
+    amountHost.Name="AutoEndPotionAmounts"
     local rows={}
-    local statusLabel=text(panelRow(automationPane,64),"Off. Select potions and quantities, or leave None to end directly.",UDim2.fromOffset(10,0),UDim2.new(1,-20,1,0),12)
+    local statusLabel=text(panelRow(infinitePane,64),"Off. Select potions and quantities, or leave None to end directly.",UDim2.fromOffset(10,0),UDim2.new(1,-20,1,0),12)
     statusLabel.Name="AutoEndInfiniteStatus"
     local function potionNames()
         local set={}
@@ -3376,7 +3398,7 @@ do
         for name,amount in pairs(options.potions) do
             count=count+1
             if not rows[name] then
-                local item=panelRow(automationPane,44)
+                local item=panelRow(amountHost,44)
                 text(item,name,UDim2.fromOffset(10,0),UDim2.new(1,-155,1,0),12)
                 local box=field(item,"AutoEndAmount_"..name,tostring(amount),UDim2.new(1,-144,0,6),UDim2.fromOffset(134,32))
                 box.FocusLost:Connect(function()
@@ -3488,6 +3510,8 @@ do
     local ok,data=pcall(function() return require(RS:FindFirstChild("RaidData")) end)
     data=ok and type(data)=="table" and data or {Raids={}}
     local party,finished,walking=nil,false,false
+    local raidStartedAt=nil
+    local history={} -- session-only, capped at five; never restore stale run cache
     local cleared={}
     local stopped=false
     local generation,lastRequest=0,-math.huge
@@ -3495,17 +3519,36 @@ do
     local function raidSpec()
         for _,spec in ipairs(data.Raids or {}) do if spec.Id==manager.autoRaid.raid then return spec end end
     end
-    panelLabel(automationPane,"AUTO RAID")
-    local row=panelRow(automationPane,44)
+    panelLabel(raidPane,"AUTO RAID")
+    local row=panelRow(raidPane,44)
     text(row,"Auto Start / Walk Raid",UDim2.fromOffset(10,0),UDim2.new(1,-130,1,0),13)
     local toggle=button(row,"OFF",UDim2.new(1,-110,0,6),UDim2.fromOffset(100,32)) toggle.Name="AutoRaidToggle"
-    local raidRow=panelRow(automationPane,44)
+    local raidRow=panelRow(raidPane,44)
     text(raidRow,"Raid",UDim2.fromOffset(10,0),UDim2.new(1,-190,1,0),13)
     local raidButton=button(raidRow,"Divine General",UDim2.new(1,-174,0,6),UDim2.fromOffset(164,32)) raidButton.Name="AutoRaidSelector" dropdownChevron(raidButton)
-    local diffRow=panelRow(automationPane,44)
+    local diffRow=panelRow(raidPane,44)
     text(diffRow,"Difficulty",UDim2.fromOffset(10,0),UDim2.new(1,-190,1,0),13)
     local diffButton=button(diffRow,"Normal",UDim2.new(1,-174,0,6),UDim2.fromOffset(164,32)) diffButton.Name="AutoRaidDifficulty" dropdownChevron(diffButton)
-    local statusLabel=text(panelRow(automationPane,64),"Off. Walks into each NPC's range, waits 1s, then moves on.",UDim2.fromOffset(10,0),UDim2.new(1,-20,1,0),12) statusLabel.Name="AutoRaidStatus"
+    local statusLabel=text(panelRow(raidPane,64),"Off. Walks into each NPC's range, waits 1s, then moves on.",UDim2.fromOffset(10,0),UDim2.new(1,-20,1,0),12) statusLabel.Name="AutoRaidStatus"
+    local runClock=text(panelRow(raidPane,40),"Run time: waiting for raid start",UDim2.fromOffset(10,0),UDim2.new(1,-20,1,0),12)
+    runClock.Name="RaidRunTime"
+    panelLabel(raidPane,"LAST 5 RAID RUNS")
+    local historyLabel=text(panelRow(raidPane,130),"No completed runs in this session.",UDim2.fromOffset(10,0),UDim2.new(1,-20,1,0),12)
+    historyLabel.Name="RaidRunHistory"
+    local function duration(seconds)
+        if not seconds then return "Start not tracked" end
+        seconds=math.max(0,math.floor(seconds))
+        return string.format("%02d:%02d",math.floor(seconds/60),seconds%60)
+    end
+    local function recordRun(packet)
+        table.insert(history,1,{seconds=raidStartedAt and os.clock()-raidStartedAt or nil,raid=type(packet)=="table" and packet.Raid or manager.autoRaid.raid,difficulty=type(packet)=="table" and packet.Difficulty or manager.autoRaid.difficulty,won=type(packet)=="table" and packet.Won==true})
+        while #history>5 do table.remove(history) end
+        local lines={}
+        for index,run in ipairs(history) do lines[#lines+1]=index..". "..tostring(run.raid).." / "..tostring(run.difficulty).." | "..duration(run.seconds).." | "..(run.won and "Clear" or "Ended") end
+        historyLabel.Text=table.concat(lines,"\n")
+        runClock.Text="Last run: "..duration(history[1].seconds)
+        raidStartedAt=nil
+    end
     manager.refreshAutoRaid=function()
         local spec=raidSpec()
         toggle.Text=manager.autoRaid.enabled and "ON" or "OFF" toggle:SetAttribute("ToggleState",manager.autoRaid.enabled)
@@ -3555,11 +3598,11 @@ do
                 party=packet
                 if type(party)=="table" and (party.State=="boss" or party.State=="cinematic") then stopMoving() end
                 if type(party)=="table" and party.State=="lobby" then finished=false end
-                if kind=="started" then finished=false cleared={} visited=setmetatable({},{__mode="k"}) generation=generation+1 end
+                if kind=="started" then raidStartedAt=os.clock() finished=false cleared={} visited=setmetatable({},{__mode="k"}) generation=generation+1 end
             elseif kind=="stageCleared" and type(packet)=="table" then cleared[packet.Marker or ""]=true
             elseif kind=="raidView" then party=party or {Raid=manager.autoRaid.raid} party.State="boss" stopMoving()
-            elseif kind=="result" then finished=true stopMoving() lastRequest=os.clock()
-            elseif kind=="closed" then party=nil finished=false stopMoving()
+            elseif kind=="result" then if not finished then recordRun(packet) end finished=true stopMoving() lastRequest=os.clock()
+            elseif kind=="closed" then party=nil finished=false raidStartedAt=nil stopMoving()
             elseif kind=="toast" and manager.autoRaid.enabled then statusLabel.Text=tostring(packet) end
         end)
     end
@@ -3627,13 +3670,14 @@ do
     end
     local function pulse()
         if stopped or not alive then return end
+        if raidStartedAt then runClock.Text="Run time: "..duration(os.clock()-raidStartedAt) end
         if manager.autoRaid.enabled and not walking then
             local spec=raidSpec() local now=os.clock()
             if not spec or not event then statusLabel.Text="Raid data/remotes unavailable."
             elseif finished then
                 if now-lastRequest>4 then event:FireServer("return") lastRequest=now end
             elseif player:GetAttribute("InRaid") then
-                if party and (party.State=="boss" or party.State=="cinematic") then statusLabel.Text="Raid boss / cinematic active. Waiting for the run result."
+                if cleared.Stage3 and manager.autoRaid.raid=="Mahoraga" or party and (party.State=="boss" or party.State=="cinematic") then statusLabel.Text="Holding position after Megumi / raid boss. Waiting for result."
                 elseif player:GetAttribute("InRaid")~=manager.autoRaid.raid then statusLabel.Text="Waiting until you leave the other raid."
                 else
                     local char=player.Character local root=char and char:FindFirstChild("HumanoidRootPart")
