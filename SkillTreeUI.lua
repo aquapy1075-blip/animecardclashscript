@@ -30,7 +30,7 @@ if type(gethui)=="function" then
     if ok and typeof(host)=="Instance" then uiHost=host end
 end
 local old=uiHost:FindFirstChild("SkillTreeBuildUI") or (uiHost~=playerGui and playerGui:FindFirstChild("SkillTreeBuildUI"))
-if old and old:GetAttribute("BuildVersion") == 48 then
+if old and old:GetAttribute("BuildVersion") == 49 then
     old.Enabled = true
     old.DisplayOrder=2147483647
     local window = old:FindFirstChild("Window")
@@ -273,7 +273,7 @@ local window = make("Frame", gui, {
     Position = UDim2.fromScale(0.5, 0.5), AnchorPoint = Vector2.new(0.5, 0.5),
     BackgroundColor3 = C.bg, BorderSizePixel = 0,
 })
-gui:SetAttribute("BuildVersion", 48)
+gui:SetAttribute("BuildVersion", 49)
 round(window, 18)
 make("UIStroke", window, {Thickness=1, Transparency=0.38, Color=C.accent})
 make("Frame", window, {Name="AccentLine", Position=UDim2.fromOffset(18, 0), Size=UDim2.new(1, -36, 0, 2), BackgroundColor3=C.accent, BorderSizePixel=0})
@@ -289,7 +289,7 @@ round(iconTile, 10)
 local icon = make("ImageLabel", iconTile, {BackgroundTransparency=1, Size=UDim2.fromScale(1, 1), Image="rbxthumb://type=GameIcon&id=" .. tostring(game.GameId or game.PlaceId) .. "&w=150&h=150", ScaleType=Enum.ScaleType.Crop})
 round(icon, 10)
 text(header, "ZENITH", UDim2.fromOffset(54, 6), UDim2.new(1, -62, 0, 19), 16).Font = Enum.Font.BuilderSansBold
-local versionTag=text(header,"V48",UDim2.fromOffset(54,27),UDim2.fromOffset(32,14),10)
+local versionTag=text(header,"V49",UDim2.fromOffset(54,27),UDim2.fromOffset(32,14),10)
 versionTag.TextXAlignment=Enum.TextXAlignment.Center versionTag.BackgroundTransparency=.08 round(versionTag,4)
 skin(versionTag,"BackgroundColor3","selected") skin(versionTag,"TextColor3","accent")
 do
@@ -2707,7 +2707,7 @@ do
         if state~=Enum.TeleportState.Started and state~=Enum.TeleportState.InProgress then return end
         local queue=queue_on_teleport or queueonteleport or (type(syn)=="table" and syn.queue_on_teleport)
         if type(queue)~="function" then show("Auto execute unavailable: no teleport queue API.") return end
-        local success=pcall(queue,"if not game:IsLoaded() then game.Loaded:Wait() end; loadstring(game:HttpGet('https://raw.githubusercontent.com/aquapy1075-blip/animecardclashscript/main/SkillTreeUI.lua?v=48'))()")
+        local success=pcall(queue,"if not game:IsLoaded() then game.Loaded:Wait() end; loadstring(game:HttpGet('https://raw.githubusercontent.com/aquapy1075-blip/animecardclashscript/main/SkillTreeUI.lua?v=49'))()")
         queued=success show(success and "Script queued for the next server. Save Config to restore preferences." or "Teleport queue failed.")
     end) end
     if teleports and teleports.TeleportInitFailed then connections[#connections+1]=teleports.TeleportInitFailed:Connect(function(who,_,message)
@@ -3411,13 +3411,15 @@ do
         Infinite={mode="Infinite",id=0,floor=nil,running=false},
         Ascension={mode="Ascension",id=0,floor=nil,running=false},
     }
-    local observedMode,observedFloor,observedRunning=nil,nil,false
+    local observedMode=nil
+    local observedFloor={Infinite=nil,Ascension=nil}
     local heading=panelLabel(infinitePane,"TOWER CONTROLS") heading.LayoutOrder=-100
     local statusLabel=text(panelRow(infinitePane,44),"Waiting for tower state.",UDim2.fromOffset(10,0),UDim2.new(1,-20,1,0),12)
     statusLabel.Name="TowerControlStatus" statusLabel.Parent.LayoutOrder=-97
     local function command(action,mode)
         if not remote or not remote:IsA("RemoteEvent") then statusLabel.Text="TowerDialog unavailable." return end
-        if action=="pause" and (observedMode~=mode or not observedRunning) then
+        local state=manager.towerRuns[mode]
+        if action=="pause" and (not state or not state.running) then
             statusLabel.Text="No active "..mode.." run confirmed. Waiting for its tower update."
             return
         end
@@ -3426,6 +3428,13 @@ do
             else remote:FireServer("pause") end
         end)
         statusLabel.Text=ok and (action=="start" and "Start / resume requested: " or "Pause requested: ")..mode or "Request failed: "..tostring(err)
+    end
+    local function normalizeTowerMode(value)
+        if type(value)~="string" then return nil end
+        local lower=value:lower()
+        if lower:find("ascension",1,true) then return "Ascension" end
+        if lower:find("infinite",1,true) then return "Infinite" end
+        return nil
     end
     for index,mode in ipairs({"Infinite","Ascension"}) do
         local selectedMode=mode
@@ -3440,24 +3449,20 @@ do
     if update and update:IsA("RemoteEvent") then
         connection=update.OnClientEvent:Connect(function(packet)
             if not alive or type(packet)~="table" or packet.BT or packet.Trial or packet.FightNum then return end
-            local mode=packet.Mode or observedMode or "Infinite"
-            if mode~="Infinite" and mode~="Ascension" then return end
+            local mode=normalizeTowerMode(packet.Mode) or normalizeTowerMode(observedMode) or "Infinite"
             observedMode=mode
             local run=manager.towerRuns[mode]
-            if type(packet.Floor)=="number" then observedFloor=packet.Floor end
+            if type(packet.Floor)=="number" then observedFloor[mode]=packet.Floor end
             local phase=type(packet.Phase)=="string" and packet.Phase:lower() or ""
             if phase=="lost" or phase=="giveup" or phase=="paused" or phase=="fled" or phase=="ended" then
-                observedRunning=false
                 if run then run.running=false end
             elseif type(packet.Floor)=="number" then
                 if run and (not run.running or (run.floor and packet.Floor<run.floor)) then run.id=run.id+1 end
                 if run then run.floor=packet.Floor run.running=true end
-                observedRunning=true
             elseif run and (phase=="running" or phase=="resumed") then
                 run.running=true
-                observedRunning=true
             end
-            statusLabel.Text=mode.." | Floor "..tostring(observedFloor or "?").." | "..tostring(phase or (observedRunning and "Running" or "Waiting"))
+            statusLabel.Text=mode.." | Floor "..tostring(observedFloor[mode] or "?").." | "..(phase~="" and phase or ((run and run.running) and "Running" or "Waiting"))
         end)
     end
     gui.Destroying:Connect(function() if connection then connection:Disconnect() end end)
