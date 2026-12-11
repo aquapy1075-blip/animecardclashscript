@@ -30,7 +30,7 @@ if type(gethui)=="function" then
     if ok and typeof(host)=="Instance" then uiHost=host end
 end
 local old=uiHost:FindFirstChild("SkillTreeBuildUI") or (uiHost~=playerGui and playerGui:FindFirstChild("SkillTreeBuildUI"))
-if old and old:GetAttribute("BuildVersion") == 47 then
+if old and old:GetAttribute("BuildVersion") == 48 then
     old.Enabled = true
     old.DisplayOrder=2147483647
     local window = old:FindFirstChild("Window")
@@ -273,7 +273,7 @@ local window = make("Frame", gui, {
     Position = UDim2.fromScale(0.5, 0.5), AnchorPoint = Vector2.new(0.5, 0.5),
     BackgroundColor3 = C.bg, BorderSizePixel = 0,
 })
-gui:SetAttribute("BuildVersion", 47)
+gui:SetAttribute("BuildVersion", 48)
 round(window, 18)
 make("UIStroke", window, {Thickness=1, Transparency=0.38, Color=C.accent})
 make("Frame", window, {Name="AccentLine", Position=UDim2.fromOffset(18, 0), Size=UDim2.new(1, -36, 0, 2), BackgroundColor3=C.accent, BorderSizePixel=0})
@@ -289,7 +289,7 @@ round(iconTile, 10)
 local icon = make("ImageLabel", iconTile, {BackgroundTransparency=1, Size=UDim2.fromScale(1, 1), Image="rbxthumb://type=GameIcon&id=" .. tostring(game.GameId or game.PlaceId) .. "&w=150&h=150", ScaleType=Enum.ScaleType.Crop})
 round(icon, 10)
 text(header, "ZENITH", UDim2.fromOffset(54, 6), UDim2.new(1, -62, 0, 19), 16).Font = Enum.Font.BuilderSansBold
-local versionTag=text(header,"V47",UDim2.fromOffset(54,27),UDim2.fromOffset(32,14),10)
+local versionTag=text(header,"V48",UDim2.fromOffset(54,27),UDim2.fromOffset(32,14),10)
 versionTag.TextXAlignment=Enum.TextXAlignment.Center versionTag.BackgroundTransparency=.08 round(versionTag,4)
 skin(versionTag,"BackgroundColor3","selected") skin(versionTag,"TextColor3","accent")
 do
@@ -2707,7 +2707,7 @@ do
         if state~=Enum.TeleportState.Started and state~=Enum.TeleportState.InProgress then return end
         local queue=queue_on_teleport or queueonteleport or (type(syn)=="table" and syn.queue_on_teleport)
         if type(queue)~="function" then show("Auto execute unavailable: no teleport queue API.") return end
-        local success=pcall(queue,"if not game:IsLoaded() then game.Loaded:Wait() end; loadstring(game:HttpGet('https://raw.githubusercontent.com/aquapy1075-blip/animecardclashscript/main/SkillTreeUI.lua?v=47'))()")
+        local success=pcall(queue,"if not game:IsLoaded() then game.Loaded:Wait() end; loadstring(game:HttpGet('https://raw.githubusercontent.com/aquapy1075-blip/animecardclashscript/main/SkillTreeUI.lua?v=48'))()")
         queued=success show(success and "Script queued for the next server. Save Config to restore preferences." or "Teleport queue failed.")
     end) end
     if teleports and teleports.TeleportInitFailed then connections[#connections+1]=teleports.TeleportInitFailed:Connect(function(who,_,message)
@@ -3581,7 +3581,7 @@ do
 end
 
 do
-    manager.autoEndInfinite={enabled=false,mode="Floor",floor=500,weather={Eclipse=true}}
+    manager.autoEndInfinite={enabled=false,mode="Floor",floor=500,minimumFloor=500,weather={Eclipse=true}}
     local stopped,busyEnd=false,false
     local sentRun={}
     local endConnections={}
@@ -3612,7 +3612,7 @@ do
         local options=manager.autoEndInfinite
         toggle.Text=options.enabled and "ON" or "OFF" toggle:SetAttribute("ToggleState",options.enabled)
         toggle.BackgroundColor3=options.enabled and C.selected or C.field
-        floorBox.Text=tostring(options.floor)
+        floorBox.Text=tostring(options.mode=="Weather" and options.minimumFloor or options.floor)
         options.mode=options.mode=="Weather" and "Weather" or "Floor"
         modeButton.Text=options.mode
         floorLabel.Text=options.mode=="Weather" and "Minimum floor" or "End at floor"
@@ -3628,7 +3628,7 @@ do
         local options=manager.autoEndInfinite
         local weather={}
         for name,enabled in pairs(options.weather) do if enabled then weather[name]=true end end
-        return {enabled=options.enabled,mode=options.mode,floor=options.floor,weather=weather}
+        return {enabled=options.enabled,mode=options.mode,floor=options.floor,minimumFloor=options.minimumFloor,weather=weather}
     end
     function manager.restoreAutoEndInfinite(raw)
         raw=type(raw)=="table" and raw or {}
@@ -3643,12 +3643,17 @@ do
             end
         end
         if raw.weather==nil and validWeather.Eclipse then weather.Eclipse=true end
-        manager.autoEndInfinite={enabled=raw.enabled==true,mode=raw.mode=="Weather" and "Weather" or "Floor",floor=integer(raw.floor,500,1,1000000),weather=weather}
+        local legacyFloor=integer(raw.floor,500,1,1000000)
+        manager.autoEndInfinite={enabled=raw.enabled==true,mode=raw.mode=="Weather" and "Weather" or "Floor",floor=legacyFloor,minimumFloor=integer(raw.minimumFloor,legacyFloor,1,1000000),weather=weather}
         manager.refreshAutoEndInfinite()
     end
     toggle.Activated:Connect(function() manager.autoEndInfinite.enabled=not manager.autoEndInfinite.enabled manager.refreshAutoEndInfinite() remember() end)
     floorBox.FocusLost:Connect(function()
-        if not busyEnd then manager.autoEndInfinite.floor=integer(floorBox.Text,manager.autoEndInfinite.floor,1,1000000) end
+        if not busyEnd then
+            local options=manager.autoEndInfinite
+            if options.mode=="Weather" then options.minimumFloor=integer(floorBox.Text,options.minimumFloor,1,1000000)
+            else options.floor=integer(floorBox.Text,options.floor,1,1000000) end
+        end
         manager.refreshAutoEndInfinite() remember()
     end)
     modeButton.Activated:Connect(function()
@@ -3699,7 +3704,8 @@ do
                 if state and state.running and type(state.floor)=="number" then
                     activeCount=activeCount+1
                     local run={id=state.id,mode=mode,floor=state.floor}
-                    if state.floor>=options.floor
+                    local threshold=options.mode=="Weather" and options.minimumFloor or options.floor
+                    if state.floor>=threshold
                         and sentRun[mode]~=state.id
                         and (options.mode~="Weather" or (currentWeather and options.weather[currentWeather]==true))
                         and not (mode=="Infinite" and manager.weatherPotionPending) then
@@ -3718,7 +3724,8 @@ do
                     local first
                     for _,mode in ipairs({"Infinite","Ascension"}) do
                         local state=manager.towerRuns and manager.towerRuns[mode]
-                        if state and state.running and type(state.floor)=="number" and state.floor<options.floor then first=mode.." floor "..state.floor.." / "..(options.mode=="Weather" and "minimum " or "target ")..options.floor.."." break end
+                        local threshold=options.mode=="Weather" and options.minimumFloor or options.floor
+                        if state and state.running and type(state.floor)=="number" and state.floor<threshold then first=mode.." floor "..state.floor.." / "..(options.mode=="Weather" and "minimum " or "target ")..threshold.."." break end
                     end
                     statusLabel.Text=first or "Watching Infinite and Ascension runs for the end condition."
                 end
