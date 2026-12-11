@@ -30,7 +30,7 @@ if type(gethui)=="function" then
     if ok and typeof(host)=="Instance" then uiHost=host end
 end
 local old=uiHost:FindFirstChild("SkillTreeBuildUI") or (uiHost~=playerGui and playerGui:FindFirstChild("SkillTreeBuildUI"))
-if old and old:GetAttribute("BuildVersion") == 43 then
+if old and old:GetAttribute("BuildVersion") == 45 then
     old.Enabled = true
     old.DisplayOrder=2147483647
     local window = old:FindFirstChild("Window")
@@ -273,7 +273,7 @@ local window = make("Frame", gui, {
     Position = UDim2.fromScale(0.5, 0.5), AnchorPoint = Vector2.new(0.5, 0.5),
     BackgroundColor3 = C.bg, BorderSizePixel = 0,
 })
-gui:SetAttribute("BuildVersion", 43)
+gui:SetAttribute("BuildVersion", 45)
 round(window, 18)
 make("UIStroke", window, {Thickness=1, Transparency=0.38, Color=C.accent})
 make("Frame", window, {Name="AccentLine", Position=UDim2.fromOffset(18, 0), Size=UDim2.new(1, -36, 0, 2), BackgroundColor3=C.accent, BorderSizePixel=0})
@@ -289,7 +289,7 @@ round(iconTile, 10)
 local icon = make("ImageLabel", iconTile, {BackgroundTransparency=1, Size=UDim2.fromScale(1, 1), Image="rbxthumb://type=GameIcon&id=" .. tostring(game.GameId or game.PlaceId) .. "&w=150&h=150", ScaleType=Enum.ScaleType.Crop})
 round(icon, 10)
 text(header, "ZENITH", UDim2.fromOffset(54, 6), UDim2.new(1, -62, 0, 19), 16).Font = Enum.Font.BuilderSansBold
-local versionTag=text(header,"V43",UDim2.fromOffset(54,27),UDim2.fromOffset(32,14),10)
+local versionTag=text(header,"V45",UDim2.fromOffset(54,27),UDim2.fromOffset(32,14),10)
 versionTag.TextXAlignment=Enum.TextXAlignment.Center versionTag.BackgroundTransparency=.08 round(versionTag,4)
 skin(versionTag,"BackgroundColor3","selected") skin(versionTag,"TextColor3","accent")
 do
@@ -517,6 +517,12 @@ do
     manager.ui.profileName=field(row,"ProfileName","Default",UDim2.fromOffset(114,6),UDim2.new(1,-124,0,32))
 end
 actions(configPane, {{"SAVE",function() manager.saveProfile() end}, {"LOAD",function() manager.loadProfile() end}, {"DELETE PROFILE",function() manager.deleteProfile() end}})
+panelLabel(configPane,"IMPORT / EXPORT CONFIG")
+local transferRow=panelRow(configPane,132)
+manager.ui.configTransfer=make("TextBox",transferRow,{Name="ConfigTransferBox",Position=UDim2.fromOffset(8,8),Size=UDim2.new(1,-16,1,-16),Text="",PlaceholderText="Exported JSON appears here. Paste JSON here to import.",ClearTextOnFocus=false,MultiLine=true,TextWrapped=false,TextXAlignment=Enum.TextXAlignment.Left,TextYAlignment=Enum.TextYAlignment.Top,Font=Enum.Font.Code,TextSize=11,TextColor3=C.text,PlaceholderColor3=C.muted,BackgroundColor3=C.bg,BorderSizePixel=0})
+round(manager.ui.configTransfer,8)
+actions(configPane,{{"EXPORT / COPY",function() if manager.exportConfigClipboard then manager.exportConfigClipboard() end end},{"IMPORT / APPLY",function() if manager.importConfigText then manager.importConfigText() end end}})
+panelLabel(configPane,"Export copies JSON to clipboard. Paste JSON above, then Import.")
 panelLabel(configPane, "SAVED PROFILES")
 manager.ui.profileList=listHost(configPane)
 manager.ui.profileSelector=button(panelRow(configPane,44),"Select profile  v",UDim2.fromOffset(6,6),UDim2.new(1,-12,0,32))
@@ -1748,6 +1754,32 @@ do
         if render and resize then resize() applyAppearance() end
         return true
     end
+    function manager.exportConfigClipboard()
+        local encoded=HttpService:JSONEncode(snapshot())
+        manager.ui.configTransfer.Text=encoded
+        if type(setclipboard)~="function" then
+            message("Config JSON is in the box. Clipboard API unavailable; copy it manually.")
+            return false
+        end
+        local copied,err=pcall(setclipboard,encoded)
+        if not copied then
+            message("Clipboard copy failed: "..tostring(err))
+            return false
+        end
+        message("Config JSON copied to clipboard.")
+        return true
+    end
+    function manager.importConfigText()
+        if not idle(true) then return false end
+        local decoded,raw=pcall(function() return HttpService:JSONDecode(manager.ui.configTransfer.Text) end)
+        if not decoded then message("Invalid JSON. Paste an exported config first.") return false end
+        if not restore(raw) then message("Invalid or unsupported config data.") return false end
+        deletedAutoSaveProfile=nil
+        remember()
+        refreshManagers()
+        message(manager.autoSaveEnabled and "Config imported. Auto Save will persist it." or "Config imported for this session. Use SAVE to persist it.")
+        return true
+    end
     function manager.selectLoadout(name)
         if not idle() or not manager.loadouts[name] then return end
         stash()
@@ -2675,7 +2707,7 @@ do
         if state~=Enum.TeleportState.Started and state~=Enum.TeleportState.InProgress then return end
         local queue=queue_on_teleport or queueonteleport or (type(syn)=="table" and syn.queue_on_teleport)
         if type(queue)~="function" then show("Auto execute unavailable: no teleport queue API.") return end
-        local success=pcall(queue,"if not game:IsLoaded() then game.Loaded:Wait() end; loadstring(game:HttpGet('https://raw.githubusercontent.com/aquapy1075-blip/animecardclashscript/main/SkillTreeUI.lua?v=43'))()")
+        local success=pcall(queue,"if not game:IsLoaded() then game.Loaded:Wait() end; loadstring(game:HttpGet('https://raw.githubusercontent.com/aquapy1075-blip/animecardclashscript/main/SkillTreeUI.lua?v=45'))()")
         queued=success show(success and "Script queued for the next server. Save Config to restore preferences." or "Teleport queue failed.")
     end) end
     if teleports and teleports.TeleportInitFailed then connections[#connections+1]=teleports.TeleportInitFailed:Connect(function(who,_,message)
@@ -3535,16 +3567,13 @@ do
 end
 
 do
-    manager.autoEndInfinite={enabled=false,floor=500,potions={}}
+    manager.autoEndInfinite={enabled=false,mode="Floor",floor=500,weather="Eclipse"}
     local stopped,busyEnd=false,false
-    local sentRun,failedRun,ledgerRun=nil,nil,nil
-    local consumed={}
-    local useItem=RS:FindFirstChild("UseItem")
+    local sentRun=nil
+    local endConnections={}
     local dialog=RS:FindFirstChild("TowerDialog")
-    local function inventory()
-        local ok,result=pcall(function() return HttpService:JSONDecode(player:GetAttribute("BackpackData") or "{}") end)
-        return ok and type(result)=="table" and result or nil
-    end
+    local weatherEvent=RS:FindFirstChild("WeatherSync")
+    local currentWeather=player:GetAttribute("CurrentWeather")
     local function integer(value,fallback,minimum,maximum)
         local n=tonumber(value)
         if not n or n~=n or n==math.huge or n==-math.huge then return fallback end
@@ -3554,60 +3583,39 @@ do
     local row=panelRow(infinitePane,44)
     text(row,"Auto End Infinite",UDim2.fromOffset(10,0),UDim2.new(1,-130,1,0),13)
     local toggle=button(row,"OFF",UDim2.new(1,-110,0,6),UDim2.fromOffset(100,32)) toggle.Name="AutoEndInfiniteToggle"
+    local modeRow=panelRow(infinitePane,44)
+    text(modeRow,"End condition",UDim2.fromOffset(10,0),UDim2.new(1,-155,1,0),13)
+    local modeButton=button(modeRow,"Floor",UDim2.new(1,-164,0,6),UDim2.fromOffset(154,32)) modeButton.Name="AutoEndModeSelector" dropdownChevron(modeButton)
     local floorRow=panelRow(infinitePane,44)
-    text(floorRow,"End at floor",UDim2.fromOffset(10,0),UDim2.new(1,-155,1,0),13)
+    local floorLabel=text(floorRow,"End at floor",UDim2.fromOffset(10,0),UDim2.new(1,-155,1,0),13)
     local floorBox=field(floorRow,"AutoEndInfiniteFloor","500",UDim2.new(1,-144,0,6),UDim2.fromOffset(134,32))
-    local potionRow=panelRow(infinitePane,44)
-    text(potionRow,"Potions before ending",UDim2.fromOffset(10,0),UDim2.new(1,-185,1,0),13)
-    local selector=button(potionRow,"None",UDim2.new(1,-164,0,6),UDim2.fromOffset(154,32)) selector.Name="AutoEndPotionSelector" dropdownChevron(selector)
-    local amountHost=listHost(infinitePane)
-    amountHost.Name="AutoEndPotionAmounts"
-    local rows={}
-    local statusLabel=text(panelRow(infinitePane,64),"Off. Select potions and quantities, or leave None to end directly.",UDim2.fromOffset(10,0),UDim2.new(1,-20,1,0),12)
+    local weatherRow=panelRow(infinitePane,44)
+    text(weatherRow,"End on weather",UDim2.fromOffset(10,0),UDim2.new(1,-155,1,0),13)
+    local weatherButton=button(weatherRow,"Select weather",UDim2.new(1,-164,0,6),UDim2.fromOffset(154,32)) weatherButton.Name="AutoEndWeatherSelector" dropdownChevron(weatherButton)
+    local statusLabel=text(panelRow(infinitePane,64),"Off. Choose Floor or Weather as the end condition.",UDim2.fromOffset(10,0),UDim2.new(1,-20,1,0),12)
     statusLabel.Name="AutoEndInfiniteStatus"
-    local function potionNames()
-        local set={}
-        for _,name in ipairs({"Tier 1 Luck Potion","Tier 2 Luck Potion","Tier 3 Luck Potion","Tier 1 Speed Potion","Tier 2 Speed Potion","Tier 3 Speed Potion","Radiance Potion","Chaos Potion","Boss Potion","Weather Potion","Wheel Luck Potion","Six-Tails Luck Potion"}) do set[name]=true end
-        for name in pairs(inventory() or {}) do if type(name)=="string" and (name:find("Potion",1,true) or name:find("Elixir",1,true)) then set[name]=true end end
-        for name in pairs(manager.autoEndInfinite.potions) do set[name]=true end
-        local list={} for name in pairs(set) do list[#list+1]=name end table.sort(list) return list
-    end
     function manager.refreshAutoEndInfinite()
         local options=manager.autoEndInfinite
         toggle.Text=options.enabled and "ON" or "OFF" toggle:SetAttribute("ToggleState",options.enabled)
         toggle.BackgroundColor3=options.enabled and C.selected or C.field
         floorBox.Text=tostring(options.floor)
-        local count=0
-        for name,amount in pairs(options.potions) do
-            count=count+1
-            if not rows[name] then
-                local item=panelRow(amountHost,44)
-                text(item,name,UDim2.fromOffset(10,0),UDim2.new(1,-155,1,0),12)
-                local box=field(item,"AutoEndAmount_"..name,tostring(amount),UDim2.new(1,-144,0,6),UDim2.fromOffset(134,32))
-                box.FocusLost:Connect(function()
-                    if busyEnd then box.Text=tostring(manager.autoEndInfinite.potions[name] or 1) return end
-                    if manager.autoEndInfinite.potions[name] then manager.autoEndInfinite.potions[name]=integer(box.Text,1,1,10000) end
-                    manager.refreshAutoEndInfinite() remember()
-                end)
-                rows[name]={frame=item,box=box}
-            end
-            rows[name].box.Text=tostring(amount)
-        end
-        for name,item in pairs(rows) do item.frame.Visible=options.potions[name]~=nil end
-        selector.Text=count==0 and "None" or count.." selected"
+        options.mode=options.mode=="Weather" and "Weather" or "Floor"
+        modeButton.Text=options.mode
+        floorLabel.Text=options.mode=="Weather" and "Minimum floor" or "End at floor"
+        weatherRow.Visible=options.mode=="Weather"
+        weatherRow.Size=UDim2.new(1,-2,0,options.mode=="Weather" and 44 or 0)
+        weatherButton.Text=type(options.weather)=="string" and options.weather~="" and options.weather or "Select weather"
     end
     function manager.exportAutoEndInfinite()
-        local options=manager.autoEndInfinite local potions={}
-        for name,count in pairs(options.potions) do potions[name]=count end
-        return {enabled=options.enabled,floor=options.floor,potions=potions}
+        local options=manager.autoEndInfinite
+        return {enabled=options.enabled,mode=options.mode,floor=options.floor,weather=options.weather}
     end
     function manager.restoreAutoEndInfinite(raw)
         raw=type(raw)=="table" and raw or {}
-        local potions={}
-        if type(raw.potions)=="table" then for name,count in pairs(raw.potions) do
-            if type(name)=="string" and #name<100 and (name:find("Potion",1,true) or name:find("Elixir",1,true)) then potions[name]=integer(count,1,1,10000) end
-        end end
-        manager.autoEndInfinite={enabled=raw.enabled==true,floor=integer(raw.floor,500,1,1000000),potions=potions}
+        local validWeather={}
+        for _,name in ipairs(manager.weatherCatalog or {}) do validWeather[name]=true end
+        local weather=type(raw.weather)=="string" and validWeather[raw.weather] and raw.weather or "Eclipse"
+        manager.autoEndInfinite={enabled=raw.enabled==true,mode=raw.mode=="Weather" and "Weather" or "Floor",floor=integer(raw.floor,500,1,1000000),weather=weather}
         manager.refreshAutoEndInfinite()
     end
     toggle.Activated:Connect(function() manager.autoEndInfinite.enabled=not manager.autoEndInfinite.enabled manager.refreshAutoEndInfinite() remember() end)
@@ -3615,76 +3623,72 @@ do
         if not busyEnd then manager.autoEndInfinite.floor=integer(floorBox.Text,manager.autoEndInfinite.floor,1,1000000) end
         manager.refreshAutoEndInfinite() remember()
     end)
-    selector.Activated:Connect(function()
-        if busyEnd then statusLabel.Text="Wait for the current end sequence before changing potions." return end
-        local choices={} for _,name in ipairs(potionNames()) do choices[#choices+1]={Id=name,Label=name} end
-        manager.openChoice("Potions before ending",choices,function()
-            local selected={} for name in pairs(manager.autoEndInfinite.potions) do selected[name]=true end return selected
-        end,function(values)
-            if busyEnd then return end
-            local selected={} for _,name in ipairs(values) do selected[name]=manager.autoEndInfinite.potions[name] or 1 end
-            manager.autoEndInfinite.potions=selected manager.refreshAutoEndInfinite() remember()
-        end,selector,"AutoEndPotionOption_",true)
+    modeButton.Activated:Connect(function()
+        if busyEnd then return end
+        manager.openChoice("End condition",{{Id="Floor",Label="Floor"},{Id="Weather",Label="Weather"}},manager.autoEndInfinite.mode,function(value)
+            manager.autoEndInfinite.mode=value
+            manager.refreshAutoEndInfinite() remember()
+        end,modeButton,"AutoEndModeOption_")
+    end)
+    weatherButton.Activated:Connect(function()
+        if busyEnd then return end
+        local choices={}
+        for _,name in ipairs(manager.weatherCatalog or {}) do choices[#choices+1]={Id=name,Label=name} end
+        manager.openChoice("End on weather",choices,manager.autoEndInfinite.weather,function(value)
+            manager.autoEndInfinite.weather=value
+            manager.refreshAutoEndInfinite() remember()
+        end,weatherButton,"AutoEndWeatherOption_")
     end)
     local function valid(run)
         local current=manager.infiniteRun
         return alive and not stopped and manager.autoEndInfinite.enabled and current and current.running and current.id==run.id
+    end
+    local function requestEnd(run)
+        busyEnd=true manager.infiniteEnding=true sentRun=run.id
+        task.spawn(function()
+            local ok,err=pcall(function()
+                assert(dialog and dialog:IsA("RemoteEvent"),"TowerDialog unavailable")
+                if valid(run) then dialog:FireServer("giveup") end
+            end)
+            if ok then
+                statusLabel.Text="End requested on "..(manager.autoEndInfinite.mode=="Weather" and tostring(currentWeather) or ("floor "..run.floor))..". Waiting for the next Infinite run."
+            else
+                sentRun=nil
+                statusLabel.Text=tostring(err)
+            end
+            busyEnd=false manager.infiniteEnding=false
+        end)
     end
     local function pulse()
         if stopped or not alive then return end
         local options,run=manager.autoEndInfinite,manager.infiniteRun
         if options.enabled and not busyEnd then
             if not run or not run.running then statusLabel.Text="Waiting for an active Infinite run."
-            elseif run.floor<options.floor then statusLabel.Text="Infinite floor "..run.floor.." / "..options.floor.."."
+            elseif run.floor<options.floor then statusLabel.Text="Infinite floor "..run.floor.." / "..(options.mode=="Weather" and "minimum " or "target ")..options.floor.."."
             elseif sentRun==run.id then statusLabel.Text="End requested. Waiting for the next Infinite run."
-            elseif failedRun==run.id then statusLabel.Text="Unconfirmed potion request. End paused for this run; check inventory."
-            elseif not manager.weatherPotionPending then
-                busyEnd=true manager.infiniteEnding=true
-                if ledgerRun~=run.id then ledgerRun=run.id consumed={} end
-                task.spawn(function()
-                    local ok,err=pcall(function()
-                        assert(dialog and dialog:IsA("RemoteEvent"),"TowerDialog unavailable")
-                        local plan={} for name,count in pairs(options.potions) do plan[#plan+1]={name=name,count=count} end
-                        table.sort(plan,function(a,b) return a.name<b.name end)
-                        local bag=inventory() assert(bag,"Inventory not loaded")
-                        for _,item in ipairs(plan) do
-                            if not consumed[item.name] then assert((tonumber(bag[item.name]) or 0)>=item.count,"Need "..item.count.." "..item.name) end
-                        end
-                        for _,item in ipairs(plan) do
-                            if not valid(run) then return end
-                            if not consumed[item.name] then
-                                assert(useItem and useItem:IsA("RemoteEvent"),"UseItem unavailable")
-                                local before=tonumber((inventory() or {})[item.name]) or 0
-                                assert(before>=item.count,"Not enough "..item.name)
-                                statusLabel.Text="Before end: using "..item.count.." "..item.name
-                                failedRun=run.id
-                                useItem:FireServer(item.name,item.count)
-                                local confirmed=false
-                                for _=1,40 do
-                                    task.wait(.25)
-                                    if not valid(run) then return end
-                                    local after=tonumber((inventory() or {})[item.name])
-                                    if after and after<=before-item.count then confirmed=true break end
-                                end
-                                assert(confirmed,"Potion use unconfirmed: "..item.name)
-                                consumed[item.name]=true failedRun=nil
-                                task.wait(.5)
-                            end
-                        end
-                        if not valid(run) then return end
-                        sentRun=run.id statusLabel.Text="Potions confirmed. Ending Infinite at floor "..run.floor.."."
-                        dialog:FireServer("giveup")
-                    end)
-                    if not ok then statusLabel.Text=tostring(err) end
-                    busyEnd=false manager.infiniteEnding=false
-                end)
+            elseif options.mode=="Weather" and not options.weather then statusLabel.Text="Select a weather first."
+            elseif options.mode=="Weather" and currentWeather~=options.weather then statusLabel.Text="Floor ready. Waiting for "..tostring(options.weather).." (current: "..tostring(currentWeather or "Unknown")..")."
+            elseif manager.weatherPotionPending then statusLabel.Text="Waiting for the pending Weather Potion before ending."
+            else
+                requestEnd(run)
             end
         end
         task.delay(.5,pulse)
     end
+    if weatherEvent and weatherEvent:IsA("RemoteEvent") then
+        endConnections[#endConnections+1]=weatherEvent.OnClientEvent:Connect(function(packet)
+            if type(packet)=="table" then currentWeather=packet.Active and packet.Name or "Clear" end
+        end)
+    end
+    endConnections[#endConnections+1]=player:GetAttributeChangedSignal("CurrentWeather"):Connect(function()
+        currentWeather=player:GetAttribute("CurrentWeather")
+    end)
     manager.refreshAutoEndInfinite()
     if type(task.delay)=="function" then task.delay(.5,pulse) end
-    gui.Destroying:Connect(function() stopped=true manager.infiniteEnding=false end)
+    gui.Destroying:Connect(function()
+        stopped=true manager.infiniteEnding=false
+        for _,connection in ipairs(endConnections) do connection:Disconnect() end
+    end)
 end
 
 do
@@ -4243,4 +4247,5 @@ manager.refreshServerServices()
 manager.startAutoSave()
 watchCamera()
 applyAppearance()
+
 
