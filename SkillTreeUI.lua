@@ -30,7 +30,7 @@ if type(gethui)=="function" then
     if ok and typeof(host)=="Instance" then uiHost=host end
 end
 local old=uiHost:FindFirstChild("SkillTreeBuildUI") or (uiHost~=playerGui and playerGui:FindFirstChild("SkillTreeBuildUI"))
-if old and old:GetAttribute("BuildVersion") == 45 then
+if old and old:GetAttribute("BuildVersion") == 46 then
     old.Enabled = true
     old.DisplayOrder=2147483647
     local window = old:FindFirstChild("Window")
@@ -273,7 +273,7 @@ local window = make("Frame", gui, {
     Position = UDim2.fromScale(0.5, 0.5), AnchorPoint = Vector2.new(0.5, 0.5),
     BackgroundColor3 = C.bg, BorderSizePixel = 0,
 })
-gui:SetAttribute("BuildVersion", 45)
+gui:SetAttribute("BuildVersion", 46)
 round(window, 18)
 make("UIStroke", window, {Thickness=1, Transparency=0.38, Color=C.accent})
 make("Frame", window, {Name="AccentLine", Position=UDim2.fromOffset(18, 0), Size=UDim2.new(1, -36, 0, 2), BackgroundColor3=C.accent, BorderSizePixel=0})
@@ -289,7 +289,7 @@ round(iconTile, 10)
 local icon = make("ImageLabel", iconTile, {BackgroundTransparency=1, Size=UDim2.fromScale(1, 1), Image="rbxthumb://type=GameIcon&id=" .. tostring(game.GameId or game.PlaceId) .. "&w=150&h=150", ScaleType=Enum.ScaleType.Crop})
 round(icon, 10)
 text(header, "ZENITH", UDim2.fromOffset(54, 6), UDim2.new(1, -62, 0, 19), 16).Font = Enum.Font.BuilderSansBold
-local versionTag=text(header,"V45",UDim2.fromOffset(54,27),UDim2.fromOffset(32,14),10)
+local versionTag=text(header,"V46",UDim2.fromOffset(54,27),UDim2.fromOffset(32,14),10)
 versionTag.TextXAlignment=Enum.TextXAlignment.Center versionTag.BackgroundTransparency=.08 round(versionTag,4)
 skin(versionTag,"BackgroundColor3","selected") skin(versionTag,"TextColor3","accent")
 do
@@ -2707,7 +2707,7 @@ do
         if state~=Enum.TeleportState.Started and state~=Enum.TeleportState.InProgress then return end
         local queue=queue_on_teleport or queueonteleport or (type(syn)=="table" and syn.queue_on_teleport)
         if type(queue)~="function" then show("Auto execute unavailable: no teleport queue API.") return end
-        local success=pcall(queue,"if not game:IsLoaded() then game.Loaded:Wait() end; loadstring(game:HttpGet('https://raw.githubusercontent.com/aquapy1075-blip/animecardclashscript/main/SkillTreeUI.lua?v=45'))()")
+        local success=pcall(queue,"if not game:IsLoaded() then game.Loaded:Wait() end; loadstring(game:HttpGet('https://raw.githubusercontent.com/aquapy1075-blip/animecardclashscript/main/SkillTreeUI.lua?v=46'))()")
         queued=success show(success and "Script queued for the next server. Save Config to restore preferences." or "Teleport queue failed.")
     end) end
     if teleports and teleports.TeleportInitFailed then connections[#connections+1]=teleports.TeleportInitFailed:Connect(function(who,_,message)
@@ -3407,6 +3407,10 @@ end
 do
     local remote=RS:FindFirstChild("TowerDialog")
     local update=RS:FindFirstChild("TowerBattle")
+    manager.towerRuns={
+        Infinite={mode="Infinite",id=0,floor=nil,running=false},
+        Ascension={mode="Ascension",id=0,floor=nil,running=false},
+    }
     local observedMode,observedFloor,observedRunning=nil,nil,false
     local heading=panelLabel(infinitePane,"TOWER CONTROLS") heading.LayoutOrder=-100
     local statusLabel=text(panelRow(infinitePane,44),"Waiting for tower state.",UDim2.fromOffset(10,0),UDim2.new(1,-20,1,0),12)
@@ -3439,10 +3443,20 @@ do
             local mode=packet.Mode or observedMode or "Infinite"
             if mode~="Infinite" and mode~="Ascension" then return end
             observedMode=mode
+            local run=manager.towerRuns[mode]
             if type(packet.Floor)=="number" then observedFloor=packet.Floor end
-            local phase=packet.Phase
-            if phase=="lost" or phase=="giveup" or phase=="paused" or phase=="fled" or phase=="ended" then observedRunning=false
-            elseif type(packet.Floor)=="number" then observedRunning=true end
+            local phase=type(packet.Phase)=="string" and packet.Phase:lower() or ""
+            if phase=="lost" or phase=="giveup" or phase=="paused" or phase=="fled" or phase=="ended" then
+                observedRunning=false
+                if run then run.running=false end
+            elseif type(packet.Floor)=="number" then
+                if run and (not run.running or (run.floor and packet.Floor<run.floor)) then run.id=run.id+1 end
+                if run then run.floor=packet.Floor run.running=true end
+                observedRunning=true
+            elseif run and (phase=="running" or phase=="resumed") then
+                run.running=true
+                observedRunning=true
+            end
             statusLabel.Text=mode.." | Floor "..tostring(observedFloor or "?").." | "..tostring(phase or (observedRunning and "Running" or "Waiting"))
         end)
     end
@@ -3569,7 +3583,7 @@ end
 do
     manager.autoEndInfinite={enabled=false,mode="Floor",floor=500,weather="Eclipse"}
     local stopped,busyEnd=false,false
-    local sentRun=nil
+    local sentRun={}
     local endConnections={}
     local dialog=RS:FindFirstChild("TowerDialog")
     local weatherEvent=RS:FindFirstChild("WeatherSync")
@@ -3579,9 +3593,9 @@ do
         if not n or n~=n or n==math.huge or n==-math.huge then return fallback end
         return math.clamp(math.floor(n),minimum,maximum)
     end
-    panelLabel(infinitePane,"AUTO END INFINITE")
+    panelLabel(infinitePane,"AUTO END INFINITE / ASCENSION")
     local row=panelRow(infinitePane,44)
-    text(row,"Auto End Infinite",UDim2.fromOffset(10,0),UDim2.new(1,-130,1,0),13)
+    text(row,"Auto End Infinite / Ascension",UDim2.fromOffset(10,0),UDim2.new(1,-200,1,0),13)
     local toggle=button(row,"OFF",UDim2.new(1,-110,0,6),UDim2.fromOffset(100,32)) toggle.Name="AutoEndInfiniteToggle"
     local modeRow=panelRow(infinitePane,44)
     text(modeRow,"End condition",UDim2.fromOffset(10,0),UDim2.new(1,-155,1,0),13)
@@ -3640,20 +3654,20 @@ do
         end,weatherButton,"AutoEndWeatherOption_")
     end)
     local function valid(run)
-        local current=manager.infiniteRun
-        return alive and not stopped and manager.autoEndInfinite.enabled and current and current.running and current.id==run.id
+        local current=manager.towerRuns and manager.towerRuns[run.mode]
+        return alive and not stopped and manager.autoEndInfinite.enabled and current and current.running and current.id==run.id and current.mode==run.mode
     end
     local function requestEnd(run)
-        busyEnd=true manager.infiniteEnding=true sentRun=run.id
+        busyEnd=true manager.infiniteEnding=true
         task.spawn(function()
             local ok,err=pcall(function()
                 assert(dialog and dialog:IsA("RemoteEvent"),"TowerDialog unavailable")
                 if valid(run) then dialog:FireServer("giveup") end
             end)
             if ok then
-                statusLabel.Text="End requested on "..(manager.autoEndInfinite.mode=="Weather" and tostring(currentWeather) or ("floor "..run.floor))..". Waiting for the next Infinite run."
+                statusLabel.Text="End requested for "..run.mode.." on "..(manager.autoEndInfinite.mode=="Weather" and tostring(currentWeather) or ("floor "..run.floor)).."."
             else
-                sentRun=nil
+                sentRun[run.mode]=nil
                 statusLabel.Text=tostring(err)
             end
             busyEnd=false manager.infiniteEnding=false
@@ -3661,16 +3675,37 @@ do
     end
     local function pulse()
         if stopped or not alive then return end
-        local options,run=manager.autoEndInfinite,manager.infiniteRun
+        local options=manager.autoEndInfinite
         if options.enabled and not busyEnd then
-            if not run or not run.running then statusLabel.Text="Waiting for an active Infinite run."
-            elseif run.floor<options.floor then statusLabel.Text="Infinite floor "..run.floor.." / "..(options.mode=="Weather" and "minimum " or "target ")..options.floor.."."
-            elseif sentRun==run.id then statusLabel.Text="End requested. Waiting for the next Infinite run."
-            elseif options.mode=="Weather" and not options.weather then statusLabel.Text="Select a weather first."
-            elseif options.mode=="Weather" and currentWeather~=options.weather then statusLabel.Text="Floor ready. Waiting for "..tostring(options.weather).." (current: "..tostring(currentWeather or "Unknown")..")."
-            elseif manager.weatherPotionPending then statusLabel.Text="Waiting for the pending Weather Potion before ending."
-            else
-                requestEnd(run)
+            local activeCount=0
+            for _,mode in ipairs({"Infinite","Ascension"}) do
+                local state=manager.towerRuns and manager.towerRuns[mode]
+                if state and state.running and type(state.floor)=="number" then
+                    activeCount=activeCount+1
+                    local run={id=state.id,mode=mode,floor=state.floor}
+                    if state.floor>=options.floor
+                        and sentRun[mode]~=state.id
+                        and (options.mode~="Weather" or (options.weather and currentWeather==options.weather))
+                        and not (mode=="Infinite" and manager.weatherPotionPending) then
+                        sentRun[mode]=state.id
+                        requestEnd(run)
+                        break
+                    end
+                end
+            end
+            if not busyEnd then
+                if activeCount==0 then statusLabel.Text="Waiting for an active Infinite or Ascension run."
+                elseif options.mode=="Weather" and not options.weather then statusLabel.Text="Select a weather first."
+                elseif options.mode=="Weather" and currentWeather~=options.weather then statusLabel.Text="Floor ready. Waiting for "..tostring(options.weather).." (current: "..tostring(currentWeather or "Unknown")..")."
+                elseif manager.weatherPotionPending then statusLabel.Text="Waiting for the pending Weather Potion before ending Infinite."
+                else
+                    local first
+                    for _,mode in ipairs({"Infinite","Ascension"}) do
+                        local state=manager.towerRuns and manager.towerRuns[mode]
+                        if state and state.running and type(state.floor)=="number" and state.floor<options.floor then first=mode.." floor "..state.floor.." / "..(options.mode=="Weather" and "minimum " or "target ")..options.floor.."." break end
+                    end
+                    statusLabel.Text=first or "Watching Infinite and Ascension runs for the end condition."
+                end
             end
         end
         task.delay(.5,pulse)
