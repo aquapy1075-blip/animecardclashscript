@@ -30,7 +30,7 @@ if type(gethui)=="function" then
     if ok and typeof(host)=="Instance" then uiHost=host end
 end
 local old=uiHost:FindFirstChild("SkillTreeBuildUI") or (uiHost~=playerGui and playerGui:FindFirstChild("SkillTreeBuildUI"))
-if old and old:GetAttribute("BuildVersion") == 42 then
+if old and old:GetAttribute("BuildVersion") == 43 then
     old.Enabled = true
     old.DisplayOrder=2147483647
     local window = old:FindFirstChild("Window")
@@ -153,6 +153,7 @@ local function applyAppearance()
         if obj.Parent then obj.BackgroundTransparency = base + (1 - base) * opacity / 100 * .3 end
     end
     refreshAppearance()
+    remember()
 end
 local function round(obj, radius)
     make("UICorner", obj, {CornerRadius = UDim.new(0, radius or 8)})
@@ -272,7 +273,7 @@ local window = make("Frame", gui, {
     Position = UDim2.fromScale(0.5, 0.5), AnchorPoint = Vector2.new(0.5, 0.5),
     BackgroundColor3 = C.bg, BorderSizePixel = 0,
 })
-gui:SetAttribute("BuildVersion", 42)
+gui:SetAttribute("BuildVersion", 43)
 round(window, 18)
 make("UIStroke", window, {Thickness=1, Transparency=0.38, Color=C.accent})
 make("Frame", window, {Name="AccentLine", Position=UDim2.fromOffset(18, 0), Size=UDim2.new(1, -36, 0, 2), BackgroundColor3=C.accent, BorderSizePixel=0})
@@ -288,7 +289,7 @@ round(iconTile, 10)
 local icon = make("ImageLabel", iconTile, {BackgroundTransparency=1, Size=UDim2.fromScale(1, 1), Image="rbxthumb://type=GameIcon&id=" .. tostring(game.GameId or game.PlaceId) .. "&w=150&h=150", ScaleType=Enum.ScaleType.Crop})
 round(icon, 10)
 text(header, "ZENITH", UDim2.fromOffset(54, 6), UDim2.new(1, -62, 0, 19), 16).Font = Enum.Font.BuilderSansBold
-local versionTag=text(header,"V42",UDim2.fromOffset(54,27),UDim2.fromOffset(32,14),10)
+local versionTag=text(header,"V43",UDim2.fromOffset(54,27),UDim2.fromOffset(32,14),10)
 versionTag.TextXAlignment=Enum.TextXAlignment.Center versionTag.BackgroundTransparency=.08 round(versionTag,4)
 skin(versionTag,"BackgroundColor3","selected") skin(versionTag,"TextColor3","accent")
 do
@@ -2674,7 +2675,7 @@ do
         if state~=Enum.TeleportState.Started and state~=Enum.TeleportState.InProgress then return end
         local queue=queue_on_teleport or queueonteleport or (type(syn)=="table" and syn.queue_on_teleport)
         if type(queue)~="function" then show("Auto execute unavailable: no teleport queue API.") return end
-        local success=pcall(queue,"if not game:IsLoaded() then game.Loaded:Wait() end; loadstring(game:HttpGet('https://raw.githubusercontent.com/aquapy1075-blip/animecardclashscript/main/SkillTreeUI.lua?v=42'))()")
+        local success=pcall(queue,"if not game:IsLoaded() then game.Loaded:Wait() end; loadstring(game:HttpGet('https://raw.githubusercontent.com/aquapy1075-blip/animecardclashscript/main/SkillTreeUI.lua?v=43'))()")
         queued=success show(success and "Script queued for the next server. Save Config to restore preferences." or "Teleport queue failed.")
     end) end
     if teleports and teleports.TeleportInitFailed then connections[#connections+1]=teleports.TeleportInitFailed:Connect(function(who,_,message)
@@ -3414,6 +3415,123 @@ do
         end)
     end
     gui.Destroying:Connect(function() if connection then connection:Disconnect() end end)
+end
+
+do
+    -- This history intentionally starts fresh on script load; old cached runs are not reused.
+    local tower=RS:FindFirstChild("TowerBattle")
+    local modes={"Infinite","Ascension"}
+    local active={Infinite=nil,Ascension=nil}
+    local history={Infinite={},Ascension={}}
+    manager.towerRunHistory=history
+    local rows={}
+    local function formatTime(seconds)
+        seconds=math.max(0,math.floor(seconds))
+        local hours=math.floor(seconds/3600)
+        local minutes=math.floor(seconds/60)%60
+        local secs=seconds%60
+        return hours>0 and string.format("%d:%02d:%02d",hours,minutes,secs) or string.format("%d:%02d",math.floor(seconds/60),secs)
+    end
+    local function elapsed(run,now)
+        return run.elapsed+(run.startedAt and (now-run.startedAt) or 0)
+    end
+    local function cardCount(packet)
+        for _,key in ipairs({"TotalCards","CardCount","CardsAdded","GeneratedCards"}) do
+            local n=tonumber(packet[key])
+            if n and n>=0 then return math.floor(n) end
+        end
+        if type(packet.Cards)=="table" then
+            local n=0
+            for _,card in pairs(packet.Cards) do n=n+(type(card)=="table" and tonumber(card.Count) or 1) end
+            return n
+        end
+        return nil
+    end
+    local function refresh()
+        local now=os.clock()
+        for _,mode in ipairs(modes) do
+            local run=active[mode]
+            if run then
+                rows[mode].current.Text=mode.." | "..(run.startedAt and "Running" or "Paused").." | "..formatTime(elapsed(run,now)).." | "..(run.cards~=nil and tostring(run.cards).." cards" or "cards pending")
+            else
+                rows[mode].current.Text=mode.." | No active run"
+            end
+            local lines={}
+            for index,entry in ipairs(history[mode]) do
+                lines[#lines+1]=string.format("%d. %s  ·  %s cards",index,formatTime(entry.seconds),entry.cards~=nil and tostring(entry.cards) or "?")
+            end
+            rows[mode].recent.Text=#lines>0 and table.concat(lines,"\n") or "No completed runs this session."
+        end
+    end
+    for index,mode in ipairs(modes) do
+        local order=-96+(index-1)*3
+        local heading=panelLabel(infinitePane,mode.." | LAST 5 RUNS") heading.LayoutOrder=order
+        local current=text(panelRow(infinitePane,38),mode.." | No active run",UDim2.fromOffset(10,0),UDim2.new(1,-20,1,0),12)
+        current.Parent.LayoutOrder=order+1
+        local recent=text(panelRow(infinitePane,116),"No completed runs this session.",UDim2.fromOffset(10,8),UDim2.new(1,-20,1,-16),12)
+        recent.Parent.LayoutOrder=order+2
+        rows[mode]={current=current,recent=recent}
+    end
+    local function normalizeMode(value)
+        if type(value)~="string" then return nil end
+        local lower=value:lower()
+        if lower:find("ascension",1,true) then return "Ascension" end
+        if lower=="infinite" or lower=="infinitetower" or lower=="infinite tower" then return "Infinite" end
+        return nil
+    end
+    local function observe(packet)
+        if not alive or type(packet)~="table" or packet.BT or packet.Trial or packet.FightNum then return end
+        local mode=normalizeMode(packet.Mode)
+        if not mode then
+            if active.Infinite and not active.Ascension then mode="Infinite"
+            elseif active.Ascension and not active.Infinite then mode="Ascension" end
+        end
+        if not mode then return end
+        local run=active[mode]
+        local phase=type(packet.Phase)=="string" and packet.Phase:lower() or ""
+        local cards=cardCount(packet)
+        if run and cards~=nil then run.cards=cards end
+        if phase=="paused" then
+            if run and run.startedAt then run.elapsed=elapsed(run,os.clock()) run.startedAt=nil end
+        elseif phase=="lost" or phase=="giveup" or phase=="fled" or phase=="ended" then
+            if run then
+                run.elapsed=elapsed(run,os.clock())
+                table.insert(history[mode],1,{seconds=run.elapsed,cards=run.cards})
+                while #history[mode]>5 do table.remove(history[mode]) end
+                active[mode]=nil
+            end
+        elseif type(packet.Floor)=="number" then
+            if not run or (run.floor and packet.Floor<run.floor) then
+                run={elapsed=0,startedAt=os.clock(),floor=packet.Floor,cards=cards}
+                active[mode]=run
+            else
+                run.floor=packet.Floor
+                if not run.startedAt then run.startedAt=os.clock() end
+            end
+        elseif run and (phase=="running" or phase=="resumed" or phase=="results") and not run.startedAt then
+            run.startedAt=os.clock()
+        end
+        refresh()
+    end
+    local watched={}
+    local function watchRemote(remote)
+        if not remote:IsA("RemoteEvent") or watched[remote] then return end
+        local name=remote.Name:lower()
+        if name~="towerbattle" and not name:find("tower",1,true) and not name:find("generation",1,true) and not name:find("card",1,true) then return end
+        watched[remote]=remote.OnClientEvent:Connect(observe)
+    end
+    for _,child in ipairs(RS:GetDescendants()) do watchRemote(child) end
+    local added=RS.DescendantAdded:Connect(watchRemote)
+    local function pulse()
+        if not alive then return end
+        refresh()
+        task.delay(1,pulse)
+    end
+    task.delay(1,pulse)
+    gui.Destroying:Connect(function()
+        added:Disconnect()
+        for _,connection in pairs(watched) do connection:Disconnect() end
+    end)
 end
 
 do
