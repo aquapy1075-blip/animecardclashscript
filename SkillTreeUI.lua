@@ -30,7 +30,7 @@ if type(gethui)=="function" then
     if ok and typeof(host)=="Instance" then uiHost=host end
 end
 local old=uiHost:FindFirstChild("SkillTreeBuildUI") or (uiHost~=playerGui and playerGui:FindFirstChild("SkillTreeBuildUI"))
-if old and old:GetAttribute("BuildVersion") == 46 then
+if old and old:GetAttribute("BuildVersion") == 47 then
     old.Enabled = true
     old.DisplayOrder=2147483647
     local window = old:FindFirstChild("Window")
@@ -273,7 +273,7 @@ local window = make("Frame", gui, {
     Position = UDim2.fromScale(0.5, 0.5), AnchorPoint = Vector2.new(0.5, 0.5),
     BackgroundColor3 = C.bg, BorderSizePixel = 0,
 })
-gui:SetAttribute("BuildVersion", 46)
+gui:SetAttribute("BuildVersion", 47)
 round(window, 18)
 make("UIStroke", window, {Thickness=1, Transparency=0.38, Color=C.accent})
 make("Frame", window, {Name="AccentLine", Position=UDim2.fromOffset(18, 0), Size=UDim2.new(1, -36, 0, 2), BackgroundColor3=C.accent, BorderSizePixel=0})
@@ -289,7 +289,7 @@ round(iconTile, 10)
 local icon = make("ImageLabel", iconTile, {BackgroundTransparency=1, Size=UDim2.fromScale(1, 1), Image="rbxthumb://type=GameIcon&id=" .. tostring(game.GameId or game.PlaceId) .. "&w=150&h=150", ScaleType=Enum.ScaleType.Crop})
 round(icon, 10)
 text(header, "ZENITH", UDim2.fromOffset(54, 6), UDim2.new(1, -62, 0, 19), 16).Font = Enum.Font.BuilderSansBold
-local versionTag=text(header,"V46",UDim2.fromOffset(54,27),UDim2.fromOffset(32,14),10)
+local versionTag=text(header,"V47",UDim2.fromOffset(54,27),UDim2.fromOffset(32,14),10)
 versionTag.TextXAlignment=Enum.TextXAlignment.Center versionTag.BackgroundTransparency=.08 round(versionTag,4)
 skin(versionTag,"BackgroundColor3","selected") skin(versionTag,"TextColor3","accent")
 do
@@ -2707,7 +2707,7 @@ do
         if state~=Enum.TeleportState.Started and state~=Enum.TeleportState.InProgress then return end
         local queue=queue_on_teleport or queueonteleport or (type(syn)=="table" and syn.queue_on_teleport)
         if type(queue)~="function" then show("Auto execute unavailable: no teleport queue API.") return end
-        local success=pcall(queue,"if not game:IsLoaded() then game.Loaded:Wait() end; loadstring(game:HttpGet('https://raw.githubusercontent.com/aquapy1075-blip/animecardclashscript/main/SkillTreeUI.lua?v=46'))()")
+        local success=pcall(queue,"if not game:IsLoaded() then game.Loaded:Wait() end; loadstring(game:HttpGet('https://raw.githubusercontent.com/aquapy1075-blip/animecardclashscript/main/SkillTreeUI.lua?v=47'))()")
         queued=success show(success and "Script queued for the next server. Save Config to restore preferences." or "Teleport queue failed.")
     end) end
     if teleports and teleports.TeleportInitFailed then connections[#connections+1]=teleports.TeleportInitFailed:Connect(function(who,_,message)
@@ -3581,7 +3581,7 @@ do
 end
 
 do
-    manager.autoEndInfinite={enabled=false,mode="Floor",floor=500,weather="Eclipse"}
+    manager.autoEndInfinite={enabled=false,mode="Floor",floor=500,weather={Eclipse=true}}
     local stopped,busyEnd=false,false
     local sentRun={}
     local endConnections={}
@@ -3604,7 +3604,7 @@ do
     local floorLabel=text(floorRow,"End at floor",UDim2.fromOffset(10,0),UDim2.new(1,-155,1,0),13)
     local floorBox=field(floorRow,"AutoEndInfiniteFloor","500",UDim2.new(1,-144,0,6),UDim2.fromOffset(134,32))
     local weatherRow=panelRow(infinitePane,44)
-    text(weatherRow,"End on weather",UDim2.fromOffset(10,0),UDim2.new(1,-155,1,0),13)
+    text(weatherRow,"End on weather (multi)",UDim2.fromOffset(10,0),UDim2.new(1,-155,1,0),13)
     local weatherButton=button(weatherRow,"Select weather",UDim2.new(1,-164,0,6),UDim2.fromOffset(154,32)) weatherButton.Name="AutoEndWeatherSelector" dropdownChevron(weatherButton)
     local statusLabel=text(panelRow(infinitePane,64),"Off. Choose Floor or Weather as the end condition.",UDim2.fromOffset(10,0),UDim2.new(1,-20,1,0),12)
     statusLabel.Name="AutoEndInfiniteStatus"
@@ -3618,17 +3618,31 @@ do
         floorLabel.Text=options.mode=="Weather" and "Minimum floor" or "End at floor"
         weatherRow.Visible=options.mode=="Weather"
         weatherRow.Size=UDim2.new(1,-2,0,options.mode=="Weather" and 44 or 0)
-        weatherButton.Text=type(options.weather)=="string" and options.weather~="" and options.weather or "Select weather"
+        local selected={}
+        for _,name in ipairs(manager.weatherCatalog or {}) do
+            if type(options.weather)=="table" and options.weather[name] then selected[#selected+1]=name end
+        end
+        weatherButton.Text=#selected==0 and "Select weather" or (#selected==1 and selected[1] or tostring(#selected).." selected")
     end
     function manager.exportAutoEndInfinite()
         local options=manager.autoEndInfinite
-        return {enabled=options.enabled,mode=options.mode,floor=options.floor,weather=options.weather}
+        local weather={}
+        for name,enabled in pairs(options.weather) do if enabled then weather[name]=true end end
+        return {enabled=options.enabled,mode=options.mode,floor=options.floor,weather=weather}
     end
     function manager.restoreAutoEndInfinite(raw)
         raw=type(raw)=="table" and raw or {}
         local validWeather={}
         for _,name in ipairs(manager.weatherCatalog or {}) do validWeather[name]=true end
-        local weather=type(raw.weather)=="string" and validWeather[raw.weather] and raw.weather or "Eclipse"
+        local weather={}
+        if type(raw.weather)=="string" and validWeather[raw.weather] then
+            weather[raw.weather]=true
+        elseif type(raw.weather)=="table" then
+            for name,enabled in pairs(raw.weather) do
+                if enabled==true and validWeather[name] then weather[name]=true end
+            end
+        end
+        if raw.weather==nil and validWeather.Eclipse then weather.Eclipse=true end
         manager.autoEndInfinite={enabled=raw.enabled==true,mode=raw.mode=="Weather" and "Weather" or "Floor",floor=integer(raw.floor,500,1,1000000),weather=weather}
         manager.refreshAutoEndInfinite()
     end
@@ -3648,10 +3662,12 @@ do
         if busyEnd then return end
         local choices={}
         for _,name in ipairs(manager.weatherCatalog or {}) do choices[#choices+1]={Id=name,Label=name} end
-        manager.openChoice("End on weather",choices,manager.autoEndInfinite.weather,function(value)
-            manager.autoEndInfinite.weather=value
+        manager.openChoice("End on weather",choices,function() return manager.autoEndInfinite.weather end,function(values)
+            local selected={}
+            for _,name in ipairs(values) do selected[name]=true end
+            manager.autoEndInfinite.weather=selected
             manager.refreshAutoEndInfinite() remember()
-        end,weatherButton,"AutoEndWeatherOption_")
+        end,weatherButton,"AutoEndWeatherOption_",true)
     end)
     local function valid(run)
         local current=manager.towerRuns and manager.towerRuns[run.mode]
@@ -3685,7 +3701,7 @@ do
                     local run={id=state.id,mode=mode,floor=state.floor}
                     if state.floor>=options.floor
                         and sentRun[mode]~=state.id
-                        and (options.mode~="Weather" or (options.weather and currentWeather==options.weather))
+                        and (options.mode~="Weather" or (currentWeather and options.weather[currentWeather]==true))
                         and not (mode=="Infinite" and manager.weatherPotionPending) then
                         sentRun[mode]=state.id
                         requestEnd(run)
@@ -3695,8 +3711,8 @@ do
             end
             if not busyEnd then
                 if activeCount==0 then statusLabel.Text="Waiting for an active Infinite or Ascension run."
-                elseif options.mode=="Weather" and not options.weather then statusLabel.Text="Select a weather first."
-                elseif options.mode=="Weather" and currentWeather~=options.weather then statusLabel.Text="Floor ready. Waiting for "..tostring(options.weather).." (current: "..tostring(currentWeather or "Unknown")..")."
+                elseif options.mode=="Weather" and not next(options.weather) then statusLabel.Text="Select at least one weather."
+                elseif options.mode=="Weather" and (not currentWeather or not options.weather[currentWeather]) then statusLabel.Text="Floor ready. Waiting for selected weather (current: "..tostring(currentWeather or "Unknown")..")."
                 elseif manager.weatherPotionPending then statusLabel.Text="Waiting for the pending Weather Potion before ending Infinite."
                 else
                     local first
