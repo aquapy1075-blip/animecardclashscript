@@ -30,7 +30,7 @@ if type(gethui)=="function" then
     if ok and typeof(host)=="Instance" then uiHost=host end
 end
 local old=uiHost:FindFirstChild("SkillTreeBuildUI") or (uiHost~=playerGui and playerGui:FindFirstChild("SkillTreeBuildUI"))
-if old and old:GetAttribute("BuildVersion") == 58 then
+if old and old:GetAttribute("BuildVersion") == 59 then
     old.Enabled = true
     old.DisplayOrder=2147483647
     local window = old:FindFirstChild("Window")
@@ -273,7 +273,7 @@ local window = make("Frame", gui, {
     Position = UDim2.fromScale(0.5, 0.5), AnchorPoint = Vector2.new(0.5, 0.5),
     BackgroundColor3 = C.bg, BorderSizePixel = 0,
 })
-gui:SetAttribute("BuildVersion", 58)
+gui:SetAttribute("BuildVersion", 59)
 round(window, 18)
 make("UIStroke", window, {Thickness=1, Transparency=0.38, Color=C.accent})
 make("Frame", window, {Name="AccentLine", Position=UDim2.fromOffset(18, 0), Size=UDim2.new(1, -36, 0, 2), BackgroundColor3=C.accent, BorderSizePixel=0})
@@ -289,7 +289,7 @@ round(iconTile, 10)
 local icon = make("ImageLabel", iconTile, {BackgroundTransparency=1, Size=UDim2.fromScale(1, 1), Image="rbxthumb://type=GameIcon&id=" .. tostring(game.GameId or game.PlaceId) .. "&w=150&h=150", ScaleType=Enum.ScaleType.Crop})
 round(icon, 10)
 text(header, "ZENITH", UDim2.fromOffset(54, 6), UDim2.new(1, -62, 0, 19), 16).Font = Enum.Font.BuilderSansBold
-local versionTag=text(header,"V58",UDim2.fromOffset(54,27),UDim2.fromOffset(32,14),10)
+local versionTag=text(header,"V59",UDim2.fromOffset(54,27),UDim2.fromOffset(32,14),10)
 versionTag.TextXAlignment=Enum.TextXAlignment.Center versionTag.BackgroundTransparency=.08 round(versionTag,4)
 skin(versionTag,"BackgroundColor3","selected") skin(versionTag,"TextColor3","accent")
 do
@@ -2709,7 +2709,7 @@ do
         if state~=Enum.TeleportState.Started and state~=Enum.TeleportState.InProgress then return end
         local queue=queue_on_teleport or queueonteleport or (type(syn)=="table" and syn.queue_on_teleport)
         if type(queue)~="function" then show("Auto execute unavailable: no teleport queue API.") return end
-        local success=pcall(queue,"if not game:IsLoaded() then game.Loaded:Wait() end; loadstring(game:HttpGet('https://raw.githubusercontent.com/aquapy1075-blip/animecardclashscript/main/SkillTreeUI.lua?v=58'))()")
+        local success=pcall(queue,"if not game:IsLoaded() then game.Loaded:Wait() end; loadstring(game:HttpGet('https://raw.githubusercontent.com/aquapy1075-blip/animecardclashscript/main/SkillTreeUI.lua?v=59'))()")
         queued=success show(success and "Script queued for the next server. Save Config to restore preferences." or "Teleport queue failed.")
     end) end
     if teleports and teleports.TeleportInitFailed then connections[#connections+1]=teleports.TeleportInitFailed:Connect(function(who,_,message)
@@ -4724,6 +4724,10 @@ do
     local rolls,hits,towerHits,started=0,0,0,nil
     local links,queue={},{}
     local sending=false
+    local recent={}
+    local function key(c)
+        return tostring(c.BaseName or c.Name).."|"..tostring(c.BorderLevel or 1).."|"..tostring(c.IsShiny==true).."|"..tostring(tonumber(c.FinalN))
+    end
     local ok,styles=pcall(function() return require(RS:FindFirstChild("BorderStyles")) end)
     local names=ok and type(styles)=="table" and styles.Names or {}
     local function formatN(n) return string.format("%.0f",n) end
@@ -4766,10 +4770,11 @@ do
         if not enabled then return end
         local url=manager.gatewayWebhook
         if not url:match("^https://discord%.com/api/webhooks/%d+/[%w_%-]+$") and not url:match("^https://discordapp%.com/api/webhooks/%d+/[%w_%-]+$") then status.Text="Check the shared webhook URL." return end
-        local http=request or http_request or (type(syn)=="table" and syn.request)
+        local http=type(request)=="function" and request or type(http_request)=="function" and http_request or (type(syn)=="table" and syn.request)
         if type(http)~="function" then status.Text="HTTP requests unavailable." return end
         if #queue>=150 then status.Text="Alert queue full." return end
         queue[#queue+1]=line
+        status.Text="Queued "..#queue.." rare card alert(s)."
         if sending then return end
         sending=true
         task.spawn(function()
@@ -4777,23 +4782,49 @@ do
             while alive and enabled and #queue>0 and manager.gatewayWebhook==url do
                 local body="**Zenith | "..player.Name.."**"
                 while #queue>0 and #body+#queue[1]<1850 do body=body.."\n"..table.remove(queue,1) end
-                local success,res=pcall(http,{Url=url,Method="POST",Headers={["Content-Type"]="application/json"},Body=HttpService:JSONEncode({content=body,allowed_mentions={parse={}}})})
-                local code=success and type(res)=="table" and tonumber(res.StatusCode) or 0
-                status.Text=code>=200 and code<300 and "Rare card alert sent." or "Webhook failed ("..code..")."
+                local payload=HttpService:JSONEncode({content=body,allowed_mentions={parse={}}})
+                for attempt=1,3 do
+                    if not alive or not enabled or manager.gatewayWebhook~=url then break end
+                    local success,res=pcall(http,{Url=url,Method="POST",Headers={["Content-Type"]="application/json"},Body=payload})
+                    local code=success and type(res)=="table" and tonumber(res.StatusCode) or 0
+                    if code>=200 and code<300 then
+                        status.Text="Discord received alerts (HTTP "..code..") • "..os.date("%H:%M:%S")
+                        break
+                    end
+                    status.Text="Discord failed (HTTP "..code..") • attempt "..attempt
+                    if attempt==3 or (code>0 and code<500 and code~=429) then break end
+                    local delay=attempt*2
+                    if code==429 then
+                        local decoded,data=pcall(function() return HttpService:JSONDecode(res.Body) end)
+                        if decoded and type(data)=="table" then delay=math.clamp(tonumber(data.retry_after) or delay,1,60)+.5 end
+                    end
+                    task.wait(delay)
+                end
                 task.wait(2)
             end
             table.clear(queue) sending=false
         end)
     end
-    local function card(c,source,weather)
+    local function card(c,source,weather,fallback)
         if not alive or type(c)~="table" then return end
         local n=tonumber(c.FinalN)
         if not n or n<1 then return end
+        if n>=threshold then
+            local now=os.clock()
+            local id=key(c)
+            local prev=recent[id]
+            if prev and now-prev.time<60 and (fallback or prev.fallback) then
+                if not fallback then prev.fallback=false end
+                return
+            end
+            recent[id]={time=now,fallback=fallback}
+            for k,v in pairs(recent) do if now-v.time>60 then recent[k]=nil end end
+        end
         local count=source=="Roll" and 1 or math.max(1,tonumber(c.Count) or 1)
         if source=="Roll" then
             started=started or os.clock() rolls=rolls+1
             if n>=threshold then hits=hits+1 end
-        elseif n>=threshold then towerHits=towerHits+count end
+        elseif n>=threshold and source~="Record" and source~="Manual" then towerHits=towerHits+count end
         if n<threshold then return end
         local level=c.BorderLevel or 1
         local line=source.." | "..tostring(c.BaseName or c.Name or "Unknown").." x"..count.." | 1/"..formatN(n).." | "..tostring(names[level] or ("Border "..level)).." | "..(c.IsShiny and "Shiny" or "Normal").." | "..tostring(weather or player:GetAttribute("CurrentWeather") or "Unknown")
@@ -4807,11 +4838,59 @@ do
         elseif remote.Name=="TowerGenerate" then
             links[remote]=remote.OnClientEvent:Connect(function(p)
                 if type(p)~="table" or p.Phase~="results" or p.Replay or type(p.Cards)~="table" then return end
-                for _,c in ipairs(p.Cards) do card(c,"Tower",p.Weather) end
+                local source=tostring(p.Mode or player:GetAttribute("LastTowerMode") or "Tower").." F"..tostring(p.Floor or "?")
+                local matches={}
+                for _,c in pairs(p.Cards) do
+                    if type(c)=="table" and (tonumber(c.FinalN) or 0)>=threshold then matches[#matches+1]=c end
+                end
+                table.sort(matches,function(a,b) return tonumber(a.FinalN)>tonumber(b.FinalN) end)
+                for _,c in ipairs(matches) do card(c,source,p.Weather) end
+                if matches[1] then last.Text=source.." | Best: "..tostring(matches[1].BaseName or matches[1].Name).." | 1/"..formatN(tonumber(matches[1].FinalN)).." | "..#matches.." qualifying entries" end
             end)
         end
     end
     for _,v in ipairs(RS:GetChildren()) do watch(v) end
+    local function readRecord(attr)
+        local ok,c=pcall(function() return HttpService:JSONDecode(player:GetAttribute(attr)) end)
+        if ok and type(c)=="table" then return c end
+    end
+    for _,attr in ipairs({"DailyRarestPull","RarestPull"}) do
+        links[attr]=player:GetAttributeChangedSignal(attr):Connect(function()
+            local c=readRecord(attr)
+            if not c or not enabled then return end
+            local weather=player:GetAttribute("CurrentWeather")
+            task.delay(8,function()
+                if alive and enabled then card(c,"Record",weather or "Unknown",true) end
+            end)
+        end)
+    end
+    for _,mode in ipairs({"Ascension","Infinite"}) do
+        local attr=mode=="Ascension" and "AscensionHistory" or "TowerHistory"
+        links[attr]=player:GetAttributeChangedSignal(attr):Connect(function()
+            if not enabled then return end
+            local startedAt=os.time()
+            task.delay(12,function()
+                if not alive or not enabled then return end
+                local remote=RS:FindFirstChild("TowerGenerations")
+                if not remote then return end
+                local ok,data=pcall(remote.InvokeServer,remote,"list",nil,mode)
+                local entry=ok and type(data)=="table" and type(data.List)=="table" and data.List[1]
+                if not alive or not enabled or type(entry)~="table" then return end
+                local stamp=tonumber(entry.Time or entry.Timestamp)
+                if stamp and math.abs(stamp-startedAt)<45 then
+                    card(entry.Best,mode.." F"..tostring(entry.Floor or "?"),entry.Weather,true)
+                end
+            end)
+        end)
+    end
+    local resend=button(panelRow(weatherPane,44),"Send daily best to Discord",UDim2.fromOffset(8,6),UDim2.new(1,-16,0,32))
+    resend.Activated:Connect(function()
+        if not enabled then status.Text="Enable Discord alerts first." return end
+        local c=readRecord("DailyRarestPull")
+        if not c or (tonumber(c.FinalN) or 0)<threshold then status.Text="No daily best above threshold." return end
+        recent[key(c)]=nil
+        card(c,"Manual",c.Weather or "Unknown")
+    end)
     links.add=RS.ChildAdded:Connect(watch)
     gui.Destroying:Connect(function() for _,link in pairs(links) do link:Disconnect() end table.clear(queue) end)
     local function tickStats()
