@@ -30,7 +30,7 @@ if type(gethui)=="function" then
     if ok and typeof(host)=="Instance" then uiHost=host end
 end
 local old=uiHost:FindFirstChild("SkillTreeBuildUI") or (uiHost~=playerGui and playerGui:FindFirstChild("SkillTreeBuildUI"))
-if old and old:GetAttribute("BuildVersion") == 55 then
+if old and old:GetAttribute("BuildVersion") == 56 then
     old.Enabled = true
     old.DisplayOrder=2147483647
     local window = old:FindFirstChild("Window")
@@ -273,7 +273,7 @@ local window = make("Frame", gui, {
     Position = UDim2.fromScale(0.5, 0.5), AnchorPoint = Vector2.new(0.5, 0.5),
     BackgroundColor3 = C.bg, BorderSizePixel = 0,
 })
-gui:SetAttribute("BuildVersion", 55)
+gui:SetAttribute("BuildVersion", 56)
 round(window, 18)
 make("UIStroke", window, {Thickness=1, Transparency=0.38, Color=C.accent})
 make("Frame", window, {Name="AccentLine", Position=UDim2.fromOffset(18, 0), Size=UDim2.new(1, -36, 0, 2), BackgroundColor3=C.accent, BorderSizePixel=0})
@@ -289,7 +289,7 @@ round(iconTile, 10)
 local icon = make("ImageLabel", iconTile, {BackgroundTransparency=1, Size=UDim2.fromScale(1, 1), Image="rbxthumb://type=GameIcon&id=" .. tostring(game.GameId or game.PlaceId) .. "&w=150&h=150", ScaleType=Enum.ScaleType.Crop})
 round(icon, 10)
 text(header, "ZENITH", UDim2.fromOffset(54, 6), UDim2.new(1, -62, 0, 19), 16).Font = Enum.Font.BuilderSansBold
-local versionTag=text(header,"V55",UDim2.fromOffset(54,27),UDim2.fromOffset(32,14),10)
+local versionTag=text(header,"V56",UDim2.fromOffset(54,27),UDim2.fromOffset(32,14),10)
 versionTag.TextXAlignment=Enum.TextXAlignment.Center versionTag.BackgroundTransparency=.08 round(versionTag,4)
 skin(versionTag,"BackgroundColor3","selected") skin(versionTag,"TextColor3","accent")
 do
@@ -2707,7 +2707,7 @@ do
         if state~=Enum.TeleportState.Started and state~=Enum.TeleportState.InProgress then return end
         local queue=queue_on_teleport or queueonteleport or (type(syn)=="table" and syn.queue_on_teleport)
         if type(queue)~="function" then show("Auto execute unavailable: no teleport queue API.") return end
-        local success=pcall(queue,"if not game:IsLoaded() then game.Loaded:Wait() end; loadstring(game:HttpGet('https://raw.githubusercontent.com/aquapy1075-blip/animecardclashscript/main/SkillTreeUI.lua?v=55'))()")
+        local success=pcall(queue,"if not game:IsLoaded() then game.Loaded:Wait() end; loadstring(game:HttpGet('https://raw.githubusercontent.com/aquapy1075-blip/animecardclashscript/main/SkillTreeUI.lua?v=56'))()")
         queued=success show(success and "Script queued for the next server. Save Config to restore preferences." or "Teleport queue failed.")
     end) end
     if teleports and teleports.TeleportInitFailed then connections[#connections+1]=teleports.TeleportInitFailed:Connect(function(who,_,message)
@@ -3540,6 +3540,7 @@ do
             local mode=normalizeTowerMode(packet.Mode) or normalizeTowerMode(observedMode) or "Infinite"
             observedMode=mode
             local run=manager.towerRuns[mode]
+            if type(packet.Floor)=="number" then manager.lastTowerMode=mode run.updated=os.clock() end
             if type(packet.Floor)=="number" then observedFloor[mode]=packet.Floor end
             local phase=type(packet.Phase)=="string" and packet.Phase:lower() or ""
             if phase=="lost" or phase=="giveup" or phase=="paused" or phase=="fled" or phase=="ended" then
@@ -3678,7 +3679,7 @@ end
 do
     manager.autoEndInfinite={enabled=false,mode="Floor",floor=500,minimumFloor=500,potions={},weather={Eclipse=true}}
     local stopped,busyEnd=false,false
-    local sentRun={}
+    local settleTime=3
     local usage={}
     local function inventory()
         local ok,result=pcall(function() return HttpService:JSONDecode(player:GetAttribute("BackpackData")) end)
@@ -3830,19 +3831,20 @@ do
             record={id=run.id,used={}}
             usage[run.mode]=record
         end
-        if record.pending then
-            local item=record.pending
-            local bag=inventory()
-            if not bag or (tonumber(bag[item.name]) or 0)>item.expected then
-                statusLabel.Text="Waiting for confirmation: "..item.name..". No repeat use."
+        if record.sentAt then
+            local state=manager.towerRuns[run.mode]
+            if record.attempts>=3 and os.clock()-record.sentAt>=5 then
+                statusLabel.Text="End unconfirmed after 3 requests. Check "..run.mode.." manually." return
+            end
+            if not state.updated or state.updated<=record.sentAt or os.clock()-record.sentAt<5 then
+                statusLabel.Text="Waiting for "..run.mode.." to end (attempt "..record.attempts..")."
                 return
             end
-            record.used[item.name]=(record.used[item.name] or 0)+item.count
-            record.pending=nil
         end
         if record.retryAt and os.clock()<record.retryAt then statusLabel.Text=record.message return end
         local function ready()
-            if not valid(run) or manager.autoEndInfinite~=options then return false end
+            if not valid(run) or manager.lastTowerMode~=run.mode or manager.autoEndInfinite~=options then return false end
+            if record.committed then return true end
             local floor=manager.towerRuns[run.mode].floor
             if options.mode=="Weather" then
                 return floor>=options.minimumFloor and currentWeather and options.weather[currentWeather]==true
@@ -3855,7 +3857,7 @@ do
                 assert(dialog and dialog:IsA("RemoteEvent"),"TowerDialog unavailable")
                 if not ready() then return end
                 local plan={}
-                for name,count in pairs(options.potions) do
+                for name,count in pairs(record.plan or options.potions) do
                     local remaining=count-(record.used[name] or 0)
                     if remaining>0 then plan[#plan+1]={name=name,count=remaining} end
                 end
@@ -3873,24 +3875,38 @@ do
                     local before=tonumber((inventory() or {})[item.name]) or 0
                     assert(before>=item.count,"Not enough "..item.name)
                     statusLabel.Text="Using "..item.count.." x "..item.name.." before ending "..run.mode
-                    record.pending={name=item.name,count=item.count,expected=before-item.count}
                     useItem:FireServer(item.name,item.count)
-                    for _=1,40 do
+                    record.committed=true
+                    record.plan=record.plan or table.clone(options.potions)
+                    record.used[item.name]=(record.used[item.name] or 0)+item.count
+                    record.settleUntil=os.clock()+settleTime
+                    local confirmed=false
+                    for _=1,24 do
                         task.wait(.25)
-                        if not valid(run) then return end
+                        if not ready() then return end
                         local bag=inventory()
                         if bag and (tonumber(bag[item.name]) or 0)<=before-item.count then
-                            record.used[item.name]=(record.used[item.name] or 0)+item.count
-                            record.pending=nil
+                            confirmed=true
+                            record.settleUntil=os.clock()+settleTime
                             break
                         end
                     end
-                    if record.pending then return end
+                    if not confirmed then
+                        record.uncertain=true
+                        record.settleUntil=os.clock()+settleTime
+                    end
                     task.wait(.5)
+                end
+                while record.settleUntil and os.clock()<record.settleUntil do
+                    if not ready() then return end
+                    statusLabel.Text=(record.uncertain and "Inventory unconfirmed. " or "Potions used. ").."Ending "..run.mode.." in "..math.ceil(record.settleUntil-os.clock()).."s."
+                    task.wait(.15)
                 end
                 if not ready() then return end
                 dialog:FireServer("giveup")
-                sentRun[run.mode]=run.id
+                record.committed=true record.plan=record.plan or {}
+                record.sentAt=os.clock()
+                record.attempts=(record.attempts or 0)+1
                 statusLabel.Text="End requested for "..run.mode.." at floor "..run.floor.."."
             end)
             if not ok then
@@ -3911,10 +3927,11 @@ do
                     activeCount=activeCount+1
                     local run={id=state.id,mode=mode,floor=state.floor}
                     local threshold=options.mode=="Weather" and options.minimumFloor or options.floor
-                    if state.floor>=threshold
-                        and sentRun[mode]~=state.id
+                    local record=usage[mode]
+                    local committed=record and record.id==state.id and record.committed
+                    if manager.lastTowerMode==mode and (committed or (state.floor>=threshold
                         and (options.mode~="Weather" or (currentWeather and options.weather[currentWeather]==true))
-                        and not manager.weatherPotionPending then
+                        and not manager.weatherPotionPending)) then
                         requestEnd(run)
                         task.delay(.5,pulse) return
                     end
