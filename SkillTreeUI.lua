@@ -30,7 +30,7 @@ if type(gethui)=="function" then
     if ok and typeof(host)=="Instance" then uiHost=host end
 end
 local old=uiHost:FindFirstChild("SkillTreeBuildUI") or (uiHost~=playerGui and playerGui:FindFirstChild("SkillTreeBuildUI"))
-if old and old:GetAttribute("BuildVersion") == 50 then
+if old and old:GetAttribute("BuildVersion") == 51 then
     old.Enabled = true
     old.DisplayOrder=2147483647
     local window = old:FindFirstChild("Window")
@@ -273,7 +273,7 @@ local window = make("Frame", gui, {
     Position = UDim2.fromScale(0.5, 0.5), AnchorPoint = Vector2.new(0.5, 0.5),
     BackgroundColor3 = C.bg, BorderSizePixel = 0,
 })
-gui:SetAttribute("BuildVersion", 50)
+gui:SetAttribute("BuildVersion", 51)
 round(window, 18)
 make("UIStroke", window, {Thickness=1, Transparency=0.38, Color=C.accent})
 make("Frame", window, {Name="AccentLine", Position=UDim2.fromOffset(18, 0), Size=UDim2.new(1, -36, 0, 2), BackgroundColor3=C.accent, BorderSizePixel=0})
@@ -289,7 +289,7 @@ round(iconTile, 10)
 local icon = make("ImageLabel", iconTile, {BackgroundTransparency=1, Size=UDim2.fromScale(1, 1), Image="rbxthumb://type=GameIcon&id=" .. tostring(game.GameId or game.PlaceId) .. "&w=150&h=150", ScaleType=Enum.ScaleType.Crop})
 round(icon, 10)
 text(header, "ZENITH", UDim2.fromOffset(54, 6), UDim2.new(1, -62, 0, 19), 16).Font = Enum.Font.BuilderSansBold
-local versionTag=text(header,"V50",UDim2.fromOffset(54,27),UDim2.fromOffset(32,14),10)
+local versionTag=text(header,"V51",UDim2.fromOffset(54,27),UDim2.fromOffset(32,14),10)
 versionTag.TextXAlignment=Enum.TextXAlignment.Center versionTag.BackgroundTransparency=.08 round(versionTag,4)
 skin(versionTag,"BackgroundColor3","selected") skin(versionTag,"TextColor3","accent")
 do
@@ -2707,7 +2707,7 @@ do
         if state~=Enum.TeleportState.Started and state~=Enum.TeleportState.InProgress then return end
         local queue=queue_on_teleport or queueonteleport or (type(syn)=="table" and syn.queue_on_teleport)
         if type(queue)~="function" then show("Auto execute unavailable: no teleport queue API.") return end
-        local success=pcall(queue,"if not game:IsLoaded() then game.Loaded:Wait() end; loadstring(game:HttpGet('https://raw.githubusercontent.com/aquapy1075-blip/animecardclashscript/main/SkillTreeUI.lua?v=50'))()")
+        local success=pcall(queue,"if not game:IsLoaded() then game.Loaded:Wait() end; loadstring(game:HttpGet('https://raw.githubusercontent.com/aquapy1075-blip/animecardclashscript/main/SkillTreeUI.lua?v=51'))()")
         queued=success show(success and "Script queued for the next server. Save Config to restore preferences." or "Teleport queue failed.")
     end) end
     if teleports and teleports.TeleportInitFailed then connections[#connections+1]=teleports.TeleportInitFailed:Connect(function(who,_,message)
@@ -3079,13 +3079,16 @@ do
             elseif type(response)=="table" and response.StatusCode and (response.StatusCode<200 or response.StatusCode>=300) then show("Gateway spawned; webhook HTTP "..tostring(response.StatusCode)..".") end
         end)
     end
-    local function join(gate)
+    local function join(gate,manual)
         if joining or stopped or not alive then return end
         if not gate or not gate.Parent then show("No selected gateway is active.") return end
         if player:GetAttribute("InGateway") then show("Already inside a gateway.") return end
         local char=player.Character
         local root=char and char:FindFirstChild("HumanoidRootPart")
         if not root then show("Character is not ready.") return end
+        if player:GetAttribute("InRaid") then show("Waiting for raid to finish.") return end
+        if not manual and (not manager.autoGateway or current()~=gate) then return end
+        manager.enteringGate=true
         joining=true lastAttempt[gate]=os.clock()
         task.spawn(function()
             local ok,err=pcall(function()
@@ -3109,14 +3112,22 @@ do
                     if gate.Name=="InfinityCastle" then
                         for _,child in ipairs(gate:GetChildren()) do if child.Name:lower():find("door",1,true) then sources[#sources+1]=child end end
                     end
+                    if #sources==0 then sources[1]=gate end
                     for _,source in ipairs(sources) do
+                        if source:GetAttribute("Open")==false or source:GetAttribute("Closed")==true then continue end
+                        if source~=gate and source:IsA("Model") and source:FindFirstChildWhichIsA("BasePart",true) then
+                            local cf,size=source:GetBoundingBox()
+                            candidates[#candidates+1]={part=source,score=1,cf=cf,size=size}
+                        end
                         if source:IsA("BasePart") then candidates[#candidates+1]={part=source,score=2} end
                         for _,part in ipairs(source:GetDescendants()) do
                             if part:IsA("BasePart") then
                                 local name=part.Name:lower()
                                 local score=(name:find("trigger",1,true) or name:find("hitbox",1,true) or name:find("touch",1,true)) and 10 or 0
                                 if score==0 and (name:find("portal",1,true) or name:find("core",1,true) or name:find("door",1,true)) then score=5 end
-                                if score>0 then candidates[#candidates+1]={part=part,score=score} end
+                                if part:FindFirstChildOfClass("TouchTransmitter") then score=15 end
+                                if name=="entrance" then score=math.max(score,6) end
+                                if score>0 and part.CanTouch then candidates[#candidates+1]={part=part,score=score} end
                             end
                         end
                     end
@@ -3124,10 +3135,12 @@ do
                 assert(#candidates>0,"entrance not loaded; retrying")
                 table.sort(candidates,function(a,b)
                     if a.score~=b.score then return a.score>b.score end
-                    return (a.part.Position-root.Position).Magnitude<(b.part.Position-root.Position).Magnitude
+                    return (a.cf or a.part.CFrame).Position.Y<(b.cf or b.part.CFrame).Position.Y
                 end)
                 attemptNumber[gate]=(attemptNumber[gate] or 0)+1
-                local target=candidates[(attemptNumber[gate]-1)%math.min(#candidates,3)+1]
+                local best=1
+                while best<#candidates and candidates[best+1].score==candidates[1].score do best=best+1 end
+                local target=candidates[(attemptNumber[gate]-1)%math.min(best,3)+1]
                 assert(gate.Parent and target.part.Parent,"gateway expired")
                 if target.prompt then
                     assert(type(fireproximityprompt)=="function","executor prompt support unavailable")
@@ -3140,14 +3153,46 @@ do
                     char:PivotTo(CFrame.new(target.part.Position+Vector3.new(0,3,0)))
                 else
                     local part=target.part
-                    char:PivotTo(part.CFrame-part.CFrame.LookVector*3+Vector3.new(0,2,0))
-                    task.wait(.2)
-                    assert(gate.Parent and part.Parent,"gateway expired")
-                    char:PivotTo(part.CFrame+part.CFrame.LookVector*2+Vector3.new(0,2,0))
-                    if type(firetouchinterest)=="function" then
-                        pcall(firetouchinterest,root,part,1)
-                        pcall(firetouchinterest,root,part,0)
+                    local hum=assert(char:FindFirstChildOfClass("Humanoid"),"character unavailable")
+                    local cf,size=target.cf or part.CFrame,target.size or part.Size
+                    local floorDoor=gate.Name=="InfinityCastle"
+                    local axes={{cf.RightVector,size.X},{cf.LookVector,size.Z},{cf.UpVector,size.Y}}
+                    table.sort(axes,function(a,b)
+                        return (a[2]+1000*math.abs(a[1].Y))<(b[2]+1000*math.abs(b[1].Y))
+                    end)
+                    local attempt=attemptNumber[gate]
+                    local axis=axes[attempt%3==0 and 2 or 1]
+                    local dir=Vector3.new(axis[1].X,0,axis[1].Z).Unit
+                    if attempt%2==0 then dir=-dir end
+                    local center=cf.Position
+                    local offset=math.clamp(axis[2]/2+4,6,16)
+                    local from=center-dir*offset
+                    local params=RaycastParams.new()
+                    params.FilterType=Enum.RaycastFilterType.Exclude
+                    params.FilterDescendantsInstances={char,gate}
+                    params.RespectCanCollide=true
+                    local ground=workspace:Raycast(from+Vector3.new(0,5,0),Vector3.new(0,-math.max(18,size.Y+10),0),params)
+                    local height=math.max(3,hum.HipHeight+root.Size.Y/2)
+                    local y=(ground and ground.Position.Y or center.Y-(floorDoor and 0 or size.Y/2))+height
+                    from=Vector3.new(from.X,y,from.Z)
+                    local goal=Vector3.new(center.X,y,center.Z)+dir*(floorDoor and 0 or offset)
+                    local function live()
+                        return alive and not stopped and gate.Parent and (part==gate or part:IsDescendantOf(gate))
+                            and player.Character==char and hum.Health>0 and not player:GetAttribute("InGateway")
+                            and not player:GetAttribute("InRaid") and (manual or (manager.autoGateway and current()==gate))
                     end
+                    if not live() then return end
+                    char:PivotTo(CFrame.lookAt(from,goal))
+                    root.AssemblyLinearVelocity=Vector3.zero
+                    show("Walking into "..gate.Name.." ("..attempt..").")
+                    for step=1,24 do
+                        if not live() then break end
+                        if step%4==1 then hum:MoveTo(goal) end
+                        local delta=goal-root.Position
+                        if Vector3.new(delta.X,0,delta.Z).Magnitude<1.5 or root.Position.Y<y-6 then break end
+                        task.wait(.1)
+                    end
+                    if player.Character==char and root.Parent and not player:GetAttribute("InGateway") and not player:GetAttribute("InRaid") then hum:MoveTo(root.Position) end
                 end
                 for _=1,16 do
                     if player:GetAttribute("InGateway") then break end
@@ -3164,10 +3209,10 @@ do
                 failed[gate]=(failed[gate] or 0)+1
                 show("Join failed ("..failed[gate].."/3): "..tostring(err))
             end
-            joining=false
+            joining=false manager.enteringGate=false
         end)
     end
-    manager.joinGateway=function() local gate=current() if gate then failed[gate]=0 end join(gate) end
+    manager.joinGateway=function() local gate=current() if gate then failed[gate]=0 end join(gate,true) end
     local function spawn(gate)
         if stopped or not names[gate.Name] or seen[gate] then return end
         seen[gate]=true
@@ -3781,7 +3826,7 @@ do
 end
 
 do
-    manager.autoRaid={enabled=false,raid="Mahoraga",difficulty="Normal"}
+    manager.autoRaid={enabled=false,hideUI=false,raid="Mahoraga",difficulty="Normal"}
     local event=RS:FindFirstChild("RaidEvent")
     local ok,data=pcall(function() return require(RS:FindFirstChild("RaidData")) end)
     data=ok and type(data)=="table" and data or {Raids={}}
@@ -3822,6 +3867,59 @@ do
     local row=panelRow(raidPane,44)
     text(row,"Auto Start / Walk Raid",UDim2.fromOffset(10,0),UDim2.new(1,-130,1,0),13)
     local toggle=button(row,"OFF",UDim2.new(1,-110,0,6),UDim2.fromOffset(100,32)) toggle.Name="AutoRaidToggle"
+    local hideRow=panelRow(raidPane,44)
+    text(hideRow,"Hide Raid UI",UDim2.fromOffset(10,0),UDim2.new(1,-130,1,0),13)
+    local hide=button(hideRow,"OFF",UDim2.new(1,-110,0,6),UDim2.fromOffset(100,32))
+    hide.Name="HideRaidUIToggle"
+    local watchedUI,uiLinks={},{}
+    local lastInput=-math.huge
+    uiLinks[1]=UIS.InputBegan:Connect(function(input)
+        local kind=input.UserInputType
+        if kind==Enum.UserInputType.MouseButton1 or kind==Enum.UserInputType.Touch
+            or kind==Enum.UserInputType.Keyboard or kind==Enum.UserInputType.Gamepad1 then lastInput=os.clock() end
+    end)
+    local function syncRaid(screen,record)
+        if not screen.Parent or record.guild then return end
+        if manager.autoRaid.hideUI then
+            if screen.Enabled then record.restore=true screen.Enabled=false end
+        elseif record.restore then
+            record.restore=false screen.Enabled=true
+        end
+    end
+    local function watchUI(screen)
+        if not screen:IsA("ScreenGui") or watchedUI[screen] then return end
+        local guild=screen.Name=="GuildScreen"
+        if not guild and screen.Name~="RaidGui" and screen.Name~="RaidBossGui" then return end
+        local record={guild=guild}
+        watchedUI[screen]=record
+        local function changed()
+            if stopped or not alive or not screen.Parent then return end
+            if guild then
+                if screen.Enabled and manager.autoRaid.enabled and player:GetAttribute("InRaid")==manager.autoRaid.raid
+                    and os.clock()-lastInput>1.5 and not UIS:GetFocusedTextBox() then
+                    screen.Enabled=false
+                end
+            else syncRaid(screen,record) end
+        end
+        record.link=screen:GetPropertyChangedSignal("Enabled"):Connect(changed)
+        record.removed=screen.Destroying:Connect(function()
+            record.link:Disconnect() watchedUI[screen]=nil
+        end)
+        if not guild then syncRaid(screen,record) end
+    end
+    uiLinks[2]=playerGui.ChildAdded:Connect(watchUI)
+    for _,screen in ipairs(playerGui:GetChildren()) do watchUI(screen) end
+    gui.Destroying:Connect(function()
+        for _,link in ipairs(uiLinks) do link:Disconnect() end
+        for screen,record in pairs(watchedUI) do
+            record.link:Disconnect() record.removed:Disconnect()
+            if record.restore and screen.Parent then screen.Enabled=true end
+        end
+    end)
+    hide.Activated:Connect(function()
+        manager.autoRaid.hideUI=not manager.autoRaid.hideUI
+        manager.refreshAutoRaid() remember()
+    end)
     local raidRow=panelRow(raidPane,44)
     text(raidRow,"Raid",UDim2.fromOffset(10,0),UDim2.new(1,-190,1,0),13)
     local raidButton=button(raidRow,"Divine General",UDim2.new(1,-174,0,6),UDim2.fromOffset(164,32)) raidButton.Name="AutoRaidSelector" dropdownChevron(raidButton)
@@ -3849,15 +3947,20 @@ do
         raidStartedAt=nil
     end
     manager.refreshAutoRaid=function()
+        hide.Text=manager.autoRaid.hideUI and "ON" or "OFF"
+        hide:SetAttribute("ToggleState",manager.autoRaid.hideUI)
+        hide.BackgroundColor3=manager.autoRaid.hideUI and C.selected or C.field
+        for screen,record in pairs(watchedUI) do syncRaid(screen,record) end
         local spec=raidSpec()
         toggle.Text=manager.autoRaid.enabled and "ON" or "OFF" toggle:SetAttribute("ToggleState",manager.autoRaid.enabled)
         toggle.BackgroundColor3=manager.autoRaid.enabled and C.selected or C.field
         raidButton.Text=spec and spec.Name or manager.autoRaid.raid diffButton.Text=manager.autoRaid.difficulty
     end
-    manager.exportAutoRaid=function() local o=manager.autoRaid return {enabled=o.enabled,raid=o.raid,difficulty=o.difficulty} end
+    manager.exportAutoRaid=function() local o=manager.autoRaid return {enabled=o.enabled,hideUI=o.hideUI,raid=o.raid,difficulty=o.difficulty} end
     manager.restoreAutoRaid=function(raw)
         raw=type(raw)=="table" and raw or {}
         manager.autoRaid.enabled=raw.enabled==true
+        manager.autoRaid.hideUI=raw.hideUI==true
         for _,spec in ipairs(data.Raids or {}) do if spec.Id==raw.raid then manager.autoRaid.raid=raw.raid break end end
         manager.autoRaid.difficulty="Normal"
         local spec=raidSpec()
@@ -4131,7 +4234,9 @@ do
                     visited[target.model]=true
                     humanoid:MoveTo(root.Position)
                     local prompt=target.model:FindFirstChildWhichIsA("ProximityPrompt",true)
-                    if prompt and prompt.Enabled and type(fireproximityprompt)=="function" and (root.Position-target.part.Position).Magnitude<=(prompt.MaxActivationDistance or 10) then fireproximityprompt(prompt) end
+                    if prompt and prompt.Enabled and type(fireproximityprompt)=="function"
+                        and not (prompt.Name.." "..prompt.ActionText.." "..prompt.ObjectText):lower():find("guild",1,true)
+                        and (root.Position-target.part.Position).Magnitude<=(prompt.MaxActivationDistance or 10) then fireproximityprompt(prompt) end
                     statusLabel.Text="Reached "..target.model.Name..". Next NPC in 1s."
                     task.wait(1)
                 elseif active() then
@@ -4147,6 +4252,10 @@ do
     end
     local function pulse()
         if stopped or not alive then return end
+        if manager.enteringGate or player:GetAttribute("InGateway") then
+            statusLabel.Text="Waiting for gateway exit."
+            task.delay(.25,pulse) return
+        end
         if raidStartedAt then runClock.Text="Run time: "..duration(os.clock()-raidStartedAt) end
         if manager.autoRaid.enabled and not walking then
             local spec=raidSpec() local now=os.clock()
