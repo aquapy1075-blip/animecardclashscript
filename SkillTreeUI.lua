@@ -30,7 +30,7 @@ if type(gethui)=="function" then
     if ok and typeof(host)=="Instance" then uiHost=host end
 end
 local old=uiHost:FindFirstChild("SkillTreeBuildUI") or (uiHost~=playerGui and playerGui:FindFirstChild("SkillTreeBuildUI"))
-if old and old:GetAttribute("BuildVersion") == 51 then
+if old and old:GetAttribute("BuildVersion") == 52 then
     old.Enabled = true
     old.DisplayOrder=2147483647
     local window = old:FindFirstChild("Window")
@@ -273,7 +273,7 @@ local window = make("Frame", gui, {
     Position = UDim2.fromScale(0.5, 0.5), AnchorPoint = Vector2.new(0.5, 0.5),
     BackgroundColor3 = C.bg, BorderSizePixel = 0,
 })
-gui:SetAttribute("BuildVersion", 51)
+gui:SetAttribute("BuildVersion", 52)
 round(window, 18)
 make("UIStroke", window, {Thickness=1, Transparency=0.38, Color=C.accent})
 make("Frame", window, {Name="AccentLine", Position=UDim2.fromOffset(18, 0), Size=UDim2.new(1, -36, 0, 2), BackgroundColor3=C.accent, BorderSizePixel=0})
@@ -289,7 +289,7 @@ round(iconTile, 10)
 local icon = make("ImageLabel", iconTile, {BackgroundTransparency=1, Size=UDim2.fromScale(1, 1), Image="rbxthumb://type=GameIcon&id=" .. tostring(game.GameId or game.PlaceId) .. "&w=150&h=150", ScaleType=Enum.ScaleType.Crop})
 round(icon, 10)
 text(header, "ZENITH", UDim2.fromOffset(54, 6), UDim2.new(1, -62, 0, 19), 16).Font = Enum.Font.BuilderSansBold
-local versionTag=text(header,"V51",UDim2.fromOffset(54,27),UDim2.fromOffset(32,14),10)
+local versionTag=text(header,"V52",UDim2.fromOffset(54,27),UDim2.fromOffset(32,14),10)
 versionTag.TextXAlignment=Enum.TextXAlignment.Center versionTag.BackgroundTransparency=.08 round(versionTag,4)
 skin(versionTag,"BackgroundColor3","selected") skin(versionTag,"TextColor3","accent")
 do
@@ -2707,7 +2707,7 @@ do
         if state~=Enum.TeleportState.Started and state~=Enum.TeleportState.InProgress then return end
         local queue=queue_on_teleport or queueonteleport or (type(syn)=="table" and syn.queue_on_teleport)
         if type(queue)~="function" then show("Auto execute unavailable: no teleport queue API.") return end
-        local success=pcall(queue,"if not game:IsLoaded() then game.Loaded:Wait() end; loadstring(game:HttpGet('https://raw.githubusercontent.com/aquapy1075-blip/animecardclashscript/main/SkillTreeUI.lua?v=51'))()")
+        local success=pcall(queue,"if not game:IsLoaded() then game.Loaded:Wait() end; loadstring(game:HttpGet('https://raw.githubusercontent.com/aquapy1075-blip/animecardclashscript/main/SkillTreeUI.lua?v=52'))()")
         queued=success show(success and "Script queued for the next server. Save Config to restore preferences." or "Teleport queue failed.")
     end) end
     if teleports and teleports.TeleportInitFailed then connections[#connections+1]=teleports.TeleportInitFailed:Connect(function(who,_,message)
@@ -3086,8 +3086,10 @@ do
         local char=player.Character
         local root=char and char:FindFirstChild("HumanoidRootPart")
         if not root then show("Character is not ready.") return end
-        if player:GetAttribute("InRaid") then show("Waiting for raid to finish.") return end
         if not manual and (not manager.autoGateway or current()~=gate) then return end
+        if not manager.pauseRaidForGate then return end
+        local allowed,reason=manager.pauseRaidForGate(gate,char,manual)
+        if not allowed then show(reason) return end
         manager.enteringGate=true
         joining=true lastAttempt[gate]=os.clock()
         task.spawn(function()
@@ -3179,7 +3181,7 @@ do
                     local function live()
                         return alive and not stopped and gate.Parent and (part==gate or part:IsDescendantOf(gate))
                             and player.Character==char and hum.Health>0 and not player:GetAttribute("InGateway")
-                            and not player:GetAttribute("InRaid") and (manual or (manager.autoGateway and current()==gate))
+                            and (manual or (manager.autoGateway and current()==gate))
                     end
                     if not live() then return end
                     char:PivotTo(CFrame.lookAt(from,goal))
@@ -3192,7 +3194,7 @@ do
                         if Vector3.new(delta.X,0,delta.Z).Magnitude<1.5 or root.Position.Y<y-6 then break end
                         task.wait(.1)
                     end
-                    if player.Character==char and root.Parent and not player:GetAttribute("InGateway") and not player:GetAttribute("InRaid") then hum:MoveTo(root.Position) end
+                    if player.Character==char and root.Parent and not player:GetAttribute("InGateway") then hum:MoveTo(root.Position) end
                 end
                 for _=1,16 do
                     if player:GetAttribute("InGateway") then break end
@@ -3208,6 +3210,12 @@ do
             if not ok then
                 failed[gate]=(failed[gate] or 0)+1
                 show("Join failed ("..failed[gate].."/3): "..tostring(err))
+            end
+            local trip=manager.raidTrip
+            if trip and trip.gate==gate then
+                if player:GetAttribute("InGateway") then trip.inside=true end
+                trip.doneTrying=manual or (failed[gate] or 0)>=3
+                trip.waitUntil=os.clock()+1
             end
             joining=false manager.enteringGate=false
         end)
@@ -3233,7 +3241,10 @@ do
     if workspace.ChildAdded then listeners[#listeners+1]=workspace.ChildAdded:Connect(attach) end
     if active then attach(active) end
     listeners[#listeners+1]=player:GetAttributeChangedSignal("InGateway"):Connect(function()
-        if player:GetAttribute("InGateway") then show("Joined gateway.") end
+        if player:GetAttribute("InGateway") then
+            if manager.raidTrip then manager.raidTrip.inside=true end
+            show("Joined gateway.")
+        end
     end)
     local function pulse()
         if stopped or not alive then return end
@@ -3973,15 +3984,73 @@ do
         local char=player.Character local humanoid=char and char:FindFirstChildOfClass("Humanoid") local root=char and char:FindFirstChild("HumanoidRootPart")
         if walking and humanoid and root then humanoid:MoveTo(root.Position) end
     end
+    function manager.pauseRaidForGate(gate,char,manual)
+        local trip=manager.raidTrip
+        if trip then
+            if trip.gate~=gate or trip.inside or trip.returning then return false,"Returning to the previous raid." end
+            return true
+        end
+        local id=player:GetAttribute("InRaid")
+        if not id then return true end
+        if not manager.autoRaid.enabled or id~=manager.autoRaid.raid or finished then
+            return false,"Waiting for the current raid."
+        end
+        local spec=raidSpec()
+        local folder=spec and spec.Map and workspace:FindFirstChild(spec.Map.Folder or "")
+        manager.raidTrip={gate=gate,raid=id,pivot=char:GetPivot(),run=folder and folder:FindFirstChild("Run"),manual=manual}
+        stopMoving()
+        statusLabel.Text="Raid movement paused for "..gate.Name.."."
+        return true
+    end
+    local function resumeTrip(trip)
+        if not manager.autoRaid.enabled then manager.raidTrip=nil return end
+        if trip.inside and trip.gate:IsDescendantOf(workspace) then
+            statusLabel.Text="Waiting for "..trip.gate.Name.." to close." return
+        end
+        if not trip.inside and not trip.doneTrying and manager.autoGateway and trip.gate:IsDescendantOf(workspace)
+            and (manager.gatewayChoice=="Any" or manager.gatewayChoice==trip.gate.Name) then
+            statusLabel.Text="Raid paused. Waiting for gateway retry." return
+        end
+        local now=os.clock()
+        if now<(trip.waitUntil or 0) then return end
+        if trip.invalid or manager.autoRaid.raid~=trip.raid or (party and party.Raid and party.Raid~=trip.raid)
+            or (party and party.State=="lobby") then
+            manager.autoRaid.enabled=false manager.raidTrip=nil
+            manager.refreshAutoRaid() remember()
+            statusLabel.Text="Previous raid ended. Auto Raid stopped without starting another run."
+            return
+        end
+        local char=player.Character
+        local hum=char and char:FindFirstChildOfClass("Humanoid")
+        local root=char and char:FindFirstChild("HumanoidRootPart")
+        if not root or not hum or hum.Health<=0 then statusLabel.Text="Waiting for character to return." return end
+        local id=player:GetAttribute("InRaid")
+        local sameRun=trip.run and trip.run:IsDescendantOf(workspace)
+        if (id and id~=trip.raid) or (not id and not sameRun) then
+            statusLabel.Text="Waiting for the previous raid. No new run will start." return
+        end
+        if trip.returning and id==trip.raid and ((root.Position-trip.pivot.Position).Magnitude<18) then
+            manager.raidTrip=nil lastRequest=now
+            statusLabel.Text="Back in "..trip.raid..". Resuming route." return
+        end
+        if (trip.tries or 0)>=3 then
+            statusLabel.Text="Return unconfirmed. Use the raid Return button. New runs blocked." return
+        end
+        trip.returning=true trip.tries=(trip.tries or 0)+1 trip.waitUntil=now+1.5
+        char:PivotTo(trip.pivot)
+        root.AssemblyLinearVelocity=Vector3.zero
+        hum:MoveTo(root.Position)
+        statusLabel.Text="Returning to the previous "..trip.raid.." run."
+    end
     toggle.Activated:Connect(function()
         manager.autoRaid.enabled=not manager.autoRaid.enabled
-        if not manager.autoRaid.enabled then stopMoving() end
+        if not manager.autoRaid.enabled then manager.raidTrip=nil stopMoving() end
         manager.refreshAutoRaid() remember()
     end)
     raidButton.Activated:Connect(function()
         local choices={} for _,spec in ipairs(data.Raids or {}) do choices[#choices+1]={Id=spec.Id,Label=spec.Name} end
         manager.openChoice("Raid",choices,manager.autoRaid.raid,function(value)
-            if player:GetAttribute("InRaid") then statusLabel.Text="Leave your current raid before changing raid." return end
+            if manager.raidTrip or player:GetAttribute("InRaid") then statusLabel.Text="Leave your current raid before changing raid." return end
             manager.autoRaid.raid=value manager.autoRaid.difficulty="Normal" party=nil finished=false stopMoving() manager.refreshAutoRaid() remember()
         end,raidButton,"AutoRaidOption_")
     end)
@@ -4001,17 +4070,18 @@ do
                 party=packet
                 if type(party)=="table" and (party.State=="boss" or party.State=="cinematic") then stopMoving() end
                 if type(party)=="table" and party.State=="lobby" then finished=false end
+                if kind=="started" and manager.raidTrip then manager.raidTrip.invalid=true end
                 if kind=="started" then raidStartedAt=os.clock() finished=false cleared={} visited=setmetatable({},{__mode="k"}) generation=generation+1 end
             elseif kind=="stageCleared" and type(packet)=="table" then cleared[packet.Marker or ""]=true
             -- raidView is emitted every combat tick, including ordinary raid NPCs.
             -- Only authoritative party boss/cinematic states should stop the route.
-            elseif kind=="result" then if not finished then recordRun(packet) end finished=true stopMoving() lastRequest=os.clock()
-            elseif kind=="closed" then party=nil finished=false raidStartedAt=nil stopMoving()
+            elseif kind=="result" then if manager.raidTrip then manager.raidTrip.invalid=true end if not finished then recordRun(packet) end finished=true stopMoving() lastRequest=os.clock()
+            elseif kind=="closed" then if manager.raidTrip then manager.raidTrip.invalid=true end party=nil finished=false raidStartedAt=nil stopMoving()
             elseif kind=="toast" and manager.autoRaid.enabled then statusLabel.Text=tostring(packet) end
         end)
     end
     local function valid(token,char)
-        return not stopped and alive and manager.autoRaid.enabled and generation==token and player.Character==char and not finished and player:GetAttribute("InRaid")==manager.autoRaid.raid
+        return not stopped and alive and manager.autoRaid.enabled and not manager.raidTrip and not manager.enteringGate and generation==token and player.Character==char and not finished and player:GetAttribute("InRaid")==manager.autoRaid.raid
     end
     local function targets(spec,root)
         local folder=workspace:FindFirstChild(spec.Map and spec.Map.Folder or "")
@@ -4253,7 +4323,15 @@ do
     local function pulse()
         if stopped or not alive then return end
         if manager.enteringGate or player:GetAttribute("InGateway") then
+            if manager.raidTrip and player:GetAttribute("InGateway") then
+                manager.raidTrip.inside=true manager.raidTrip.waitUntil=os.clock()+1
+            end
             statusLabel.Text="Waiting for gateway exit."
+            task.delay(.25,pulse) return
+        end
+        if manager.raidTrip then
+            local ok,err=pcall(resumeTrip,manager.raidTrip)
+            if not ok then statusLabel.Text="Raid return pending: "..tostring(err) end
             task.delay(.25,pulse) return
         end
         if raidStartedAt then runClock.Text="Run time: "..duration(os.clock()-raidStartedAt) end
