@@ -30,7 +30,7 @@ if type(gethui)=="function" then
     if ok and typeof(host)=="Instance" then uiHost=host end
 end
 local old=uiHost:FindFirstChild("SkillTreeBuildUI") or (uiHost~=playerGui and playerGui:FindFirstChild("SkillTreeBuildUI"))
-if old and old:GetAttribute("BuildVersion") == 56 then
+if old and old:GetAttribute("BuildVersion") == 57 then
     old.Enabled = true
     old.DisplayOrder=2147483647
     local window = old:FindFirstChild("Window")
@@ -273,7 +273,7 @@ local window = make("Frame", gui, {
     Position = UDim2.fromScale(0.5, 0.5), AnchorPoint = Vector2.new(0.5, 0.5),
     BackgroundColor3 = C.bg, BorderSizePixel = 0,
 })
-gui:SetAttribute("BuildVersion", 56)
+gui:SetAttribute("BuildVersion", 57)
 round(window, 18)
 make("UIStroke", window, {Thickness=1, Transparency=0.38, Color=C.accent})
 make("Frame", window, {Name="AccentLine", Position=UDim2.fromOffset(18, 0), Size=UDim2.new(1, -36, 0, 2), BackgroundColor3=C.accent, BorderSizePixel=0})
@@ -289,7 +289,7 @@ round(iconTile, 10)
 local icon = make("ImageLabel", iconTile, {BackgroundTransparency=1, Size=UDim2.fromScale(1, 1), Image="rbxthumb://type=GameIcon&id=" .. tostring(game.GameId or game.PlaceId) .. "&w=150&h=150", ScaleType=Enum.ScaleType.Crop})
 round(icon, 10)
 text(header, "ZENITH", UDim2.fromOffset(54, 6), UDim2.new(1, -62, 0, 19), 16).Font = Enum.Font.BuilderSansBold
-local versionTag=text(header,"V56",UDim2.fromOffset(54,27),UDim2.fromOffset(32,14),10)
+local versionTag=text(header,"V57",UDim2.fromOffset(54,27),UDim2.fromOffset(32,14),10)
 versionTag.TextXAlignment=Enum.TextXAlignment.Center versionTag.BackgroundTransparency=.08 round(versionTag,4)
 skin(versionTag,"BackgroundColor3","selected") skin(versionTag,"TextColor3","accent")
 do
@@ -1675,7 +1675,7 @@ do
         for name,build in pairs(manager.loadouts) do builds[name]=pack(unpackBuild(build)) end
         local weather={}
         for _,name in ipairs(manager.weatherCatalog or {}) do if manager.weatherSelected[name] then weather[#weather+1]=name end end
-        return {version=2,misc={eggESP=manager.eggESPEnabled==true,autoYamato=manager.autoYamato,autoGateway=manager.autoGateway,gatewayChoice=manager.gatewayChoice,gatewayWebhook=manager.gatewayWebhook,weatherSelected=weather,roamEnabled=manager.roamEnabled,roamMode=manager.roamMode,weatherPotion=manager.exportWeatherPotion and manager.exportWeatherPotion() or nil,autoEndInfinite=manager.exportAutoEndInfinite and manager.exportAutoEndInfinite() or nil,autoRaid=manager.exportAutoRaid and manager.exportAutoRaid() or nil,expedition=manager.exportExpedition and manager.exportExpedition() or nil},selections={mainMap=manager.bossViews.Bosses.map,miniMap=manager.bossViews["Mini Bosses"].map,category=manager.bossView.kind,eggGroup=manager.eggKey},bossKindsEnabled={Bosses=manager.bossKindsEnabled.Bosses,["Mini Bosses"]=manager.bossKindsEnabled["Mini Bosses"]},hideBossSyncUI=manager.hideBossSyncUI,hideBattleUI=manager.hideBattleUI,loadouts=builds,active=manager.active,theme=themeName,opacity=opacity,geometry=copyGeometry(geometry),boss=boss:exportConfig(),server={antiAfk=manager.serverOptions["Anti-AFK"],autoExecute=manager.serverOptions["Auto Execute After Hop"],autoReconnect=manager.serverOptions["Auto Reconnect"]}}
+        return {version=2,misc={rareCards=manager.exportRare and manager.exportRare() or nil,eggESP=manager.eggESPEnabled==true,autoYamato=manager.autoYamato,autoGateway=manager.autoGateway,gatewayChoice=manager.gatewayChoice,gatewayWebhook=manager.gatewayWebhook,weatherSelected=weather,roamEnabled=manager.roamEnabled,roamMode=manager.roamMode,weatherPotion=manager.exportWeatherPotion and manager.exportWeatherPotion() or nil,autoEndInfinite=manager.exportAutoEndInfinite and manager.exportAutoEndInfinite() or nil,autoRaid=manager.exportAutoRaid and manager.exportAutoRaid() or nil,expedition=manager.exportExpedition and manager.exportExpedition() or nil},selections={mainMap=manager.bossViews.Bosses.map,miniMap=manager.bossViews["Mini Bosses"].map,category=manager.bossView.kind,eggGroup=manager.eggKey},bossKindsEnabled={Bosses=manager.bossKindsEnabled.Bosses,["Mini Bosses"]=manager.bossKindsEnabled["Mini Bosses"]},hideBossSyncUI=manager.hideBossSyncUI,hideBattleUI=manager.hideBattleUI,loadouts=builds,active=manager.active,theme=themeName,opacity=opacity,geometry=copyGeometry(geometry),boss=boss:exportConfig(),server={antiAfk=manager.serverOptions["Anti-AFK"],autoExecute=manager.serverOptions["Auto Execute After Hop"],autoReconnect=manager.serverOptions["Auto Reconnect"]}}
     end
     remember=function() session.current=snapshot() end
     local function message(value)
@@ -1718,6 +1718,8 @@ do
         manager.gatewayChoice=type(raw.misc)=="table" and type(raw.misc.gatewayChoice)=="string" and raw.misc.gatewayChoice or "Any"
         manager.gatewayWebhook=type(raw.misc)=="table" and type(raw.misc.gatewayWebhook)=="string" and raw.misc.gatewayWebhook or ""
         manager.ui.gatewayWebhook.Text=manager.gatewayWebhook
+        manager.ui.weatherWebhook.Text=manager.gatewayWebhook
+        if manager.restoreRare then manager.restoreRare(type(raw.misc)=="table" and raw.misc.rareCards) end
         manager.weatherSelected={}
         if type(raw.misc)=="table" and type(raw.misc.weatherSelected)=="table" then
             local allowed={}
@@ -2707,7 +2709,7 @@ do
         if state~=Enum.TeleportState.Started and state~=Enum.TeleportState.InProgress then return end
         local queue=queue_on_teleport or queueonteleport or (type(syn)=="table" and syn.queue_on_teleport)
         if type(queue)~="function" then show("Auto execute unavailable: no teleport queue API.") return end
-        local success=pcall(queue,"if not game:IsLoaded() then game.Loaded:Wait() end; loadstring(game:HttpGet('https://raw.githubusercontent.com/aquapy1075-blip/animecardclashscript/main/SkillTreeUI.lua?v=56'))()")
+        local success=pcall(queue,"if not game:IsLoaded() then game.Loaded:Wait() end; loadstring(game:HttpGet('https://raw.githubusercontent.com/aquapy1075-blip/animecardclashscript/main/SkillTreeUI.lua?v=57'))()")
         queued=success show(success and "Script queued for the next server. Save Config to restore preferences." or "Teleport queue failed.")
     end) end
     if teleports and teleports.TeleportInitFailed then connections[#connections+1]=teleports.TeleportInitFailed:Connect(function(who,_,message)
@@ -4711,6 +4713,122 @@ for _,control in ipairs({manager.ui.BossMapSelector,manager.ui.bossTargets,manag
 for _,row in pairs(manager.ui.bossRows) do dropdownChevron(row.choose) end
 dropdownChevron(manager.ui.gatewaySelector)
 dropdownChevron(manager.ui.weatherSelector)
+do
+    panelLabel(weatherPane,"RARE CARDS • ROLLS & TOWER")
+    local row=panelRow(weatherPane,44)
+    text(row,"Discord alerts (shared webhook)",UDim2.fromOffset(10,0),UDim2.new(1,-130,1,0),13)
+    local toggle=button(row,"OFF",UDim2.new(1,-110,0,6),UDim2.fromOffset(100,32))
+    local limit=panelRow(weatherPane,44)
+    text(limit,"Minimum rarity 1 / N (K, M, B, T)",UDim2.fromOffset(10,0),UDim2.new(1,-170,1,0),13)
+    local box=field(limit,"RareCardThreshold","100M",UDim2.new(1,-154,0,6),UDim2.fromOffset(144,32))
+    local stats=text(panelRow(weatherPane,76),"",UDim2.fromOffset(10,0),UDim2.new(1,-20,1,0),13)
+    local last=text(panelRow(weatherPane,54),"No rare cards this session.",UDim2.fromOffset(10,0),UDim2.new(1,-20,1,0),12)
+    local status=text(panelRow(weatherPane,42),"",UDim2.fromOffset(10,0),UDim2.new(1,-20,1,0),12)
+    local enabled,threshold=false,100000000
+    local rolls,hits,towerHits,started=0,0,0,nil
+    local links,queue={},{}
+    local sending=false
+    local ok,styles=pcall(function() return require(RS:FindFirstChild("BorderStyles")) end)
+    local names=ok and type(styles)=="table" and styles.Names or {}
+    local function formatN(n) return string.format("%.0f",n) end
+    local function refresh()
+        toggle.Text=enabled and "ON" or "OFF"
+        toggle:SetAttribute("ToggleState",enabled)
+        toggle.BackgroundColor3=enabled and C.selected or C.field
+        box.Text=formatN(threshold)
+        status.Text=enabled and (manager.gatewayWebhook=="" and "Enter a webhook URL above." or "Alerts enabled.") or "Discord alerts off."
+    end
+    function manager.exportRare()
+        return {enabled=enabled,threshold=threshold}
+    end
+    function manager.restoreRare(raw)
+        raw=type(raw)=="table" and raw or {}
+        enabled=raw.enabled==true
+        local n=tonumber(raw.threshold) or 100000000
+        if n<1 or n>1e18 or n~=n then n=100000000 end
+        if threshold~=math.floor(n) then
+            threshold=math.floor(n)
+            rolls,hits,towerHits,started=0,0,0,nil
+            last.Text="Waiting for a card at this threshold."
+        end
+        table.clear(queue)
+        refresh()
+    end
+    toggle.Activated:Connect(function()
+        enabled=not enabled
+        if not enabled then table.clear(queue) end
+        refresh() remember()
+    end)
+    box.FocusLost:Connect(function()
+        local digits,suffix=box.Text:upper():gsub("[,%s]",""):match("^([%d%.]+)([KMBT]?)$")
+        local n=tonumber(digits)
+        if n then n=n*(({K=1e3,M=1e6,B=1e9,T=1e12})[suffix] or 1) end
+        if not n or n<1 or n>1e18 then refresh() status.Text="Invalid threshold. Try 100M." return end
+        manager.restoreRare({enabled=enabled,threshold=n}) remember()
+    end)
+    local function send(line)
+        if not enabled then return end
+        local url=manager.gatewayWebhook
+        if not url:match("^https://discord%.com/api/webhooks/%d+/[%w_%-]+$") and not url:match("^https://discordapp%.com/api/webhooks/%d+/[%w_%-]+$") then status.Text="Check the shared webhook URL." return end
+        local http=request or http_request or (type(syn)=="table" and syn.request)
+        if type(http)~="function" then status.Text="HTTP requests unavailable." return end
+        if #queue>=150 then status.Text="Alert queue full." return end
+        queue[#queue+1]=line
+        if sending then return end
+        sending=true
+        task.spawn(function()
+            task.wait(1)
+            while alive and enabled and #queue>0 and manager.gatewayWebhook==url do
+                local body="**Zenith | "..player.Name.."**"
+                while #queue>0 and #body+#queue[1]<1850 do body=body.."\n"..table.remove(queue,1) end
+                local success,res=pcall(http,{Url=url,Method="POST",Headers={["Content-Type"]="application/json"},Body=HttpService:JSONEncode({content=body,allowed_mentions={parse={}}})})
+                local code=success and type(res)=="table" and tonumber(res.StatusCode) or 0
+                status.Text=code>=200 and code<300 and "Rare card alert sent." or "Webhook failed ("..code..")."
+                task.wait(2)
+            end
+            table.clear(queue) sending=false
+        end)
+    end
+    local function card(c,source,weather)
+        if not alive or type(c)~="table" then return end
+        local n=tonumber(c.FinalN)
+        if not n or n<1 then return end
+        local count=source=="Roll" and 1 or math.max(1,tonumber(c.Count) or 1)
+        if source=="Roll" then
+            started=started or os.clock() rolls=rolls+1
+            if n>=threshold then hits=hits+1 end
+        elseif n>=threshold then towerHits=towerHits+count end
+        if n<threshold then return end
+        local level=c.BorderLevel or 1
+        local line=source.." | "..tostring(c.BaseName or c.Name or "Unknown").." x"..count.." | 1/"..formatN(n).." | "..tostring(names[level] or ("Border "..level)).." | "..(c.IsShiny and "Shiny" or "Normal").." | "..tostring(weather or player:GetAttribute("CurrentWeather") or "Unknown")
+        last.Text=line
+        send(line:sub(1,700))
+    end
+    local function watch(remote)
+        if not remote:IsA("RemoteEvent") or links[remote] then return end
+        if remote.Name=="RollCard" then
+            links[remote]=remote.OnClientEvent:Connect(function(c,err) if not err then card(c,"Roll") end end)
+        elseif remote.Name=="TowerGenerate" then
+            links[remote]=remote.OnClientEvent:Connect(function(p)
+                if type(p)~="table" or p.Phase~="results" or p.Replay or type(p.Cards)~="table" then return end
+                for _,c in ipairs(p.Cards) do card(c,"Tower",p.Weather) end
+            end)
+        end
+    end
+    for _,v in ipairs(RS:GetChildren()) do watch(v) end
+    links.add=RS.ChildAdded:Connect(watch)
+    gui.Destroying:Connect(function() for _,link in pairs(links) do link:Disconnect() end table.clear(queue) end)
+    local function tickStats()
+        if not alive then return end
+        local counter=tonumber(player:GetAttribute("LuckRollCounter"))
+        local progress=counter and ("Luck counter: "..counter.."/100") or "Luck counter unavailable"
+        local estimate="Average interval needs 3 rare rolls."
+        if hits>=3 then estimate=string.format("Session average: %.0f rolls per hit (~%.1f min)",rolls/hits,(os.clock()-started)/hits/60) end
+        stats.Text=progress.." | Rolls: "..rolls.." | Hits: "..hits.." | Tower hits: "..towerHits.."\n"..estimate
+        task.delay(1,tickStats)
+    end
+    refresh() tickStats()
+end
 manager.initialize()
 manager.refreshServerServices()
 manager.startAutoSave()
