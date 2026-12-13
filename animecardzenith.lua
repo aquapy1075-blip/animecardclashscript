@@ -1,0 +1,5068 @@
+-- Run on the client (LocalScript). Uses the game's existing SkillTreeData/Remote.
+-- Named loadouts and profiles; optional executor-local JSON storage.
+-- Native presentation adapted from anime_duel_script.lua: horizontal tabs,
+-- BuilderSans typography, theme palettes, outlined controls and appearance settings.
+local Players = game:GetService("Players")
+local RS = game:GetService("ReplicatedStorage")
+local UIS = game:GetService("UserInputService")
+local HttpService = game:GetService("HttpService")
+local env = getgenv and getgenv() or _G
+local session = type(env.SkillTreeBuildSession)=="table" and env.SkillTreeBuildSession or {}
+session.profiles = type(session.profiles)=="table" and session.profiles or {}
+env.SkillTreeBuildSession = session
+local manager = {ui={},autoYamato=false,autoGateway=false,gatewayChoice="Any",gatewayWebhook="",weatherSelected={},hideBattleUI=false,hideBossSyncUI=false,serverOptions={["Anti-AFK"]=false,["Auto Execute After Hop"]=false,["Auto Reconnect"]=false}}
+local nav={page="Auto Boss",skill="Build",misc="NPCs",core=1,buttons={},subButtons={},miscButtons={}}
+local selected=-3
+local navigate=function() end
+local layoutPages=function() end
+local boss
+local refreshBoss=function() end
+local geometry = {width=805,height=565,zoom=0,x=.5,y=.5}
+local render, resize
+local refreshManagers = function() end
+local remember = function() end
+local player = Players.LocalPlayer
+assert(player, "Run animecardzenith on the client.")
+local playerGui = player:WaitForChild("PlayerGui")
+local uiHost=playerGui
+if type(gethui)=="function" then
+    local ok,host=pcall(gethui)
+    if ok and typeof(host)=="Instance" then uiHost=host end
+end
+local old=uiHost:FindFirstChild("SkillTreeBuildUI") or (uiHost~=playerGui and playerGui:FindFirstChild("SkillTreeBuildUI"))
+if old and old:GetAttribute("BuildVersion") == 61 then
+    old.Enabled = true
+    old.DisplayOrder=2147483647
+    local window = old:FindFirstChild("Window")
+    local restore = old:FindFirstChild("Restore")
+    if window then window.Visible = true end
+    if restore then restore.Visible = false end
+    return
+end
+if old then old:Destroy() end
+
+local dataModule = RS:WaitForChild("SkillTreeData", 10)
+local remote = RS:WaitForChild("SkillTreeRemote", 10)
+assert(dataModule and remote and remote:IsA("RemoteFunction"), "Missing SkillTreeData / SkillTreeRemote.")
+local data = require(dataModule)
+assert(type(data) == "table" and type(data.CORES) == "table", "SkillTreeData.CORES unavailable.")
+
+
+-- EvoQuestData.StoryDiff contains the game's six story-boss difficulty IDs.
+manager.bossDifficulties={
+    {Id="Easy",Label="Sealed (Easy)"},{Id="Normal",Label="Gold (Normal)"},
+    {Id="Hard",Label="Prismatic (Hard)"},{Id="Extreme",Label="Stellar (Extreme)"},
+    {Id="Nightmare",Label="Paragon (Nightmare)"},{Id="Death",Label="Zenith (Death)"},
+}
+do
+    local module=RS:FindFirstChild("EvoQuestData")
+    local ok,live=pcall(function() return module and require(module) end)
+    if ok and type(live)=="table" and type(live.StoryDiff)=="table" then
+        local items={}
+        for id,rank in pairs(live.StoryDiff) do
+            if type(id)=="string" and #id<=32 and type(rank)=="number" and rank==rank and rank>=1 and rank<=64 then
+                local alias=type(live.DiffNames)=="table" and live.DiffNames[rank]
+                items[#items+1]={Id=id,Rank=rank,Label=type(alias)=="string" and (alias.." ("..id..")") or id}
+            end
+        end
+        table.sort(items,function(a,b) return a.Rank==b.Rank and a.Id<b.Id or a.Rank<b.Rank end)
+        if #items>0 then manager.bossDifficulties=items end
+    end
+end
+
+manager.bossCatalog={
+    {Name="Galactic Tyrant",Map="Namek",Kind="Bosses"},
+    {Name="War Sovereign",Map="Forbidden Valley",Kind="Bosses"},
+    {Name="Lightning God",Map="Cloud Town",Kind="Bosses"},
+    {Name="Illusion King",Map="Hueco Mundo",Kind="Bosses"},
+    {Name="King of Curses",Map="Shibuya",Kind="Bosses"},
+    {Name="The Devil of Paradise",Map="Liberio",Kind="Bosses"},
+    {Name="Ego Prince",Map="Namek",Kind="Mini Bosses"},
+    {Name="Hungry Warrior",Map="Namek",Kind="Mini Bosses"},
+    {Name="Rogue Shinobi",Map="Forbidden Valley",Kind="Mini Bosses"},
+    {Name="Fox Vessel",Map="Forbidden Valley",Kind="Mini Bosses"},
+    {Name="Ball Priest",Map="Cloud Town",Kind="Mini Bosses"},
+    {Name="Sky Knight",Map="Cloud Town",Kind="Mini Bosses"},
+    {Name="Iron Priest",Map="Cloud Town",Kind="Mini Bosses"},
+    {Name="Airhead Priest",Map="Cloud Town",Kind="Mini Bosses"},
+    {Name="Savage Panther",Map="Hueco Mundo",Kind="Mini Bosses"},
+    {Name="Cifer",Map="Hueco Mundo",Kind="Mini Bosses"},
+    {Name="Hollow Gunslinger",Map="Hueco Mundo",Kind="Mini Bosses"},
+    {Name="Volcano Curse",Map="Shibuya",Kind="Mini Bosses"},
+    {Name="Brain Sorcerer",Map="Shibuya",Kind="Mini Bosses"},
+    {Name="Soul Shaper",Map="Shibuya",Kind="Mini Bosses"},
+    {Name="Walking Arsenal",Map="Liberio",Kind="Mini Bosses"},
+    {Name="Crystal Architect",Map="Liberio",Kind="Mini Bosses"},
+    {Name="Dreadnought",Map="Liberio",Kind="Mini Bosses"},
+    {Name="Predatory Maw",Map="Liberio",Kind="Mini Bosses"},
+    {Name="Humanity's Blade",Map="Liberio",Kind="Mini Bosses"},
+    {Name="Skyborne Predator",Map="Liberio",Kind="Mini Bosses"},
+}
+
+local themes={
+    Midnight={bg='071522',side='091D2B',panel='0C2634',row='102F3E',text='EAFBFF',muted='88A8B8',accent='42DDEB',line='2D6274',selected='104B59',selectedText='D8FFFF',mint='53E1B0',gold='FFD47A',rose='FFA4BE',violet='C1AAFF'},
+    Ocean={bg='08182B',side='0B2036',panel='0E2B42',row='12364D',text='EAF8FF',muted='8DADC6',accent='65C9FF',line='315A7A',selected='17465F',selectedText='DEF6FF',mint='53E1B0',gold='FFD47A',rose='FFA4BE',violet='C1AAFF'},
+    Emerald={bg='071C23',side='09252D',panel='0B3036',row='103B3F',text='EAFFF8',muted='8AB7AE',accent='35DCB2',line='2C6663',selected='104F4A',selectedText='D5FFF1',mint='68E9B6',gold='FFD47A',rose='FFA4BE',violet='C1AAFF'},
+    Violet={bg='151224',side='1D1931',panel='26203D',row='30294A',text='F5EFFF',muted='AAA0C4',accent='B49CFF',line='574B7C',selected='443364',selectedText='F4EAFF',mint='68E9B6',gold='FFD47A',rose='FFA4BE',violet='CBB5FF'},
+    Rose={bg='211421',side='2B1C2B',panel='352236',row='402B42',text='FFF0F7',muted='BEA0B4',accent='F19EC3',line='735068',selected='58364F',selectedText='FFF0F8',mint='68E9B6',gold='FFD47A',rose='FFB3CC',violet='CBB5FF'},
+    Light={bg='EDF5F7',side='E4EFF2',panel='F9FDFF',row='DDECF0',text='17333E',muted='526F7A',accent='0B7B8D',line='A3C4CE',selected='C9E8EA',selectedText='14566A',mint='197C61',gold='8D650B',rose='A74570',violet='7753A7'},
+}
+local function rgb(hex)
+    return Color3.fromRGB(tonumber(hex:sub(1, 2), 16), tonumber(hex:sub(3, 4), 16), tonumber(hex:sub(5, 6), 16))
+end
+local C, themeName, opacity = {}, "Midnight", 15
+local roles = {bg="bg", side="side", panel="panel", field="row", text="text", muted="muted", accent="accent", selected="selected", line="line", selectedText="selectedText", green="mint", red="rose", gold="gold"}
+for key, role in pairs(roles) do C[key] = rgb(themes.Midnight[role]) end
+local styled, surfaces = setmetatable({}, {__mode="k"}), setmetatable({}, {__mode="k"})
+local refreshAppearance = function() end
+local function make(className, parent, properties)
+    local obj = Instance.new(className)
+    for key, value in pairs(properties or {}) do
+        obj[key] = value
+        if key == "BackgroundColor3" or key == "TextColor3" or key == "Color" or key == "ScrollBarImageColor3" then
+            for role, color in pairs(C) do
+                if value == color then
+                    styled[obj] = styled[obj] or {}
+                    styled[obj][key] = role
+                    break
+                end
+            end
+        end
+    end
+    obj.Parent = parent
+    if obj:IsA("GuiObject") then
+        obj.Selectable = false
+        local base = obj.BackgroundTransparency
+        if base < 1 then
+            surfaces[obj] = base
+            obj.BackgroundTransparency = base + (1 - base) * opacity / 100 * .3
+        end
+    end
+    return obj
+end
+local function skin(obj,property,role)
+    styled[obj]=styled[obj] or {} styled[obj][property]=role obj[property]=C[role]
+    return obj
+end
+local function applyAppearance()
+    for key, role in pairs(roles) do C[key] = rgb(themes[themeName][role]) end
+    for obj, properties in pairs(styled) do
+        if obj.Parent then for key, role in pairs(properties) do obj[key] = C[role] end end
+    end
+    for obj, base in pairs(surfaces) do
+        if obj.Parent then obj.BackgroundTransparency = base + (1 - base) * opacity / 100 * .3 end
+    end
+    refreshAppearance()
+    remember()
+end
+local function round(obj, radius)
+    make("UICorner", obj, {CornerRadius = UDim.new(0, radius or 8)})
+end
+local function text(parent, value, pos, size, fontSize)
+    return make("TextLabel", parent, {
+        BackgroundTransparency = 1, Text = value, Position = pos, Size = size,
+        Font = Enum.Font.BuilderSans, TextSize = fontSize or 14, TextColor3 = C.text,
+        TextXAlignment = Enum.TextXAlignment.Left, TextWrapped = true,
+    })
+end
+local function button(parent, value, pos, size, color)
+    local b = make("TextButton", parent, {
+        Text = value, Position = pos, Size = size, BackgroundColor3 = color or C.field,
+        TextColor3 = (color == C.accent or color == C.green or color == C.red) and C.bg or C.text,
+        Font = Enum.Font.BuilderSansMedium, TextSize = 12, TextTruncate=Enum.TextTruncate.AtEnd,
+        BorderSizePixel = 0, AutoButtonColor = true,
+    })
+    round(b)
+    if value=="" and size.X.Offset==48 and size.Y.Offset==28 then
+        b.Size=UDim2.fromOffset(42,22)
+        b.Position=UDim2.new(pos.X.Scale,pos.X.Offset+3,pos.Y.Scale,pos.Y.Offset+3)
+        round(b,11)
+    end
+    local edge=make("UIStroke", b, {Name="ButtonOutline", Thickness=1, Transparency=.74, Color=C.accent})
+    b.MouseEnter:Connect(function() edge.Transparency=.45 end)
+    b.MouseLeave:Connect(function() edge.Transparency=.74 end)
+    b.MouseButton1Down:Connect(function() edge.Transparency=.1 end)
+    b.MouseButton1Up:Connect(function() edge.Transparency=.45 end)
+    return b
+end
+
+local corner=round
+local function vortexIcon(parent,kind,size,role)
+    local edge=size or 18
+    local host=make('Frame',parent,{Name='NavIcon',BackgroundTransparency=1,
+        Size=UDim2.fromOffset(edge,edge),Active=false})
+    local paths={
+        Boss={{3,7,7,11,12,3,17,11,21,7,19,20,5,20,3,7},{5,16,19,16}},
+        Dungeon={{6,3,6,21,18,21,18,3,6,3},{10,21,10,15,14,15,14,21},{9,7,9,9},{15,7,15,9}},
+        EX={{14,2,4,14,11,14,9,22,20,9,13,9,14,2}},
+        ['Boss Rush']={{2,7,12,7,12,3,20,10,12,17,12,13,2,13},{19,16,22,16,22,20,16,20}},
+        ['Divinity Tower']={{6,3,18,3,16,8,8,8,6,3},{8,8,16,16,18,21,6,21,8,16,16,8}},
+        Frenzy={{3,8,3,20,21,20,21,8,3,8},{3,8,6,3,18,3,21,8},{3,12,21,12},{11,10,13,10,13,15,11,15,11,10}},
+        Hardcore={{12,2,21,6,19,16,12,22,5,16,3,6,12,2},{8,16,16,8},{8,8,16,16}},
+        Hunt={{12,4,20,12,12,20,4,12,12,4},{12,1,12,7},{12,17,12,23},{1,12,7,12},{17,12,23,12}},
+        Config={{3,6,10,6,12,9,21,9,21,21,3,21,3,6},{3,12,21,12}},
+        Settings={{9,3,15,3,21,9,21,15,15,21,9,21,3,15,3,9,9,3},{12,8,16,12,12,16,8,12,12,8}},
+    }
+    paths["Skill Tree"]=paths.EX paths.Misc=paths.Hunt paths.Guild=paths.Boss paths.Raid=paths.Boss paths.Traits=paths.Hardcore paths.Weather=paths.EX paths.Infinite=paths["Divinity Tower"]
+    for _,path in ipairs(paths[kind]or paths.Config)do
+        for index=1,#path-2,2 do
+            local x1,y1,x2,y2=path[index],path[index+1],path[index+2],path[index+3]
+            local dx,dy=x2-x1,y2-y1
+            local line=make('Frame',host,{Name='VectorStroke',BorderSizePixel=0,Active=false,
+                AnchorPoint=Vector2.new(.5,.5),
+                Position=UDim2.fromOffset((x1+x2)*edge/48,(y1+y2)*edge/48),
+                Size=UDim2.fromOffset(math.sqrt(dx*dx+dy*dy)*edge/24,1.5),
+                Rotation=math.deg(math.atan2(dy,dx)),
+            })
+            skin(line,'BackgroundColor3',role or'muted')
+        end
+    end
+    return host
+end
+
+
+local function dropdownChevron(control)
+    make("UIPadding",control,{PaddingRight=UDim.new(0,25),PaddingLeft=UDim.new(0,10)})
+    for i,rotation in ipairs({45,-45}) do
+        local arm=make("Frame",control,{Name="DropdownChevron"..i,AnchorPoint=Vector2.new(.5,.5),Position=UDim2.new(1,-17+(i-1)*4,.5,0),Size=UDim2.fromOffset(6,2),Rotation=rotation,BorderSizePixel=0})
+        skin(arm,"BackgroundColor3","muted")
+    end
+end
+local gui = make("ScreenGui", uiHost, {
+    Name = "SkillTreeBuildUI", ResetOnSpawn = false, DisplayOrder = 2147483647, IgnoreGuiInset = true,
+    ZIndexBehavior = Enum.ZIndexBehavior.Sibling,
+})
+-- Own GUI only: keep it above game ScreenGuis without editing their properties.
+do
+    local TOP=2147483647
+    local stopped=false
+    local listeners,peerListeners={},{}
+    local raisedFor=setmetatable({},{__mode="k"})
+    local function raise(peer)
+        if stopped or not gui.Parent then return end
+        if gui.DisplayOrder~=TOP then gui.DisplayOrder=TOP end
+        if peer and peer~=gui and peer.DisplayOrder>=TOP and not raisedFor[peer] then
+            raisedFor[peer]=true
+            -- Resolve a tie once per peer, preserving the existing UI state.
+            local parent=gui.Parent
+            gui.Parent=nil gui.Parent=parent
+        end
+    end
+    local function watch(peer)
+        if stopped or peer==gui or not peer:IsA("ScreenGui") or peerListeners[peer] then return end
+        peerListeners[peer]=peer:GetPropertyChangedSignal("DisplayOrder"):Connect(function() raise(peer) end)
+        raise(peer)
+    end
+    local roots={uiHost}
+    if uiHost~=playerGui then roots[#roots+1]=playerGui end
+    for _,root in ipairs(roots) do
+        for _,peer in ipairs(root:GetDescendants()) do watch(peer) end
+        listeners[#listeners+1]=root.DescendantAdded:Connect(watch)
+    end
+    listeners[#listeners+1]=gui:GetPropertyChangedSignal("DisplayOrder"):Connect(function() raise() end)
+    gui.Destroying:Connect(function()
+        stopped=true
+        for _,connection in ipairs(listeners) do connection:Disconnect() end
+        for _,connection in pairs(peerListeners) do connection:Disconnect() end
+    end)
+    raise()
+end
+
+local window = make("Frame", gui, {
+    Name = "Window", Size = UDim2.fromOffset(805, 565),
+    Position = UDim2.fromScale(0.5, 0.5), AnchorPoint = Vector2.new(0.5, 0.5),
+    BackgroundColor3 = C.bg, BorderSizePixel = 0,
+})
+gui:SetAttribute("BuildVersion", 61)
+round(window, 18)
+make("UIStroke", window, {Thickness=1, Transparency=0.38, Color=C.accent})
+make("Frame", window, {Name="AccentLine", Position=UDim2.fromOffset(18, 0), Size=UDim2.new(1, -36, 0, 2), BackgroundColor3=C.accent, BorderSizePixel=0})
+local scale = make("UIScale", window, {Scale = 1})
+local restore = button(gui, "Open UI", UDim2.fromOffset(12, 80), UDim2.fromOffset(112, 38), C.accent)
+restore.Name = "Restore"
+restore.Visible = false
+local header = make("Frame", window, {
+    BackgroundTransparency = 1, Size = UDim2.new(1, -100, 0, 48), Active = true,
+})
+local iconTile = make("Frame", header, {Position=UDim2.fromOffset(12, 8), Size=UDim2.fromOffset(32, 32), BackgroundColor3=C.selected, BorderSizePixel=0})
+round(iconTile, 10)
+local icon = make("ImageLabel", iconTile, {BackgroundTransparency=1, Size=UDim2.fromScale(1, 1), Image="rbxthumb://type=GameIcon&id=" .. tostring(game.GameId or game.PlaceId) .. "&w=150&h=150", ScaleType=Enum.ScaleType.Crop})
+round(icon, 10)
+text(header, "animecardzenith", UDim2.fromOffset(54, 6), UDim2.new(1, -62, 0, 19), 16).Font = Enum.Font.BuilderSansBold
+local versionTag=text(header,"V61",UDim2.fromOffset(54,27),UDim2.fromOffset(32,14),10)
+versionTag.TextXAlignment=Enum.TextXAlignment.Center versionTag.BackgroundTransparency=.08 round(versionTag,4)
+skin(versionTag,"BackgroundColor3","selected") skin(versionTag,"TextColor3","accent")
+do
+    local subtitle=text(header,"Boss / Skill Tree",UDim2.fromOffset(94,27),UDim2.new(1,-220,0,14),10)
+    subtitle.TextWrapped=false subtitle.TextTruncate=Enum.TextTruncate.AtEnd skin(subtitle,"TextColor3","muted")
+end
+local badge = text(window, "READY", UDim2.new(1, -240, 0, 13), UDim2.fromOffset(96, 22), 11)
+badge.TextXAlignment = Enum.TextXAlignment.Center
+badge.TextColor3 = C.green
+badge.BackgroundTransparency=.08 badge.BackgroundColor3=C.selected round(badge,7)
+local minimize = button(window, "-", UDim2.new(1, -88, 0, 10), UDim2.fromOffset(32, 28))
+button(window,"Size",UDim2.new(1,-136,0,10),UDim2.fromOffset(40,28)).Activated:Connect(function() navigate("Settings") end)
+local close = button(window, "X", UDim2.new(1, -48, 0, 10), UDim2.fromOffset(32, 28))
+skin(close,"TextColor3","red")
+local tabs = make("ScrollingFrame", window, {
+    Name="Sidebar", Position = UDim2.fromOffset(0, 48), Size = UDim2.new(1, 0, 0, 40),
+    BackgroundColor3 = C.side, BorderSizePixel = 0, ScrollBarThickness = 0,
+    CanvasSize = UDim2.new(), AutomaticCanvasSize = Enum.AutomaticSize.X,
+    ScrollingDirection = Enum.ScrollingDirection.X,
+})
+make("UIPadding", tabs, {PaddingTop = UDim.new(0, 4), PaddingLeft = UDim.new(0, 8), PaddingRight = UDim.new(0, 8), PaddingBottom = UDim.new(0, 4)})
+make("UIListLayout", tabs, {Padding = UDim.new(0, 4), FillDirection=Enum.FillDirection.Horizontal, SortOrder = Enum.SortOrder.LayoutOrder})
+make("Frame", window, {Position=UDim2.fromOffset(12, 88), Size=UDim2.new(1, -24, 0, 1), BackgroundColor3=C.accent, BackgroundTransparency=0.55, BorderSizePixel=0})
+local body=make("Frame",window,{Name="WindowBody",Position=UDim2.fromOffset(0,89),Size=UDim2.new(1,0,1,-113),BackgroundTransparency=1,ClipsDescendants=true})
+local skillRoot=make("Frame",body,{Name="SkillTree",Size=UDim2.fromScale(1,1),BackgroundTransparency=1,Visible=false})
+local skillTabs=make("Frame",skillRoot,{Name="SkillSections",Size=UDim2.new(1,0,0,40),BackgroundTransparency=1})
+local activeLoadout=text(skillTabs,"",UDim2.fromOffset(224,3),UDim2.new(1,-236,0,32),12)
+activeLoadout.TextTruncate=Enum.TextTruncate.AtEnd
+activeLoadout.TextWrapped=false
+local skillBuild=make("Frame",skillRoot,{Name="Build",Position=UDim2.fromOffset(0,44),Size=UDim2.new(1,0,1,-44),BackgroundTransparency=1})
+
+local pane = make("Frame", skillBuild, {
+    Position = UDim2.fromOffset(10, 100), Size = UDim2.new(1, -20, 0, 290),
+    BackgroundColor3 = C.panel, BorderSizePixel = 0,
+})
+round(pane)
+local title=button(pane,"Tree: Luck",UDim2.fromOffset(12,8),UDim2.new(1,-212,0,30))
+title.Name="TreeSelector"
+local treeMenu=make("Frame",pane,{Name="TreeMenu",Position=UDim2.fromOffset(12,44),Size=UDim2.new(1,-24,0,120),BackgroundColor3=C.panel,BorderSizePixel=0,Visible=false,ZIndex=51})
+round(treeMenu)
+text(pane, "Use this tree", UDim2.new(1, -178, 0, 10), UDim2.fromOffset(108, 28), 13).TextColor3 = C.muted
+local enabledButton = button(pane, "", UDim2.new(1, -60, 0, 10), UDim2.fromOffset(48, 28))
+round(enabledButton, 14)
+local enabledKnob = make("Frame", enabledButton, {Size=UDim2.fromOffset(16, 16), Position=UDim2.fromOffset(3, 3), BackgroundColor3=C.panel, BorderSizePixel=0})
+round(enabledKnob, 10)
+local description = text(pane, "", UDim2.fromOffset(12, 42), UDim2.new(1, -24, 0, 28), 12)
+description.TextColor3 = C.muted
+local paths = make("ScrollingFrame", pane, {
+    Name="TreePaths",
+    Position = UDim2.fromOffset(12, 76), Size = UDim2.new(1, -24, 1, -88),
+    BackgroundTransparency = 1, BorderSizePixel = 0, ScrollBarThickness = 4,
+    CanvasSize = UDim2.new(), AutomaticCanvasSize = Enum.AutomaticSize.Y,
+})
+make("UIListLayout", paths, {Padding = UDim.new(0, 6), SortOrder = Enum.SortOrder.LayoutOrder})
+make("UIPadding", paths, {PaddingBottom = UDim.new(0, 6), PaddingRight = UDim.new(0, 6)})
+local summary = text(skillBuild, "", UDim2.fromOffset(18, 400), UDim2.new(1, -36, 0, 48), 13)
+local status = text(skillBuild, "Ready. Choose paths, then apply.",
+    UDim2.fromOffset(18, 452), UDim2.new(1, -36, 0, 42), 13)
+status.TextColor3 = C.muted
+local apply = button(skillBuild, "APPLY BUILD", UDim2.fromOffset(18, geometry.height-59), UDim2.fromOffset(180, 36), C.green)
+local resetApply = button(skillBuild, "RESET + APPLY", UDim2.fromOffset(210, geometry.height-59), UDim2.fromOffset(210, 36), C.accent)
+local stop = button(skillBuild, "STOP", UDim2.fromOffset(432, geometry.height-59), UDim2.fromOffset(100, 36), C.red)
+local clear = button(skillBuild, "CLEAR BUILD", UDim2.fromOffset(544, geometry.height-59), UDim2.fromOffset(160, 36))
+local footer = text(window, "Luck  /  Select paths to build", UDim2.new(0, 18, 1, -20), UDim2.new(1, -36, 0, 16), 10)
+footer.TextColor3 = C.muted
+footer.TextWrapped=false
+footer.TextTruncate=Enum.TextTruncate.AtEnd
+local function scrollPage(name,parent)
+    local page = make("ScrollingFrame", parent or body, {
+        Name=name, Position=UDim2.new(), Size=UDim2.fromScale(1,1),
+        BackgroundTransparency=1, BorderSizePixel=0, Visible=false,
+        CanvasSize=UDim2.new(), AutomaticCanvasSize=Enum.AutomaticSize.Y, ScrollBarThickness=4,
+    })
+    round(page)
+    make("UIPadding", page, {PaddingTop=UDim.new(0, 8), PaddingBottom=UDim.new(0, 12), PaddingLeft=UDim.new(0, 10), PaddingRight=UDim.new(0, 10)})
+    make("UIListLayout", page, {Padding=UDim.new(0, 6), SortOrder=Enum.SortOrder.LayoutOrder})
+    return page
+end
+local function panelRow(page, height)
+    local row = make("Frame", page, {Size=UDim2.new(1, -2, 0, height or 44), BackgroundColor3=C.panel, BorderSizePixel=0})
+    make("UIStroke",row,{Name="RowOutline",Thickness=1,Transparency=.38,Color=C.line})
+    row.LayoutOrder = #page:GetChildren()
+    round(row,10)
+    return row
+end
+local function panelLabel(page, caption)
+    local row=make("Frame",page,{Size=UDim2.new(1,0,0,24),BackgroundTransparency=1})
+    row.LayoutOrder=#page:GetChildren()
+    local label=text(row,caption,UDim2.fromOffset(2,0),UDim2.new(1,-4,1,0),14)
+    label.Font=Enum.Font.BuilderSansBold skin(label,"TextColor3","accent")
+    return row
+end
+
+local function field(parent, name, value, position, size)
+    local box = make("TextBox", parent, {Name=name, Text=value, ClearTextOnFocus=false,
+        Position=position, Size=size, Font=Enum.Font.BuilderSans, TextSize=13,
+        TextColor3=C.text, BackgroundColor3=C.bg, BorderSizePixel=0})
+    round(box, 6)
+    return box
+end
+local function actions(page, definitions)
+    local row = panelRow(page, 44)
+    for i, def in ipairs(definitions) do
+        local callback = def[2]
+        local b = button(row, def[1], UDim2.new((i-1)/#definitions, 6, 0, 6), UDim2.new(1/#definitions, -12, 0, 32))
+        b.Activated:Connect(callback)
+    end
+    return row
+end
+local function listHost(page)
+    local host = make("Frame", page, {Size=UDim2.new(1, -4, 0, 0), AutomaticSize=Enum.AutomaticSize.Y, BackgroundTransparency=1})
+    host.LayoutOrder = #page:GetChildren()
+    make("UIListLayout", host, {Padding=UDim.new(0, 5), SortOrder=Enum.SortOrder.LayoutOrder})
+    return host
+end
+local raidPane=scrollPage("Raid")
+local weatherPane=scrollPage("Weather")
+manager.ui.guildPane=scrollPage("Guild")
+manager.ui.traitPane=scrollPage("Traits")
+local infinitePane=scrollPage("Infinite")
+local appearancePane = scrollPage("Appearance")
+
+panelLabel(appearancePane,"SERVER")
+manager.ui.serverStatus=text(panelRow(appearancePane,54),"Ready. Hop selects a different public server.",UDim2.fromOffset(10,0),UDim2.new(1,-20,1,0),13)
+actions(appearancePane,{{"HOP SERVER",function() manager.hopServer() end},{"REJOIN",function() manager.rejoinServer() end},{"COPY SERVER ID",function() manager.copyServerId() end}})
+manager.ui.serverToggles={} manager.ui.serverToggleParts={}
+for _,key in ipairs({"Anti-AFK","Auto Execute After Hop","Auto Reconnect"}) do
+    local option=key
+    local row=panelRow(appearancePane,44)
+    text(row,key,UDim2.fromOffset(10,0),UDim2.new(1,-125,1,0),13).Font=Enum.Font.BuilderSansBold
+    local value=text(row,"OFF",UDim2.new(1,-114,0,0),UDim2.fromOffset(46,44),11) value.TextXAlignment=Enum.TextXAlignment.Right value.Visible=false
+    local b=button(row,"",UDim2.new(1,-62,.5,-14),UDim2.fromOffset(48,28)) round(b,14)
+    local thumb=make("Frame",b,{Name="ToggleThumb",Position=UDim2.fromOffset(3,3),Size=UDim2.fromOffset(16,16),BackgroundColor3=C.panel,BorderSizePixel=0}) round(thumb,10)
+    b.Name="ServerToggle_"..key manager.ui.serverToggles[key]=b manager.ui.serverToggleParts[key]={value=value,thumb=thumb}
+    b.Activated:Connect(function() manager.serverOptions[option]=not manager.serverOptions[option] manager.refreshServerServices() remember() end)
+end
+
+panelLabel(appearancePane, "THEME")
+local themeButtons = {}
+do
+    local row=panelRow(appearancePane,44)
+    text(row,"Theme",UDim2.fromOffset(10,0),UDim2.new(.4,0,1,0),13)
+    manager.ui.themeSelector=button(row,"Midnight  v",UDim2.new(1,-154,.5,-14),UDim2.fromOffset(144,28))
+    manager.ui.themeSelector.Name="ThemeSelector"
+    manager.ui.themeSelector.Activated:Connect(function()
+        local choices={} for _,name in ipairs({"Midnight","Ocean","Emerald","Violet","Rose","Light"}) do choices[#choices+1]={Id=name,Label=name} end
+        manager.openChoice("Theme",choices,themeName,function(value) themeName=value applyAppearance() end,manager.ui.themeSelector,"ThemeOption_")
+    end)
+end
+local opacityRow = panelRow(appearancePane)
+text(opacityRow, "Transparency", UDim2.fromOffset(10, 0), UDim2.new(1, -200, 1, 0), 13)
+local opacityValue = text(opacityRow, "15%", UDim2.new(1, -122, 0, 6), UDim2.fromOffset(60, 32), 13)
+opacityValue.TextXAlignment = Enum.TextXAlignment.Center
+button(opacityRow, "-5", UDim2.new(1, -174, 0, 6), UDim2.fromOffset(44, 32)).Activated:Connect(function() opacity=math.max(0, opacity-5) applyAppearance() end)
+button(opacityRow, "+5", UDim2.new(1, -54, 0, 6), UDim2.fromOffset(44, 32)).Activated:Connect(function() opacity=math.min(65, opacity+5) applyAppearance() end)
+panelLabel(appearancePane, "WINDOW SIZE")
+do
+    local row=panelRow(appearancePane,44)
+    local presets={{"Auto",0},{"Small",65},{"Medium",80},{"Large",100},{"Extra large",115}}
+    manager.ui.presets={}
+    text(row,"Window scale",UDim2.fromOffset(10,0),UDim2.new(.4,0,1,0),13)
+    manager.ui.scaleSelector=button(row,"Auto  v",UDim2.new(1,-154,.5,-14),UDim2.fromOffset(144,28))
+    manager.ui.scaleSelector.Name="ScaleSelector"
+    manager.ui.scaleSelector.Activated:Connect(function()
+        local choices={} for _,preset in ipairs(presets) do choices[#choices+1]={Id=tostring(preset[2]),Label=preset[1]} end
+        manager.openChoice("Window scale",choices,tostring(geometry.zoom),function(value) geometry.zoom=tonumber(value) resize() end,manager.ui.scaleSelector,"ScaleOption_")
+    end)
+    row = panelRow(appearancePane)
+    text(row, "Size adjustment", UDim2.fromOffset(10,0), UDim2.new(1,-190,1,0),13)
+    manager.ui.zoom = text(row, "Auto", UDim2.new(1,-126,0,6), UDim2.fromOffset(70,32),13)
+    manager.ui.zoom.TextXAlignment = Enum.TextXAlignment.Center
+    local function step(amount)
+        local value=geometry.zoom==0 and (UIS.TouchEnabled and 80 or 100) or geometry.zoom
+        geometry.zoom=math.clamp(value+amount,55,125)
+        resize()
+    end
+    button(row, "Size -", UDim2.new(1,-186,0,6), UDim2.fromOffset(54,32)).Activated:Connect(function() step(-5) end)
+    button(row, "Size +", UDim2.new(1,-54,0,6), UDim2.fromOffset(48,32)).Activated:Connect(function() step(5) end)
+    row = panelRow(appearancePane)
+    text(row, "Width / Height", UDim2.fromOffset(10,0), UDim2.new(1,-180,1,0),13)
+    manager.ui.width = field(row,"WindowWidth","805",UDim2.new(1,-164,0,6),UDim2.fromOffset(72,32))
+    manager.ui.height = field(row,"WindowHeight","565",UDim2.new(1,-82,0,6),UDim2.fromOffset(72,32))
+    manager.ui.width.FocusLost:Connect(function() manager.setDimension("width",manager.ui.width.Text) end)
+    manager.ui.height.FocusLost:Connect(function() manager.setDimension("height",manager.ui.height.Text) end)
+    actions(appearancePane, {{"CENTER",function() geometry.x=.5 geometry.y=.5 resize() end},
+        {"RESET SIZE",function() geometry.width=805 geometry.height=565 geometry.zoom=0 geometry.x=.5 geometry.y=.5 resize() end}})
+end
+panelLabel(appearancePane, "Right Shift: show/hide. Drag the corner to resize.")
+actions(appearancePane, {{"UNLOAD UI",function() gui:Destroy() end}})
+
+local loadoutPane = scrollPage("Loadouts",skillRoot)
+loadoutPane.Position=UDim2.fromOffset(0,44)
+loadoutPane.Size=UDim2.new(1,0,1,-44)
+panelLabel(loadoutPane, "LOADOUTS")
+manager.ui.loadoutStatus=text(panelRow(loadoutPane,42),"Choose a loadout or create a copy.",UDim2.fromOffset(10,0),UDim2.new(1,-20,1,0),13)
+do
+    local row=panelRow(loadoutPane)
+    text(row,"Name",UDim2.fromOffset(10,0),UDim2.fromOffset(70,44),13)
+    manager.ui.loadoutName=field(row,"LoadoutName","Loadout 1",UDim2.fromOffset(80,6),UDim2.new(1,-90,0,32))
+end
+actions(loadoutPane, {{"NEW / COPY",function() manager.createLoadout() end},
+    {"RENAME",function() manager.renameLoadout() end}, {"DELETE LOADOUT",function() manager.deleteLoadout() end}})
+panelLabel(loadoutPane, "Select to switch. Edits are kept automatically.")
+manager.ui.loadoutList=listHost(loadoutPane)
+manager.ui.loadoutSelector=button(panelRow(loadoutPane,44),"Loadout 1  v",UDim2.fromOffset(6,6),UDim2.new(1,-12,0,32))
+manager.ui.loadoutSelector.Name="LoadoutSelector"
+manager.ui.loadoutSelector.Activated:Connect(function() manager.chooseLoadout() end)
+panelLabel(loadoutPane, "Auto Save keeps changes every 5 seconds when enabled.")
+
+local configPane = scrollPage("Config")
+panelLabel(configPane,"AUTO SAVE")
+do
+    local row=panelRow(configPane,44)
+    text(row,"Auto Save / 5 seconds",UDim2.fromOffset(10,0),UDim2.new(1,-125,1,0),13).Font=Enum.Font.BuilderSansBold
+    local stateLabel=text(row,"ON",UDim2.new(1,-114,0,0),UDim2.fromOffset(46,44),11) stateLabel.TextXAlignment=Enum.TextXAlignment.Right stateLabel.Visible=false
+    local toggle=button(row,"",UDim2.new(1,-62,.5,-14),UDim2.fromOffset(48,28)) toggle.Name="AutoSaveConfigToggle" round(toggle,14)
+    local thumb=make("Frame",toggle,{Name="ToggleThumb",Position=UDim2.fromOffset(23,3),Size=UDim2.fromOffset(16,16),BackgroundColor3=C.panel,BorderSizePixel=0}) round(thumb,10)
+    manager.ui.autoSaveToggle=toggle manager.ui.autoSaveState=stateLabel manager.ui.autoSaveThumb=thumb
+    toggle.Activated:Connect(function() manager.toggleAutoSave() end)
+end
+manager.ui.autoSaveStatus=text(panelRow(configPane,40),"Saves changes to the selected profile every 5 seconds.",UDim2.fromOffset(10,0),UDim2.new(1,-20,1,0),12)
+panelLabel(configPane, "PROFILES")
+do
+    local row=panelRow(configPane)
+    text(row,"Profile name",UDim2.fromOffset(10,0),UDim2.fromOffset(100,44),13)
+    manager.ui.profileName=field(row,"ProfileName","Default",UDim2.fromOffset(114,6),UDim2.new(1,-124,0,32))
+end
+actions(configPane, {{"SAVE",function() manager.saveProfile() end}, {"LOAD",function() manager.loadProfile() end}, {"DELETE PROFILE",function() manager.deleteProfile() end}})
+panelLabel(configPane,"IMPORT / EXPORT CONFIG")
+local transferRow=panelRow(configPane,132)
+manager.ui.configTransfer=make("TextBox",transferRow,{Name="ConfigTransferBox",Position=UDim2.fromOffset(8,8),Size=UDim2.new(1,-16,1,-16),Text="",PlaceholderText="Exported JSON appears here. Paste JSON here to import.",ClearTextOnFocus=false,MultiLine=true,TextWrapped=false,TextXAlignment=Enum.TextXAlignment.Left,TextYAlignment=Enum.TextYAlignment.Top,Font=Enum.Font.Code,TextSize=11,TextColor3=C.text,PlaceholderColor3=C.muted,BackgroundColor3=C.bg,BorderSizePixel=0})
+round(manager.ui.configTransfer,8)
+actions(configPane,{{"EXPORT / COPY",function() if manager.exportConfigClipboard then manager.exportConfigClipboard() end end},{"IMPORT / APPLY",function() if manager.importConfigText then manager.importConfigText() end end}})
+panelLabel(configPane,"Export copies JSON to clipboard. Paste JSON above, then Import.")
+panelLabel(configPane, "SAVED PROFILES")
+manager.ui.profileList=listHost(configPane)
+manager.ui.profileSelector=button(panelRow(configPane,44),"Select profile  v",UDim2.fromOffset(6,6),UDim2.new(1,-12,0,32))
+manager.ui.profileSelector.Name="ProfileSelector"
+manager.ui.profileSelector.Activated:Connect(function() manager.chooseProfile() end)
+manager.ui.autoStatus=text(panelRow(configPane,36),"Auto Load: Off",UDim2.fromOffset(10,0),UDim2.new(1,-20,1,0),13)
+actions(configPane, {{"SET AUTO LOAD",function() manager.setAutoProfile() end}, {"CLEAR AUTO LOAD",function() manager.clearAutoProfile() end}})
+manager.ui.storage=text(panelRow(configPane,56),"",UDim2.fromOffset(10,0),UDim2.new(1,-20,1,0),13)
+panelLabel(configPane, "Profiles include builds, boss choices and appearance.")
+
+local miscRoot=make("Frame",body,{Name="Misc",Size=UDim2.fromScale(1,1),BackgroundTransparency=1,Visible=false})
+local miscTabs=make("Frame",miscRoot,{Name="MiscSections",Size=UDim2.new(1,0,0,40),BackgroundTransparency=1})
+local miscPane=scrollPage("NPCServices",miscRoot)
+miscPane.Position=UDim2.fromOffset(0,44) miscPane.Size=UDim2.new(1,0,1,-44)
+panelLabel(miscPane,"TELEPORT / NPC SERVICES")
+manager.ui.npcStatus=text(panelRow(miscPane,46),"Click Refresh to find NPC services.",UDim2.fromOffset(10,0),UDim2.new(1,-20,1,0),13)
+do
+    local row=panelRow(miscPane,44)
+    manager.ui.npcSearch=field(row,"NPCSearch","",UDim2.fromOffset(6,6),UDim2.new(1,-114,0,32))
+    manager.ui.npcSearch.PlaceholderText="Search NPCs..."
+    button(row,"REFRESH",UDim2.new(1,-100,0,6),UDim2.fromOffset(94,32)).Activated:Connect(function() manager.scanNpcs() end)
+    manager.ui.npcSearch:GetPropertyChangedSignal("Text"):Connect(function() manager.refreshNpcs() end)
+end
+manager.ui.npcList=listHost(miscPane)
+
+local automationPane=scrollPage("MiscAutomation",miscRoot)
+automationPane.Position=UDim2.fromOffset(0,44) automationPane.Size=UDim2.new(1,0,1,-44)
+panelLabel(automationPane,"YAMATO")
+do
+    local row=panelRow(automationPane,44)
+    text(row,"Auto Claim Yamato",UDim2.fromOffset(10,0),UDim2.new(1,-125,1,0),13).Font=Enum.Font.BuilderSansBold
+    local value=text(row,"OFF",UDim2.new(1,-114,0,0),UDim2.fromOffset(46,44),11) value.TextXAlignment=Enum.TextXAlignment.Right value.Visible=false
+    local toggle=button(row,"",UDim2.new(1,-62,.5,-14),UDim2.fromOffset(48,28)) toggle.Name="AutoClaimYamatoToggle" round(toggle,14)
+    local thumb=make("Frame",toggle,{Position=UDim2.fromOffset(3,3),Size=UDim2.fromOffset(16,16),BackgroundColor3=C.panel,BorderSizePixel=0}) round(thumb,10)
+    manager.ui.yamatoToggle=toggle manager.ui.yamatoState=value manager.ui.yamatoThumb=thumb
+    toggle.Activated:Connect(function() manager.autoYamato=not manager.autoYamato manager.refreshYamato() remember() end)
+end
+manager.ui.yamatoStatus=text(panelRow(automationPane,56),"Off.",UDim2.fromOffset(10,0),UDim2.new(1,-20,1,0),12)
+panelLabel(automationPane,"Visits the sword when ready, then returns to your position.")
+
+local gatewayPane=scrollPage("MiscGateway",miscRoot)
+gatewayPane.Position=UDim2.fromOffset(0,44) gatewayPane.Size=UDim2.new(1,0,1,-44)
+panelLabel(gatewayPane,"GATEWAY")
+manager.ui.gatewayStatus=text(panelRow(gatewayPane,58),"Watching for a gateway...",UDim2.fromOffset(10,0),UDim2.new(1,-20,1,0),12)
+do
+    local row=panelRow(gatewayPane,44)
+    text(row,"Gateway",UDim2.fromOffset(10,0),UDim2.new(1,-175,1,0),13)
+    manager.ui.gatewaySelector=button(row,"Any",UDim2.new(1,-164,0,6),UDim2.fromOffset(156,32))
+    manager.ui.gatewaySelector.Name="GatewaySelector"
+    manager.ui.gatewaySelector.Activated:Connect(function() manager.chooseGateway() end)
+end
+do
+    local row=panelRow(gatewayPane,44)
+    text(row,"Auto Join Gateway",UDim2.fromOffset(10,0),UDim2.new(1,-125,1,0),13)
+    manager.ui.gatewayToggle=button(row,"",UDim2.new(1,-62,.5,-14),UDim2.fromOffset(48,28))
+    manager.ui.gatewayToggle.Name="AutoJoinGatewayToggle"
+    manager.ui.gatewayThumb=make("Frame",manager.ui.gatewayToggle,{Position=UDim2.fromOffset(3,3),Size=UDim2.fromOffset(16,16),BackgroundColor3=C.panel,BorderSizePixel=0}) round(manager.ui.gatewayThumb,10)
+    manager.ui.gatewayToggle.Activated:Connect(function() manager.autoGateway=not manager.autoGateway manager.refreshGateway() remember() end)
+end
+actions(gatewayPane,{{"JOIN NOW",function() manager.joinGateway() end}})
+panelLabel(weatherPane,"WEATHER ALERTS")
+do
+    local row=panelRow(weatherPane,44)
+    text(row,"Weather to notify",UDim2.fromOffset(10,0),UDim2.new(1,-175,1,0),13)
+    manager.ui.weatherSelector=button(row,"None",UDim2.new(1,-164,0,6),UDim2.fromOffset(156,32))
+    manager.ui.weatherSelector.Name="WeatherSelector"
+    manager.ui.weatherSelector.Activated:Connect(function() manager.chooseWeather() end)
+end
+manager.ui.weatherStatus=text(panelRow(weatherPane,40),"Select weather names to notify when they begin.",UDim2.fromOffset(10,0),UDim2.new(1,-20,1,0),12)
+panelLabel(gatewayPane,"GATEWAY WEBHOOK")
+do
+    local row=panelRow(gatewayPane,44)
+    manager.ui.gatewayWebhook=field(row,"GatewayWebhook","",UDim2.fromOffset(8,6),UDim2.new(1,-16,0,32))
+    manager.ui.gatewayWebhook.PlaceholderText="Discord webhook URL (optional)"
+    manager.ui.gatewayWebhook.FocusLost:Connect(function()
+        manager.gatewayWebhook=manager.ui.gatewayWebhook.Text
+        if manager.ui.weatherWebhook then manager.ui.weatherWebhook.Text=manager.gatewayWebhook end
+        remember()
+    end)
+end
+panelLabel(gatewayPane,"One alert per gateway/weather spawn. Uses @everyone. URL stays in your local profile.")
+
+panelLabel(weatherPane,"WEATHER WEBHOOK")
+do
+    local row=panelRow(weatherPane,44)
+    manager.ui.weatherWebhook=field(row,"WeatherWebhook","",UDim2.fromOffset(8,6),UDim2.new(1,-16,0,32))
+    manager.ui.weatherWebhook.PlaceholderText="Discord webhook URL (shared with Gateway)"
+    manager.ui.weatherWebhook.FocusLost:Connect(function()
+        manager.gatewayWebhook=manager.ui.weatherWebhook.Text
+        manager.ui.gatewayWebhook.Text=manager.gatewayWebhook
+        if manager.ui.weatherWebhook then manager.ui.weatherWebhook.Text=manager.gatewayWebhook end
+        remember()
+    end)
+end
+
+local eggPane=scrollPage("EasterEggs",miscRoot)
+eggPane.Position=UDim2.fromOffset(0,44) eggPane.Size=UDim2.new(1,0,1,-44)
+panelLabel(eggPane,"EASTER EGGS")
+manager.ui.eggEspButton=button(panelRow(eggPane,40),"Easter Egg ESP: OFF",UDim2.fromOffset(6,4),UDim2.new(1,-12,0,32))
+manager.ui.eggEspButton.Name="EasterEggESPToggle"
+manager.ui.eggEspButton.Activated:Connect(function() manager.toggleEggESP() end)
+do
+    local row=panelRow(eggPane,44)
+    manager.ui.eggSelector=button(row,"Hidden Coins  v",UDim2.fromOffset(6,6),UDim2.new(1,-12,0,32))
+    manager.ui.eggSelector.Name="EasterEggSelector"
+    manager.ui.eggSelector.Activated:Connect(function() manager.openEggChoice() end)
+end
+manager.ui.eggStatus=text(panelRow(eggPane,76),"",UDim2.fromOffset(10,0),UDim2.new(1,-20,1,0),13)
+manager.ui.eggNote=text(panelRow(eggPane,44),"",UDim2.fromOffset(10,0),UDim2.new(1,-20,1,0),12)
+manager.ui.eggList=listHost(eggPane)
+
+local bossPane=scrollPage("AutoBoss")
+do
+    local row=make("Frame",bossPane,{Name="BossSubNavigation",Size=UDim2.new(1,-4,0,34),BackgroundTransparency=1}) row.LayoutOrder=-10
+    manager.ui.bossKindButtons={}
+    for i,spec in ipairs({{"Bosses","Main Boss"},{"Mini Bosses","Mini Boss"}}) do
+        local kind,label=spec[1],spec[2]
+        local b=button(row,label,UDim2.new((i-1)/2,(i-1)*3,0,0),UDim2.new(.5,-3,1,0))
+        b.Name="BossKindTab_"..kind manager.ui.bossKindButtons[kind]=b
+        b.Activated:Connect(function()
+            manager.bossView=manager.bossViews[kind]
+            bossPane.CanvasPosition=Vector2.new(0,0) refreshBoss()
+        end)
+    end
+end
+manager.ui.bossControlHeading=panelLabel(bossPane,"Boss control center")
+manager.ui.bossStatus=text(panelRow(bossPane,58),"Stopped.",UDim2.fromOffset(10,27),UDim2.new(1,-20,0,24),12)
+text(manager.ui.bossStatus.Parent,"Status",UDim2.fromOffset(10,7),UDim2.new(1,-20,0,16),13).Font=Enum.Font.BuilderSansBold
+manager.ui.bossStatus.Parent.LayoutOrder=100000
+for _,spec in ipairs({{"Auto Boss","AutoBossMasterToggle","master"},{"Hide Boss Sync UI","HideBossSyncUIToggle","hide"},{"Hide Boss Battle UI","HideBattleUIToggle","battle"}}) do
+    local label,key,kind=spec[1],spec[2],spec[3]
+    local row=panelRow(bossPane,44) row.Name="BossSetting_"..kind
+    local labelText=text(row,label,UDim2.fromOffset(10,0),UDim2.new(1,-125,1,0),13) labelText.Font=Enum.Font.BuilderSansBold
+    if kind=="master" then manager.ui.bossAutoLabel=labelText end
+    local value=text(row,"OFF",UDim2.new(1,-114,0,0),UDim2.fromOffset(46,44),11)
+    value.TextXAlignment=Enum.TextXAlignment.Right value.Visible=false
+    local toggle=button(row,"",UDim2.new(1,-62,.5,-14),UDim2.fromOffset(48,28))
+    toggle.Name=key round(toggle,14)
+    local thumb=make("Frame",toggle,{Name="ToggleThumb",Position=UDim2.fromOffset(3,3),Size=UDim2.fromOffset(16,16),BackgroundColor3=C.panel,BorderSizePixel=0}) round(thumb,10)
+    if kind=="master" then
+        manager.ui.bossToggleState=value manager.ui.bossToggle=toggle manager.ui.bossToggleThumb=thumb
+        toggle.Activated:Connect(function() local kind=manager.bossView.kind if manager.bossKindsEnabled[kind] then manager.stopBoss(kind) else manager.startBoss(kind) end remember() end)
+    elseif kind=="battle" then
+        manager.ui.hideBattleUI=toggle manager.ui.hideBattleState=value manager.ui.hideBattleThumb=thumb
+        toggle.Activated:Connect(function() manager.hideBattleUI=not manager.hideBattleUI manager.refreshBattleVisibility() remember() end)
+    else
+        manager.ui.hideBossSyncUI=toggle manager.ui.hideBossSyncState=value manager.ui.hideBossSyncThumb=thumb
+        toggle.Activated:Connect(function() manager.hideBossSyncUI=not manager.hideBossSyncUI manager.refreshBossSyncVisibility() remember() end)
+    end
+end
+manager.bossViews={Bosses={kind="Bosses",map="All maps"},["Mini Bosses"]={kind="Mini Bosses",map="All maps"}}
+manager.bossView=manager.bossViews.Bosses
+manager.bossKindsEnabled={Bosses=false,["Mini Bosses"]=false}
+manager.ui.bossRows={}
+manager.bossViewChoices=function()
+    local choices={}
+    for _,item in ipairs(manager.bossCatalog) do
+        if item.Kind==manager.bossView.kind and (manager.bossView.map=="All maps" or item.Map==manager.bossView.map) then
+            choices[#choices+1]={Id=item.Name,Label=item.Name.." / "..item.Map}
+        end
+    end
+    return choices
+end
+
+
+do
+    local choices={{Id="All maps",Label="All maps"},{Id="Namek",Label="Namek"},{Id="Forbidden Valley",Label="Forbidden Valley"},{Id="Cloud Town",Label="Cloud Town"},{Id="Hueco Mundo",Label="Hueco Mundo"},{Id="Shibuya",Label="Shibuya"},{Id="Liberio",Label="Liberio"}}
+    local row=panelRow(bossPane,44)
+    text(row,"Map",UDim2.fromOffset(10,0),UDim2.new(1,-178,1,0),13).Font=Enum.Font.BuilderSansBold
+    local choose=button(row,"All maps",UDim2.new(1,-154,.5,-14),UDim2.fromOffset(144,28))
+    choose.Name="BossMapSelector" manager.ui.BossMapSelector=choose
+    choose.Activated:Connect(function()
+        manager.openChoice("Map",choices,manager.bossView.map,function(value) manager.bossView.map=value refreshBoss() end,choose,"BossMapSelectorOption_")
+    end)
+end
+
+do
+    local row=panelRow(bossPane,44)
+    text(row,"Bosses",UDim2.fromOffset(10,0),UDim2.new(1,-178,1,0),13).Font=Enum.Font.BuilderSansBold
+    local choose=button(row,"Select bosses  v",UDim2.new(1,-154,.5,-14),UDim2.fromOffset(144,28))
+    choose.Name="BossTargetsSelector" manager.ui.bossTargets=choose
+    choose.Activated:Connect(function()
+        manager.openChoice("Targets",manager.bossViewChoices(),function()
+            local picked={} for name,item in pairs(boss.config) do if item.enabled then picked[name]=true end end return picked
+        end,function(values)
+            local picked={} for _,name in ipairs(values) do picked[name]=true end
+            for _,choice in ipairs(manager.bossViewChoices()) do manager.editBoss(choice.Id,picked[choice.Id]==true,nil) end
+        end,choose,"BossTargetOption_",true)
+    end)
+end
+manager.ui.bossDifficultyHeading=panelLabel(bossPane,"Difficulty & cooldowns")
+for _,item in ipairs(manager.bossCatalog) do
+    local name=item.Name
+    local row=panelRow(bossPane,58) row.Name="BossOptions_"..name
+    text(row,name,UDim2.fromOffset(10,4),UDim2.new(1,-190,0,30),13).Font=Enum.Font.BuilderSansBold
+    local timer=text(row,"Not synced",UDim2.fromOffset(10,30),UDim2.new(1,-190,0,20),12)
+    local choose=button(row,"Difficulties",UDim2.new(1,-154,.5,-14),UDim2.fromOffset(144,28))
+    choose.Name="BossDifficulty_"..name choose.TextTruncate=Enum.TextTruncate.AtEnd
+    choose.Activated:Connect(function()
+        manager.openChoice(name.." / difficulties",manager.bossDifficulties,function()
+            local picked={} for _,id in ipairs(boss.config[name].difficulties) do picked[id]=true end return picked
+        end,function(values) manager.editBoss(name,nil,values) end,choose,"DifficultyOption_",true)
+    end)
+    manager.ui.bossRows[name]={frame=row,timer=timer,choose=choose,kind=item.Kind,map=item.Map}
+end
+manager.ui.bossEmpty=text(panelRow(bossPane,36),"Select targets above. Only selected difficulties are fought.",UDim2.fromOffset(10,0),UDim2.new(1,-20,1,0),12)
+
+manager.ui.bossControlHeading.LayoutOrder=0
+manager.ui.BossMapSelector.Parent.LayoutOrder=10
+manager.ui.bossTargets.Parent.LayoutOrder=20
+manager.ui.bossToggle.Parent.LayoutOrder=30
+manager.ui.bossStatus.Parent.LayoutOrder=40
+manager.ui.bossDifficultyHeading.LayoutOrder=50
+for index,item in ipairs(manager.bossCatalog) do manager.ui.bossRows[item.Name].frame.LayoutOrder=60+index end
+manager.ui.bossEmpty.Parent.LayoutOrder=130
+local displayHeading=panelLabel(bossPane,"Display") displayHeading.LayoutOrder=140
+manager.ui.hideBossSyncUI.Parent.LayoutOrder=150 manager.ui.hideBattleUI.Parent.LayoutOrder=160
+
+
+local state, tabButtons = {}, {}
+
+
+local compact = false
+local busy, cancelled, alive = false, false, true
+for index, core in ipairs(data.CORES) do
+    state[index] = {enabled = false, paths = {}}
+    for p, branch in ipairs(core.Paths) do
+        state[index].paths[p] = {enabled = false, level = math.min(1, #branch.Values)}
+    end
+end
+
+local newBossController=(function()
+-- Only explicitly selected difficulties are scheduled; confirmed losses retry the same tier.
+return function(io)
+    local app={running=false,active=nil,external=nil,cursor=1,cooldowns={},tierCooldowns={},retryAt={},resultGrace={},progress={},lastResult={},wins=0,losses=0,status="Stopped.",priority=nil}
+    app.names=io.names or {"Galactic Tyrant","War Sovereign","Lightning God","Illusion King"}
+    app.difficulties=io.difficulties or {
+        {Id="Easy",Label="Sealed (Easy)"},{Id="Normal",Label="Gold (Normal)"},
+        {Id="Hard",Label="Prismatic (Hard)"},{Id="Extreme",Label="Stellar (Extreme)"},
+        {Id="Nightmare",Label="Paragon (Nightmare)"},{Id="Death",Label="Zenith (Death)"},
+    }
+    local rank,aliases={},{}
+    for index,item in ipairs(app.difficulties) do
+        rank[item.Id]=index aliases[item.Id]=item.Id
+        local alias=type(item.Label)=="string" and item.Label:match("^(.-)%s*%(")
+        if alias then aliases[(alias:gsub("%s+$",""))]=item.Id end
+    end
+    local defaults={"Extreme","Normal","Normal","Easy"}
+    app.config={}
+    local function finite(n) return type(n)=="number" and n==n and math.abs(n)<math.huge end
+    local function validDifficulty(value) return type(value)=="string" and rank[value]~=nil end
+    local function clean(raw,fallback)
+        local picked={}
+        if type(raw)=="string" and validDifficulty(raw) then picked[raw]=true
+        elseif type(raw)=="table" then
+            for key,value in pairs(raw) do
+                local id=type(key)=="number" and value or (value==true and key or nil)
+                if validDifficulty(id) then picked[id]=true end
+            end
+        elseif fallback then picked[fallback]=true end
+        local out={}
+        for _,item in ipairs(app.difficulties) do if picked[item.Id] then out[#out+1]=item.Id end end
+        return out
+    end
+    for i,name in ipairs(app.names) do
+        local default=validDifficulty(defaults[i]) and defaults[i] or app.difficulties[1].Id
+        app.config[name]={enabled=false,difficulties={default},difficulty=default}
+        app.progress[name]=1
+    end
+    function app:nextDifficulty(name,readyOnly)
+        local item=self.config[name]
+        if not item or #item.difficulties==0 then return nil end
+        local first=math.min(self.progress[name] or 1,#item.difficulties)
+        if not readyOnly then return item.difficulties[first] end
+        for offset=0,#item.difficulties-1 do
+            local diff=item.difficulties[(first+offset-1)%#item.difficulties+1]
+            local cd=self:remaining(name,diff)
+            if not cd or cd<=0 then return diff end
+        end
+    end
+    function app:exportConfig()
+        local out={}
+        for _,name in ipairs(self.names) do
+            local item=self.config[name] local selected={}
+            for i,id in ipairs(item.difficulties) do selected[i]=id end
+            out[name]={enabled=item.enabled,difficulties=selected,difficulty=item.difficulty}
+        end
+        return out
+    end
+    function app:importConfig(raw)
+        if self.running or self.active then return false end
+        for _,name in ipairs(self.names) do
+            local item=type(raw)=="table" and raw[name]
+            item=type(item)=="table" and item or {}
+            local previous=self.config[name]
+            local selected=clean(item.difficulties or item.difficulty,previous.difficulty)
+            self.config[name]={enabled=item.enabled==true,difficulties=selected,difficulty=selected[1]}
+            self.progress[name]=1
+        end
+        self.retryAt={} self.resultGrace={} self.lastResult={} self.priority=nil
+        return true
+    end
+    function app:setConfig(name,enabled,difficulties)
+        if self.running or self.active then self.status="Stop Auto Boss and finish the battle first." return false end
+        if not self.config[name] or (type(difficulties)~="table" and not validDifficulty(difficulties)) then
+            self.status="Choose valid difficulties." return false
+        end
+        local selected=clean(difficulties)
+        self.progress[name]=1 self.retryAt[name]=nil self.resultGrace[name]=nil
+        if self.priority==name then self.priority=nil end
+        self.config[name]={enabled=enabled==true,difficulties=selected,difficulty=selected[1]}
+        if #selected==0 then self.status="Choose at least one difficulty for this target." end
+        return true
+    end
+    function app:remaining(name,difficulty)
+        difficulty=difficulty or self:nextDifficulty(name)
+        local general=self.cooldowns[name]
+        local specific=self.tierCooldowns[name] and self.tierCooldowns[name][difficulty]
+        if general==nil and specific==nil then return nil end
+        return math.max(0,(general or 0)-io.clock(),(specific or 0)-io.clock())
+    end
+    function app:hasKnownCooldown(name)
+        return self.cooldowns[name]~=nil or self.tierCooldowns[name]~=nil
+    end
+    function app:onCooldown(name,seconds,difficulty,bossOnly)
+        if not self.config[name] or not finite(seconds) or seconds<0 then return end
+        local now=io.clock()
+        if self.external and self.external.name==name and not validDifficulty(difficulty) then bossOnly=true end
+        if not bossOnly and not validDifficulty(difficulty) then
+            local pending=self.active
+            local recent=self.lastResult[name]
+            if pending and pending.name==name and pending.phase~="syncing" then difficulty=pending.difficulty
+            elseif recent and now-recent.at<=5 then difficulty=recent.difficulty
+            else difficulty=nil end
+        end
+        if not bossOnly and validDifficulty(difficulty) then
+            self.tierCooldowns[name]=self.tierCooldowns[name] or {}
+            self.tierCooldowns[name][difficulty]=now+seconds
+        else
+            -- Unattributed events / existing NPC billboards remain boss-wide guards.
+            self.cooldowns[name]=now+seconds
+        end
+    end
+    function app:start()
+        local any=false
+        for name,item in pairs(self.config) do if item.enabled and #item.difficulties>0 and (not io.enabled or io.enabled(name)) then any=true break end end
+        if not any then self.status="Select a target and at least one difficulty first." return false end
+        self.running=true
+        self.status=self.active and "Waiting for the current battle." or "Checking selected difficulties."
+        return true
+    end
+    function app:canStartNow()
+        return not self.active and not self.external
+    end
+    function app:stop()
+        self.running=false
+        if self.active and self.active.phase=="syncing" then self.active=nil end
+        self.status=self.active and "Stopped. Waiting for the current battle to end." or "Stopped."
+    end
+    function app:onBattle(packet)
+        if type(packet)~="table" or type(packet.Phase)~="string" then return end
+        local name=packet.NPCName
+        if not name and type(packet.EnemyTeam)=="table" and type(packet.EnemyTeam[1])=="table" then name=packet.EnemyTeam[1].BaseName end
+        local phase=packet.Phase
+        local pending=self.active
+        local incomingDifficulty=aliases[packet.Difficulty] or packet.Difficulty
+        local matches=pending and name==pending.name and (packet.Difficulty==nil or incomingDifficulty==pending.difficulty)
+        if phase=="error" then
+            if pending and pending.phase=="starting" and (matches or name==nil) then
+                self.retryAt[pending.name]=io.clock()+15 self.resultGrace[pending.name]=nil
+                self.status="Battle rejected: "..tostring(packet.Message or "check the game panel")
+                self.active=nil
+            end
+            return
+        end
+        if not matches or pending.phase=="syncing" then
+            if phase=="ended" then
+                if self.external and self.external.name==name then self.external=nil end
+            elseif type(name)=="string" then self.external={name=name,lastSeen=io.clock()} end
+            return
+        end
+        if phase=="ended" then
+            self.active=nil
+            self.lastResult[name]={difficulty=pending.difficulty,at=io.clock()}
+            if packet.Winner=="player" then
+                self.wins=self.wins+1
+                local selected=self.config[name].difficulties
+                for index,id in ipairs(selected) do
+                    if id==pending.difficulty then self.progress[name]=index%#selected+1 break end
+                end
+                self.priority=nil
+                self.status="Won "..name.." / "..pending.difficulty..". Selected tiers only."
+                self.retryAt[name]=io.clock()+1 self.resultGrace[name]=io.clock()+1
+            elseif type(packet.Winner)=="string" and packet.Winner~="" then
+                self.losses=self.losses+1 self.priority=name
+                for index,id in ipairs(self.config[name].difficulties) do
+                    if id==pending.difficulty then self.progress[name]=index break end
+                end
+                self.retryAt[name]=io.clock()+2 self.resultGrace[name]=io.clock()+2
+                self.status="Lost "..name.." / "..pending.difficulty..". Retry queued."
+            else
+                self.running=false self.status="Result missing. Check the battle before restarting."
+            end
+        else
+            pending.phase="fighting" pending.lastSeen=io.clock()
+            self.status="Fighting "..name.." / "..pending.difficulty
+        end
+    end
+    function app:tick()
+        if not self.running then return end
+        local now=io.clock()
+        if self.external then self.status="Waiting for the manual battle to end." return end
+        local active=self.active
+        if active then
+            if active.phase=="syncing" and io.enabled and not io.enabled(active.name) then self.active=nil return end
+            if active.phase=="starting" and io.slotAvailable then
+                local free=io.slotAvailable()
+                if free==false then self.active=nil self.retryAt[active.name]=now+1 self.status="Battle slots full. Waiting for an open slot." return end
+            end
+            if active.phase=="syncing" and now>=active.at+1 then
+                local cd=self:remaining(active.name,active.difficulty)
+                if cd and cd>0 then self.active=nil self.status="Cooldown: "..active.name.." / "..active.difficulty return end
+                active.phase="starting" active.at=now active.lastSeen=now
+                self.status="Starting "..active.name.." / "..active.difficulty
+                local ok,err=pcall(io.start,active.name,active.difficulty)
+                if not ok then self.running=false self.status="Start request uncertain: "..tostring(err) end
+            elseif active.phase=="starting" and now>=active.at+15 then
+                self.running=false self.status="No start response. Check the current battle, then restart."
+            elseif active.phase=="fighting" and now>=active.lastSeen+180 then
+                self.running=false self.status="No battle updates. Waiting for a confirmed result."
+            end
+            return
+        end
+        local function available(name)
+            return self.config[name].enabled and (not io.enabled or io.enabled(name)) and self:nextDifficulty(name,true)~=nil and now>=(self.retryAt[name] or 0)
+        end
+        local pick
+        if self.priority and self.config[self.priority].enabled and (not io.enabled or io.enabled(self.priority)) then
+            local cd=self:remaining(self.priority)
+            if (not cd or cd<=0) and now<(self.resultGrace[self.priority] or 0) then
+                self.status="Preparing "..self.priority.." / "..self:nextDifficulty(self.priority)
+                return
+            end
+            if available(self.priority) then pick=self.priority end
+        end
+        if not pick then
+            for offset=0,#self.names-1 do
+                local index=(self.cursor+offset-1)%#self.names+1
+                if available(self.names[index]) then pick=self.names[index] self.cursor=index%#self.names+1 break end
+            end
+        end
+        if not pick then self.status="Waiting for cooldowns." return end
+        self.active={name=pick,difficulty=self:nextDifficulty(pick,true),phase="syncing",at=now}
+        self.status="Syncing "..pick.." / "..self.active.difficulty
+        local ok,err=pcall(io.sync,pick)
+        if not ok then self.active=nil self.running=false self.status="Sync failed: "..tostring(err) end
+    end
+    return app
+end
+
+end)()
+do
+    local ports={}
+    local signalConnections={}
+    for _,key in ipairs({"FightUISync","StartBattle","NPCCooldown","BattleUpdate"}) do
+        local remoteEvent=RS:FindFirstChild(key)
+        if remoteEvent and remoteEvent:IsA("RemoteEvent") then ports[key]=remoteEvent end
+    end
+    manager.bossAvailable=ports.FightUISync and ports.StartBattle and ports.NPCCooldown and ports.BattleUpdate
+    manager.bossAvailable=ports.FightUISync and ports.StartBattle and ports.NPCCooldown and ports.BattleUpdate
+    local names,kinds={},{} for _,item in ipairs(manager.bossCatalog) do names[#names+1]=item.Name kinds[item.Name]=item.Kind end
+    local function slotAvailable()
+        local update=RS:FindFirstChild("BattleUpdate")
+        local state=update and update:FindFirstChild("State")
+        if not state or not state:IsA("StringValue") then return nil end
+        local ok,decoded=pcall(function() return HttpService:JSONDecode(state.Value) end)
+        if not ok or type(decoded)~="table" then return nil end
+        local modes=decoded.Modes or decoded.Battles or decoded
+        if type(modes)~="table" then return nil end
+        local used=0
+        for _,mode in pairs(modes) do if type(mode)=="string" and mode~="" then used=used+1 end end
+        return used<(player:GetAttribute("ExtraBattleSlot") and 4 or 3)
+    end
+    boss=newBossController({clock=os.clock,difficulties=manager.bossDifficulties,names=names,
+        enabled=function(name) return manager.bossKindsEnabled[kinds[name]]==true end,
+        sync=function(name) assert(ports.FightUISync,"FightUISync unavailable"):FireServer(name) end,
+        start=function(name,difficulty) assert(ports.StartBattle,"StartBattle unavailable"):FireServer(name,true,difficulty) end,
+        slotAvailable=slotAvailable})
+    local generation=0
+    local bossSessionRunning=false
+    refreshBoss=function()
+        if not alive then return end
+        local groupOn=manager.bossKindsEnabled[manager.bossView.kind]==true
+        manager.ui.bossAutoLabel.Text="Auto Start Fight"
+        manager.ui.bossToggle:SetAttribute("ToggleState",groupOn)
+        manager.ui.bossToggle.BackgroundColor3=groupOn and C.accent or C.line
+        manager.ui.bossToggleThumb.Position=UDim2.fromOffset(groupOn and 23 or 3,3)
+        manager.ui.bossToggleThumb.BackgroundColor3=C.panel
+        if manager.refreshBossSyncVisibility then manager.refreshBossSyncVisibility() end
+        if manager.refreshBattleVisibility then manager.refreshBattleVisibility() end
+        manager.ui.bossToggleState.Text=groupOn and "ON" or "OFF"
+        manager.ui.bossToggleState.TextColor3=groupOn and C.accent or C.muted
+        if not busy then
+            badge.Text=bossSessionRunning and "AUTO BOSS" or "READY"
+            badge.TextColor3=bossSessionRunning and C.gold or C.green
+        end
+        if not bossPane.Visible or not window.Visible then return end
+        manager.ui.bossStatus.Text=(manager.bossAvailable and boss.status or "Boss remotes unavailable.")..("  |  %d wins / %d retries"):format(boss.wins,boss.losses)
+        for kind,b in pairs(manager.ui.bossKindButtons) do
+            local selected=kind==manager.bossView.kind
+            b.BackgroundColor3=selected and C.selected or C.field b.TextColor3=selected and C.selectedText or C.text
+        end
+        manager.ui.BossMapSelector.Text=manager.bossView.map..""
+        local selectedCount,visibleCount=0,0
+        for name,row in pairs(manager.ui.bossRows) do
+            local config=boss.config[name]
+            local inView=row.kind==manager.bossView.kind and (manager.bossView.map=="All maps" or row.map==manager.bossView.map)
+            if config.enabled and inView then selectedCount=selectedCount+1 end
+            row.frame.Visible=config.enabled and inView
+            if row.frame.Visible then visibleCount=visibleCount+1 end
+            local labels={}
+            for _,id in ipairs(config.difficulties) do
+                for _,choice in ipairs(manager.bossDifficulties) do if choice.Id==id then labels[#labels+1]=choice.Label break end end
+            end
+            row.choose.Text=(#config.difficulties>2 and (#config.difficulties.." selected") or #config.difficulties>0 and table.concat(config.difficulties,", ") or "None")..""
+            local nextDiff=boss:nextDifficulty(name,true) or boss:nextDifficulty(name)
+            local remaining=nextDiff and boss:remaining(name,nextDiff)
+            local description=remaining==nil and "Not synced" or remaining>0 and ("Cooldown: "..math.ceil(remaining).."s") or "Ready"
+            if boss.active and boss.active.name==name then description=({syncing="Syncing",starting="Starting",fighting="In battle"})[boss.active.phase] or "Waiting" end
+            row.timer.Text=description..(nextDiff and (" / "..nextDiff) or "")
+            row.timer.TextColor3=remaining and remaining>0 and C.gold or C.muted
+        end
+        manager.ui.bossTargets.Text=selectedCount.." selected  v"
+        manager.ui.bossEmpty.Parent.Visible=visibleCount==0
+    end
+    function manager.editBoss(name,enabled,difficulties)
+        local config=boss.config[name]
+        if enabled==nil then enabled=config.enabled end
+        if difficulties==nil then difficulties=config.difficulties end
+        boss:setConfig(name,enabled,difficulties)
+        refreshBoss() remember()
+    end
+    function manager.seedBossCooldowns()
+        -- Native BattleUI renders NPCCooldown as <seconds>s above each NPC.
+        -- Read an existing countdown after attaching; its absence is unknown.
+        for _,name in ipairs(boss.names) do
+            local npc=workspace:FindFirstChild((name:gsub(" ","")).."NPC",true)
+            local head=npc and npc:FindFirstChild("Head")
+            local timer=head and head:FindFirstChild("CooldownTimer")
+            local label=timer and timer:FindFirstChild("TextLabel")
+            if label and label:IsA("TextLabel") then
+                local seconds=tonumber(label.Text:match("^%s*(%d+)%s*s%s*$"))
+                if seconds and seconds>0 and not boss:hasKnownCooldown(name) then boss:onCooldown(name,seconds,nil,true) end
+            end
+        end
+    end
+    function manager.startBoss(kind)
+        kind=kind or manager.bossView.kind
+        if not manager.bossAvailable then refreshBoss() return end
+        if type(task.delay)~="function" then boss.status="Task scheduling unavailable." refreshBoss() return end
+        local selected=false
+        for _,item in ipairs(manager.bossCatalog) do
+            local config=boss.config[item.Name]
+            if item.Kind==kind and config.enabled and #config.difficulties>0 then selected=true break end
+        end
+        if not selected then boss.status="Select a target and at least one difficulty in this tab first." refreshBoss() return end
+        manager.seedBossCooldowns()
+        manager.bossKindsEnabled[kind]=true
+        remember()
+        if not boss:start() then manager.bossKindsEnabled[kind]=false refreshBoss() return end
+        bossSessionRunning=true
+        if manager.schedulerStep then manager.schedulerStep() end
+        refreshBoss()
+
+    end
+    function manager.stopBoss(kind)
+        if kind then manager.bossKindsEnabled[kind]=false
+        else manager.bossKindsEnabled.Bosses=false manager.bossKindsEnabled["Mini Bosses"]=false end
+        if not manager.bossKindsEnabled.Bosses and not manager.bossKindsEnabled["Mini Bosses"] then generation=generation+1 boss:stop() bossSessionRunning=false end
+        remember()
+        refreshBoss()
+    end
+    if ports.NPCCooldown then
+        signalConnections[#signalConnections+1]=ports.NPCCooldown.OnClientEvent:Connect(function(name,seconds,difficulty)
+            if not alive then return end
+            boss:onCooldown(name,seconds,difficulty) pcall(refreshBoss)
+        end)
+    end
+    if ports.BattleUpdate then
+        signalConnections[#signalConnections+1]=ports.BattleUpdate.OnClientEvent:Connect(function(packet)
+            if not alive then return end
+            boss:onBattle(packet) pcall(refreshBoss)
+        end)
+    end
+    manager.schedulerStep=function()
+        local ok,err=pcall(function()
+        local occupied=manager.roamTick and manager.roamTick()
+        if boss.running then boss:tick() end
+            refreshBoss()
+        end)
+        if not ok then warn("[Zenith scheduler] ",err) end
+    end
+    local function sharedPulse()
+        if not alive then return end
+        manager.schedulerStep()
+        if type(task.delay)=="function" then task.delay(.25,sharedPulse) end
+    end
+    manager.refreshBoss=refreshBoss
+    if type(task.delay)=="function" then task.delay(.25,sharedPulse) end
+    gui.Destroying:Connect(function()
+        generation=generation+1 boss:stop()
+        for _,connection in ipairs(signalConnections) do connection:Disconnect() end
+    end)
+end
+
+do
+    manager.roamEnabled=false
+    manager.roamMode=false
+    local stateByBoss,packets={},{}
+    local connections={}
+    local active,working,lastTry,turn=nil,false,0,true
+    local start=RS:FindFirstChild("StartRoamingBossBattle")
+    local cooldown=RS:FindFirstChild("GetRoamingBossCooldown")
+    local update=RS:FindFirstChild("RoamingBossBattleUpdate")
+    local remotes=RS:FindFirstChild("BossRemotes")
+    local opened=remotes and remotes:FindFirstChild("OpenRoamingBossUI")
+    local collection=game:GetService("CollectionService")
+    local row=panelRow(bossPane,44) row.LayoutOrder=132
+    text(row,"Auto Roam / Smart Progression",UDim2.fromOffset(10,0),UDim2.new(1,-125,1,0),13)
+    local toggle=button(row,"OFF",UDim2.new(1,-110,0,6),UDim2.fromOffset(100,32)) toggle.Name="AutoRoamingBossToggle"
+    local modeRow=panelRow(bossPane,44) modeRow.LayoutOrder=133
+    text(modeRow,"Roaming mode",UDim2.fromOffset(10,0),UDim2.new(1,-170,1,0),13)
+    local modeButton=button(modeRow,"Normal",UDim2.new(1,-154,0,6),UDim2.fromOffset(144,32)) modeButton.Name="RoamingModeSelector"
+    local label=text(panelRow(bossPane,64),"Off. Starts at the lowest tier; three losses drop one tier.",UDim2.fromOffset(10,0),UDim2.new(1,-20,1,0),12) label.Parent.LayoutOrder=134
+    manager.refreshRoam=function()
+        toggle.Text=manager.roamEnabled and "ON" or "OFF" toggle:SetAttribute("ToggleState",manager.roamEnabled)
+        toggle.BackgroundColor3=manager.roamEnabled and C.selected or C.field
+        modeButton.Text=manager.roamMode and "Advanced" or "Normal"
+    end
+    toggle.Activated:Connect(function() manager.roamEnabled=not manager.roamEnabled if manager.roamEnabled and not active and not working then stateByBoss={} end manager.refreshRoam() remember() end)
+    modeButton.Activated:Connect(function()
+        manager.openChoice("Roaming mode",{{Id="Normal",Label="Normal"},{Id="Advanced",Label="Advanced"}},manager.roamMode and "Advanced" or "Normal",function(v)
+            if active or working then label.Text="Finish the current roaming request before changing mode." return end
+            manager.roamMode=v=="Advanced" manager.refreshRoam() remember()
+        end,modeButton,"RoamingModeOption_")
+    end)
+    local function decode(value)
+        local ok,result=pcall(function() return HttpService:JSONDecode(value or "{}") end)
+        return ok and type(result)=="table" and result or {}
+    end
+    local function getState(name)
+        local key=name..tostring(manager.roamMode)
+        stateByBoss[key]=stateByBoss[key] or {index=1,losses=0,cap=nil}
+        return stateByBoss[key]
+    end
+    if opened then
+        connections[#connections+1]=opened.OnClientEvent:Connect(function(packet)
+            if not alive or type(packet)~="table" or type(packet.CharacterId)~="string" then return end
+            packets[packet.CharacterId]=packet
+        end)
+    end
+    if update then
+        connections[#connections+1]=update.OnClientEvent:Connect(function(packet)
+            if not alive or type(packet)~="table" then return end
+            if not active then
+                if packet.Phase~="ended" and packet.Phase~="error" then manager.manualRoam=true else manager.manualRoam=false end
+                return
+            end
+            if packet.Difficulty and packet.Difficulty~=active.tier then return end
+            if packet.Phase=="ended" then
+                local s=active.state
+                if packet.Winner=="player" then
+                    s.losses=0
+                    if not s.cap then s.index=math.min(s.index+1,#active.tiers) end
+                    label.Text="Won "..active.name.." / "..active.tier.."."
+                elseif type(packet.Winner)=="string" and packet.Winner~="" then
+                    s.losses=s.losses+1
+                    if s.losses>=3 then s.index=math.max(1,s.index-1) s.cap=s.index s.losses=0 label.Text="Three losses. Farming "..active.tiers[s.index]..". Toggle off/on to retry progression."
+                    else label.Text="Lost "..active.tier..". Retry "..s.losses.."/3." end
+                else s.paused=true label.Text="Unknown result. Progression paused." end
+                active=nil turn=false lastTry=os.clock()
+            elseif packet.Phase=="error" then
+                label.Text="Roaming request rejected: "..tostring(packet.Message or "unknown")
+                active=nil turn=false lastTry=os.clock()+10
+            else active.seen=true end
+        end)
+    end
+    manager.roamTick=function()
+        if active then
+            if os.clock()-active.at>180 then label.Text="Roaming result timed out. Automation paused." manager.roamEnabled=false manager.refreshRoam() end
+            return true
+        end
+        if working or manager.manualRoam then return true end
+        if not manager.roamEnabled or os.clock()-lastTry<3 or boss.active or boss.external then return false end
+        if not turn and boss.running then turn=true return false end
+        if not start or not cooldown or not opened or not update then label.Text="Roaming remotes unavailable." return false end
+        local models=collection:GetTagged("RoamingBossNPC")
+        local model=models[1]
+        if not model or not model.Parent then label.Text="Waiting for a roaming boss to spawn." return false end
+        if player:GetAttribute("InGateway") then label.Text="Waiting until you leave the gateway." return false end
+        local name=model.Name
+        local packet=packets[name]
+        local s=getState(name)
+        if s.paused then label.Text="Progression paused at a locked tier for "..name.."." return false end
+        working=true lastTry=os.clock()
+        task.spawn(function()
+            local ok,err=pcall(function()
+                if not packet then
+                    local prompt=model:FindFirstChildWhichIsA("ProximityPrompt",true)
+                    assert(prompt and type(fireproximityprompt)=="function","Roaming challenge prompt unavailable")
+                    local char=player.Character local root=char and char:FindFirstChild("HumanoidRootPart")
+                    assert(root,"Character not ready")
+                    local home=char:GetPivot()
+                    local point=prompt.Parent.Position
+                    manager.moveToPoint({point.X,point.Y,point.Z},model)
+                    task.wait(.4)
+                    fireproximityprompt(prompt)
+                    task.wait(.4)
+                    if player.Character==char then char:PivotTo(home) end
+                    packet=packets[name]
+                    assert(packet,"Waiting for roaming boss data; retrying")
+                end
+                local tiers=packet.Difficulties
+                assert(type(tiers)=="table" and #tiers>0,"Missing roaming difficulty list")
+                s.index=math.clamp(s.index,1,#tiers)
+                local id=packet.CharacterId
+                local clears=decode(player:GetAttribute("RoamingBossDifficultyClears"))
+                if s.index>1 and (tonumber(clears[id.."_"..tiers[s.index-1]]) or 0)<(tonumber(packet.ClearsRequired) or 10) then
+                    s.paused=true label.Text=tiers[s.index].." is locked. Progression paused." return
+                end
+                local seconds=cooldown:InvokeServer(id,tiers[s.index],manager.roamMode)
+                assert(type(seconds)=="number","Invalid roaming cooldown response")
+                if seconds>0 then lastTry=os.clock()+seconds label.Text="Roaming cooldown: "..math.ceil(seconds).."s." turn=false return end
+                if not alive or not manager.roamEnabled or boss.active then return end
+                active={name=name,tier=tiers[s.index],tiers=tiers,state=s,at=os.clock()}
+                label.Text="Fighting "..name.." / "..active.tier
+                start:FireServer(active.tier,manager.roamMode)
+            end)
+            working=false
+            if not ok then label.Text=tostring(err) turn=false lastTry=os.clock()+5 end
+        end)
+        return true
+    end
+    gui.Destroying:Connect(function() manager.roamEnabled=false for _,c in ipairs(connections) do c:Disconnect() end end)
+end
+
+
+local newServiceTeleporter=(function()
+-- Discover NPC services only. Never fires prompts or starts an interaction.
+return function(ctx)
+    local app={entries={},status="Click Refresh to find NPC services."}
+    local fightNames={"Ego Prince","Hungry Warrior","Galactic Tyrant","Rogue Shinobi","Fox Vessel","War Sovereign","Ball Priest","Sky Knight","Iron Priest","Airhead Priest","Lightning God","Savage Panther","Cifer","Hollow Gunslinger","Illusion King","Volcano Curse","Brain Sorcerer","Soul Shaper","King of Curses","Walking Arsenal","Crystal Architect","Dreadnought","Predatory Maw","Humanity's Blade","Skyborne Predator","The Devil of Paradise","Evolved Heavenly Demon","Evolved Hell Angel","Freedom Titan","Evolved Cape Warrior","Evolved Battle Maniac","Evolved War Sovereign","Evolved Mind Weaver","Evolved Cursed Weapon Master","BattleNPC"}
+    local excluded={}
+    local function norm(s) return (tostring(s):lower():gsub("[^%w]","")):gsub("npc$","") end
+    for _,name in ipairs(fightNames) do excluded[norm(name)]=true end
+    local function children(obj)
+        return obj and obj:GetDescendants() or {}
+    end
+    local function tagBoss(obj)
+        if not ctx.collection then return false end
+        local ok,result=pcall(function() return ctx.collection:HasTag(obj,"RoamingBossNPC") end)
+        return ok and result==true
+    end
+    function app:isBoss(model)
+        local ancestor=model
+        while ancestor and ancestor~=ctx.root do
+            local name=tostring(ancestor.Name):lower()
+            if excluded[norm(name)] or name:find("boss",1,true) and not name:find("shop",1,true) or tagBoss(ancestor) then return true end
+            if ancestor:IsA("Model") and ctx.players and type(ctx.players.GetPlayerFromCharacter)=="function" and ctx.players:GetPlayerFromCharacter(ancestor) then return true end
+            ancestor=ancestor.Parent
+        end
+        for _,item in ipairs(children(model)) do
+            if tagBoss(item) then return true end
+            if item:IsA("ProximityPrompt") then
+                local action=tostring(item.ActionText):lower()
+                if action:find("challenge",1,true) or action=="fight" or action=="battle" then return true end
+            end
+        end
+        return false
+    end
+    local function position(model)
+        if not model then return nil end
+        local ok,value=pcall(function()
+            local point=model:IsA("Model") and model:GetPivot().Position or model.Position
+            return {point.X,point.Y,point.Z}
+        end)
+        if ok and value[1] and value[2] and value[3] then return value end
+    end
+    function app:scan()
+        -- NPC services are top-level models in this place. Avoid walking the
+        -- entire map (over 180k descendants in the live client) for each refresh.
+        local all=ctx.root:GetChildren()
+        for _,container in ipairs(ctx.root:GetChildren()) do
+            if (container:IsA("Folder") or container:IsA("Model")) and (container.Name=="NPCs" or container.Name=="Services" or container.Name=="Vendors") then
+                for _,child in ipairs(container:GetChildren()) do all[#all+1]=child end
+            end
+        end
+        local byName={}
+        for _,item in ipairs(all) do
+            if item:IsA("Model") then
+                byName[item.Name]=byName[item.Name] or {}
+                table.insert(byName[item.Name],item)
+            end
+        end
+        local entries,known={},{}
+        for _,saved in ipairs(ctx.catalog) do
+            local model
+            local best=math.huge
+            for _,candidate in ipairs(byName[saved.Name] or {}) do
+                local p=position(candidate)
+                if p then
+                    local d=(p[1]-saved.Position[1])^2+(p[2]-saved.Position[2])^2+(p[3]-saved.Position[3])^2
+                    if d<best then model=candidate best=d end
+                end
+            end
+            known[saved.Name]=true
+            if not model or not self:isBoss(model) then
+                entries[#entries+1]={Id=saved.Name,Name=saved.Name,Label=saved.Label,Position=saved.Position,Model=model,Live=model~=nil}
+            end
+        end
+        for _,model in ipairs(all) do
+            if model:IsA("Model") and not known[model.Name] then
+                local humanoid=model:FindFirstChildOfClass("Humanoid")
+                if humanoid or model.Name:match("NPC$") then
+                    local prompt=model:FindFirstChildWhichIsA("ProximityPrompt",true)
+                    local click=model:FindFirstChildWhichIsA("ClickDetector",true)
+                    if (prompt or click) and position(model) and not self:isBoss(model) then
+                    local label=prompt and prompt.ObjectText
+                    if type(label)~="string" or label=="" then label=(model.Name:gsub("NPC$",""):gsub("(%l)(%u)","%1 %2")) end
+                    entries[#entries+1]={Id=model:GetFullName(),Name=model.Name,Label=label,Model=model,Live=true}
+                    known[model.Name]=true
+                    end
+                end
+            end
+        end
+        table.sort(entries,function(a,b) return a.Label==b.Label and a.Id<b.Id or a.Label<b.Label end)
+        self.entries=entries
+        self.status=("%d NPC services. Bosses excluded."):format(#entries)
+        return entries
+    end
+    function app:teleport(entry)
+        if ctx.blocked and ctx.blocked() then self.status="Stop active runs before teleporting." return false end
+        if type(entry)~="table" then self.status="Select an NPC first." return false end
+        local found=false
+        for _,item in ipairs(self.entries) do if item==entry then found=true break end end
+        if not found then self.status="Refresh the NPC list first." return false end
+        local target=entry.Model
+        if target and (not target.Parent or not target:IsDescendantOf(ctx.root)) then target=nil end
+        if target and self:isBoss(target) then self.status="Boss NPCs are excluded." return false end
+        local point=position(target) or entry.Position
+        if not point then self.status="NPC not loaded. Refresh the list." return false end
+        local ok,result=pcall(ctx.move,point,target)
+        if not ok then self.status="Teleport failed: "..tostring(result) return false end
+        self.status="Teleported to "..entry.Label.."."
+        return true
+    end
+    return app
+end
+
+end)()
+manager.npcCatalog={
+    {Name="TraitNPC",Label="Trait Reroll",Position={-380.229,5.919,69.518}},
+    {Name="SkinNPC",Label="Wardrobe",Position={-125.941,5.787,24.669}},
+    {Name="Deku",Label="Card Merger",Position={-203.25,4.0,-187.75}},
+    {Name="EvoBossShopNPC",Label="Evo Boss Shop",Position={-334.596,3.536,-36.488}},
+    {Name="LANDSHARK1246EE3",Label="Landshark (EE3)",Position={-393.857,22.303,-6.107}},
+    {Name="Index Chud",Label="Card Index",Position={-344.938,4.858,26.488}},
+    {Name="TowerGuardianNPC",Label="Infinite Tower",Position={-120.855,24.256,-855.109}},
+    {Name="PotionCrafterNPC",Label="Craft Potions",Position={-5.701,4.565,-95.007}},
+    {Name="RaidNPC",Label="Raid Lobby",Position={-84.0,4.0,-80.7}},
+    {Name="CardPackNPC",Label="Card Packs",Position={-267.0,5.802,-36.0}},
+    {Name="LANDSHARK1246Infinite",Label="Landshark (Infinite)",Position={-119.411,23.177,-874.419}},
+    {Name="BattleTowerNPC",Label="Battle Tower",Position={-69.505,23.931,-812.619}},
+    {Name="LANDSHARK1246CodeLock",Label="Landshark (Code Lock)",Position={171.391,4.17,76.627}},
+    {Name="AdvCharmMerchantNPC",Label="Advanced Charms",Position={-173.515,23.337,-795.383}},
+    {Name="LANDSHARK1246Boat",Label="Landshark (Boat)",Position={10801.264,-546.839,-5051.923}},
+    {Name="LANDSHARK1246EE2",Label="Landshark (EE2)",Position={6819.502,-166.505,8562.192}},
+    {Name="BorderTrialsNPC",Label="Border Trials",Position={-93.407,4.0,-77.309}},
+    {Name="SoleumSkins",Label="Soleum Wardrobe",Position={-443.427,38.936,-125.029}},
+    {Name="LuckFountainNPC",Label="Luck Fountain",Position={-127.37,14.624,49.292}},
+    {Name="LANDSHARK1246EE1",Label="Landshark (EE1)",Position={-2789.799,3.94,-650.438}},
+    {Name="Muzashi PVP",Label="PVP",Position={-309.337,11.125,-178.892}},
+    {Name="CharmMerchantNPC",Label="Craft Charms",Position={111.3,25.715,122.815}},
+}
+do
+    local ok,collection=pcall(function() return game:GetService("CollectionService") end)
+    manager.moveToPoint=function(point,target)
+            local character=player.Character
+            local root=character and (character:FindFirstChild("HumanoidRootPart") or character.PrimaryPart)
+            assert(character and root,"Character not ready")
+            local direction=Vector3.new(0,0,1)
+            if target and target:IsA("Model") then
+                local look=(target:IsA("Model") and target:GetPivot() or target.CFrame).LookVector
+                local flat=Vector3.new(look.X,0,look.Z)
+                if flat.Magnitude>.01 then direction=flat.Unit end
+            end
+            local origin=Vector3.new(point[1],point[2],point[3])
+            local offset=target and target:IsA("Model") and 5 or 0
+            local destination=origin+direction*offset+Vector3.new(0,3,0)
+            pcall(function() root.AssemblyLinearVelocity=Vector3.new(0,0,0) end)
+            pcall(function() root.AssemblyAngularVelocity=Vector3.new(0,0,0) end)
+            local facing=offset>0 and Vector3.new(origin.X,destination.Y,origin.Z) or destination+Vector3.new(0,0,1)
+            character:PivotTo(CFrame.lookAt(destination,facing))
+    end
+    local npcApp=newServiceTeleporter({root=workspace,player=player,players=Players,collection=ok and collection or nil,catalog=manager.npcCatalog,
+        blocked=function() return false end,
+        move=manager.moveToPoint})
+    manager.refreshNpcs=function()
+        if not alive then return end
+        manager.ui.npcStatus.Text=npcApp.status
+        local query=tostring(manager.ui.npcSearch.Text):lower()
+        for _,child in ipairs(manager.ui.npcList:GetChildren()) do if child:IsA("Frame") then child:Destroy() end end
+        local count=0
+        for _,entry in ipairs(npcApp.entries) do
+            if query=="" or (entry.Label.." "..entry.Name):lower():find(query,1,true) then
+                count=count+1
+                local destination=entry
+                local row=make("Frame",manager.ui.npcList,{Name="NPCRow_"..entry.Id,Size=UDim2.new(1,0,0,48),BackgroundColor3=C.field,BorderSizePixel=0,LayoutOrder=count})
+                round(row)
+                text(row,entry.Label,UDim2.fromOffset(10,1),UDim2.new(1,-118,0,26),13).Font=Enum.Font.BuilderSansBold
+                text(row,entry.Live and "Live NPC" or "Saved map location",UDim2.fromOffset(10,25),UDim2.new(1,-118,0,18),11).TextColor3=C.muted
+                local b=button(row,"TELEPORT",UDim2.new(1,-102,0,8),UDim2.fromOffset(92,32))
+                b.Name="TeleportNPC_"..entry.Id
+                b.Activated:Connect(function() npcApp:teleport(destination) manager.ui.npcStatus.Text=npcApp.status end)
+            end
+        end
+        if count==0 then
+            local empty=make("Frame",manager.ui.npcList,{Size=UDim2.new(1,0,0,36),BackgroundTransparency=1})
+            text(empty,"No matching NPCs.",UDim2.fromOffset(10,0),UDim2.new(1,-20,1,0),13)
+        end
+    end
+    manager.scanNpcs=function()
+        local success,err=pcall(function() npcApp:scan() end)
+        if not success then npcApp.status="Refresh failed: "..tostring(err) end
+        manager.miscScanned=true
+        manager.refreshNpcs()
+    end
+end
+
+manager.eggGroups={
+    {Key="Coins",Label="Hidden Coins",Reward="+2 Luck",Note="Use each coin's prompt after teleporting.",Points={
+        {Id="Coin1",Label="Hidden Coin 1",Kind="Item",Path={"EE's","Coin1"},AnchorPath={"EE's","Coin1"},Position={-352.388,1.963,36.871}},
+        {Id="Coin2",Label="Hidden Coin 2",Kind="Item",Path={"EE's","Coin2"},AnchorPath={"EE's","Coin2"},Position={119.683,11.052,128.913}},
+        {Id="Coin3",Label="Hidden Coin 3",Kind="Item",Path={"EE's","Coin3"},AnchorPath={"EE's","Coin3"},Position={88.181,10.468,-41.677}},
+    }},
+    {Key="Pages",Label="Pages",Reward="+2 Luck, +5% Border",Note="Interact with each page after teleporting.",Points={
+        {Id="Page1",Label="Page 1",Kind="Item",Path={"EE's","Page 1"},AnchorPath={"EE's","Page 1"},Position={-237.166,9.973,-187.13}},
+        {Id="Page2",Label="Page 2",Kind="Item",Path={"EE's","Page 2"},AnchorPath={"EE's","Page 2"},Position={-197.774,8.267,-26.31}},
+        {Id="Page3",Label="Page 3",Kind="Item",Path={"EE's","Page 3"},AnchorPath={"EE's","Page 3"},Position={180.968,6.621,-83.3}},
+        {Id="Page4",Label="Page 4",Kind="Item",Path={"EE's","Page 4"},AnchorPath={"EE's","Page 4"},Position={25.509,8.093,133.788}},
+        {Id="Page5",Label="Page 5",Kind="Item",Path={"EE's","Page 5"},AnchorPath={"EE's","Page 5"},Position={-99.42,42.687,99.011}},
+        {Id="Page6",Label="Page 6",Kind="Item",Path={"EE's","Page 6"},AnchorPath={"EE's","Page 6"},Position={-356.174,5.705,-177.834}},
+        {Id="Page7",Label="Page 7",Kind="Item",Path={"EE's","Page 7"},AnchorPath={"EE's","Page 7"},Position={-127.516,3.457,73.758}},
+        {Id="Page8",Label="Page 8",Kind="Item",Path={"EE's","Page 8"},AnchorPath={"EE's","Page 8"},Position={-19.175,9.641,-186.234}},
+    }},
+    {Key="SukunaHunt",Label="Cursed Chants",Reward="+2 Luck",Note="Collect the five shrine objects in game.",Points={
+        {Id="Chant1",Label="Cursed Chant 1",Kind="Item",Path={"SukunaShrineCollectable1"},AnchorPath={"SukunaShrineCollectable1","Sketchfab_model","Malevolent Shrine.fbx","RootNode","MS_shrine","MS_shrine_GTA_Mtl_0_Node","MS_shrine_GTA_Mtl_0"},Position={-88.423,53.149,-905.023}},
+        {Id="Chant2",Label="Cursed Chant 2",Kind="Item",Path={"SukunaShrineCollectable2"},AnchorPath={"SukunaShrineCollectable2","Sketchfab_model","Malevolent Shrine.fbx","RootNode","MS_shrine","MS_shrine_GTA_Mtl_0_Node","MS_shrine_GTA_Mtl_0"},Position={7.211,1.336,-98.529}},
+        {Id="Chant3",Label="Cursed Chant 3",Kind="Item",Path={"SukunaShrineCollectable3"},AnchorPath={"SukunaShrineCollectable3","Sketchfab_model","Malevolent Shrine.fbx","RootNode","MS_shrine","MS_shrine_GTA_Mtl_0_Node","MS_shrine_GTA_Mtl_0"},Position={127.923,13.369,77.602}},
+        {Id="Chant4",Label="Cursed Chant 4",Kind="Item",Path={"SukunaShrineCollectable4"},AnchorPath={"SukunaShrineCollectable4","Sketchfab_model","Malevolent Shrine.fbx","RootNode","MS_shrine","MS_shrine_GTA_Mtl_0_Node","MS_shrine_GTA_Mtl_0"},Position={-140.733,4.196,262.446}},
+        {Id="Chant5",Label="Cursed Chant 5",Kind="Item",Path={"SukunaShrineCollectable5"},AnchorPath={"SukunaShrineCollectable5","Sketchfab_model","Malevolent Shrine.fbx","RootNode","MS_shrine","MS_shrine_GTA_Mtl_0_Node","MS_shrine_GTA_Mtl_0"},Position={-348.838,25.089,64.174}},
+    }},
+    {Key="EEHunt",Label="Void Stalkers",Reward="+2 Luck, +10% Border",Note="EE1 / EE2 / EE3 Cleanse NPC locations.",Points={
+        {Id="Void1",Label="Cleanse NPC 1",Kind="NPC",Path={"LANDSHARK1246EE1"},AnchorPath={"LANDSHARK1246EE1","HumanoidRootPart"},Position={-2789.799,3.94,-650.438}},
+        {Id="Void2",Label="Cleanse NPC 2",Kind="NPC",Path={"LANDSHARK1246EE2"},AnchorPath={"LANDSHARK1246EE2","HumanoidRootPart"},Position={6819.502,-166.505,8562.192}},
+        {Id="Void3",Label="Cleanse NPC 3",Kind="NPC",Path={"LANDSHARK1246EE3"},AnchorPath={"LANDSHARK1246EE3","HumanoidRootPart"},Position={-393.857,22.303,-6.107}},
+    }},
+    {Key="DialLock",Label="The Vault",Reward="+2 Luck",Note="Code-lock NPC location. Complete the puzzle in game.",Points={
+        {Id="CodeLockNPC",Label="Code-lock NPC",Kind="NPC",Path={"LANDSHARK1246CodeLock"},AnchorPath={"LANDSHARK1246CodeLock","HumanoidRootPart"},Position={171.391,4.17,76.627}},
+    }},
+    {Key="IshtarFlags",Label="Ishtar's Flags",Reward="+5 Luck",Note="Use Claim on each flag after teleporting.",Points={
+        {Id="Flag1",Label="Ishtar's Flag 1",Kind="Item",Path={"IshtarFlagOne"},AnchorPath={"IshtarFlagOne","Part"},Position={-3156.829,-332.97,3132.426}},
+        {Id="Flag2",Label="Ishtar's Flag 2",Kind="Item",Path={"IshtarFlagTwo"},AnchorPath={"IshtarFlagTwo","Part"},Position={-38563.238,439.188,3530.409}},
+        {Id="Flag3",Label="Ishtar's Flag 3",Kind="Item",Path={"IshtarFlagThree"},AnchorPath={"IshtarFlagThree","Part"},Position={5434.416,-362.006,-19220.174}},
+    }},
+}
+do
+    manager.eggKey="Coins"
+    local rows,lastGroup={},nil
+    local function groupOf(key)
+        for _,group in ipairs(manager.eggGroups) do if group.Key==key then return group end end
+    end
+    local function resolve(path)
+        local current=workspace
+        for _,name in ipairs(path or {}) do current=current and current:FindFirstChild(name) end
+        return current
+    end
+    local function liveTarget(item)
+        local anchor=resolve(item.AnchorPath)
+        if anchor and anchor:IsA("BasePart") then return anchor end
+        local root=resolve(item.Path)
+        if not root then return nil end
+        if root:IsA("BasePart") then return root end
+        local prompt=root:FindFirstChildWhichIsA("ProximityPrompt",true)
+        local ancestor=prompt and prompt.Parent
+        while ancestor and ancestor~=root do
+            if ancestor:IsA("BasePart") then return ancestor end
+            ancestor=ancestor.Parent
+        end
+        local part=root:FindFirstChild("HumanoidRootPart") or root.PrimaryPart
+        if part and part:IsA("BasePart") then return part end
+        return nil
+    end
+    local function readStates()
+        local ok,value=pcall(function() return HttpService:JSONDecode(player:GetAttribute("EasterEggs") or "") end)
+        return ok and type(value)=="table" and value or {}
+    end
+    manager.refreshEggs=function()
+        if not alive then return end
+        local group=groupOf(manager.eggKey)
+        local states=readStates()
+        local done=0
+        for _,item in ipairs(manager.eggGroups) do if states[item.Key]==true then done=done+1 end end
+        manager.ui.eggSelector.Text=group.Label..""
+        local summary=states[group.Key]==true and (group.Label.." complete ("..group.Reward..").") or ("Reward: "..group.Reward..".")
+        manager.ui.eggStatus.Text=(manager.eggMessage and (manager.eggMessage.."\n") or "")..summary..("\n%d teleport locations | Easter Eggs: %d / %d"):format(#group.Points,done,#manager.eggGroups)
+        manager.ui.eggNote.Text=group.Note
+        if lastGroup~=group.Key then
+            for _,child in ipairs(manager.ui.eggList:GetChildren()) do if child:IsA("Frame") then child:Destroy() end end
+            rows={} lastGroup=group.Key
+            for index,item in ipairs(group.Points) do
+                local pointId=item.Id
+                local row=make("Frame",manager.ui.eggList,{Name="EggPointRow_"..group.Key.."_"..item.Id,Size=UDim2.new(1,0,0,58),BackgroundColor3=C.field,BorderSizePixel=0,LayoutOrder=index})
+                round(row)
+                text(row,item.Label,UDim2.fromOffset(10,2),UDim2.new(1,-120,0,28),14).Font=Enum.Font.BuilderSansBold
+                local hint=text(row,"",UDim2.fromOffset(10,30),UDim2.new(1,-120,0,20),11)
+                hint.TextColor3=C.muted
+                local b=button(row,"TELEPORT",UDim2.new(1,-108,0,13),UDim2.fromOffset(98,32))
+                b.Name=group.Key=="Coins" and ("TeleportCoin_"..item.Id) or ("TeleportEgg_"..group.Key.."_"..item.Id)
+                b.Activated:Connect(function() manager.teleportEgg(pointId) end)
+                rows[item.Id]=hint
+            end
+        end
+        for _,item in ipairs(group.Points) do
+            rows[item.Id].Text=liveTarget(item) and (item.Kind=="NPC" and "Live NPC location" or "Live item location") or "Saved map location"
+        end
+    end
+    manager.openEggChoice=function()
+        local choices={}
+        for _,group in ipairs(manager.eggGroups) do choices[#choices+1]={Id=group.Key,Label=group.Label.." | "..group.Reward} end
+        manager.openChoice("Easter Eggs",choices,manager.eggKey,function(key)
+            if not groupOf(key) then return end
+            manager.eggKey=key manager.eggMessage=nil manager.refreshEggs()
+        end,manager.ui.eggSelector,"EasterEggOption_")
+    end
+    manager.teleportEgg=function(id)
+        -- Manual travel is independent of skill purchases and the boss scheduler.
+        local item
+        for _,point in ipairs(groupOf(manager.eggKey).Points) do if point.Id==id then item=point break end end
+        if not item then return end
+        local target=liveTarget(item)
+        local point=item.Position
+        if target then
+            local ok,value=pcall(function() local p=target.Position return {p.X,p.Y,p.Z} end)
+            if ok then point=value else target=nil end
+        end
+        local ok,err=pcall(manager.moveToPoint,point,target)
+        manager.eggMessage=ok and ("Teleported to "..item.Label..".") or ("Teleport failed: "..tostring(err))
+        manager.refreshEggs()
+    end
+    local connection=player:GetAttributeChangedSignal("EasterEggs"):Connect(function()
+        if alive and eggPane.Visible then manager.eggMessage=nil manager.refreshEggs() end
+    end)
+    gui.Destroying:Connect(function() connection:Disconnect() end)
+end
+
+-- Loadouts keep independent builds. Profiles also include appearance/geometry.
+do
+    local function finite(value, fallback, low, high)
+        local n=tonumber(value)
+        if not n or n~=n or n==math.huge or n==-math.huge then return fallback end
+        return math.clamp(n,low,high)
+    end
+    local function nameOf(value, profile)
+        if type(value)~="string" then return nil end
+        local name=value:match("^%s*(.-)%s*$")
+        if #name<1 or #name>40 or name:find("[%c]") then return nil end
+        if profile and not name:match("^[%w_-]+$") then return nil end
+        return name
+    end
+    local function pack(build)
+        local out={}
+        for i,core in ipairs(data.CORES) do
+            local item={enabled=build[i].enabled,paths={}}
+            for p,path in ipairs(build[i].paths) do item.paths[tostring(p)]={enabled=path.enabled,level=path.level} end
+            out[core.Name]=item
+        end
+        return out
+    end
+    local function unpackBuild(raw)
+        local out={}
+        for i,core in ipairs(data.CORES) do
+            local item=type(raw)=="table" and raw[core.Name]
+            item=type(item)=="table" and item or {}
+            out[i]={enabled=item.enabled==true,paths={}}
+            for p,path in ipairs(core.Paths) do
+                local incoming=type(item.paths)=="table" and (item.paths[tostring(p)] or item.paths[p])
+                incoming=type(incoming)=="table" and incoming or {}
+                local level=math.floor(finite(incoming.level,1,0,#path.Values))
+                out[i].paths[p]={enabled=incoming.enabled==true and level>0,level=level}
+            end
+        end
+        return out
+    end
+    local function sorted(map)
+        local names={}
+        for name in pairs(map) do names[#names+1]=name end
+        table.sort(names)
+        return names
+    end
+    local function copyGeometry(raw)
+        raw=type(raw)=="table" and raw or {}
+        local zoom=finite(raw.zoom,0,0,125)
+        return {width=finite(raw.width,805,600,1200),height=finite(raw.height,565,420,1000),
+            zoom=zoom==0 and 0 or math.max(55,zoom),x=finite(raw.x,.5,0,1),y=finite(raw.y,.5,0,1)}
+    end
+    local folder="SkillTreeBuildUI/"..tostring(player.UserId or "Local")
+    local disk=type(readfile)=="function" and type(writefile)=="function" and type(makefolder)=="function"
+    local function readJson(path)
+        if not disk then return nil end
+        local ok,value=pcall(function() return HttpService:JSONDecode(readfile(path)) end)
+        return ok and type(value)=="table" and value or nil
+    end
+    local function writeJson(path,value)
+        if not disk then return false end
+        return pcall(function()
+            for _,dir in ipairs({"SkillTreeBuildUI",folder,folder.."/profiles"}) do
+                if type(isfolder)~="function" or not isfolder(dir) then pcall(makefolder,dir) end
+            end
+            writefile(path,HttpService:JSONEncode(value))
+        end)
+    end
+    manager.loadouts={["Loadout 1"]=pack(state),["Loadout 2"]=pack(state)}
+    manager.active="Loadout 1"
+    manager.names={}
+    manager.auto=session.auto
+    manager.profile="Default"
+    manager.autoSaveEnabled=session.autoSaveEnabled~=false
+    local lastSaved={}
+    local autoSaveBound=false
+    local autoSaveStopped=false
+    local autoSaveWriting=false
+    local deletedAutoSaveProfile
+    local autoLoadCleared=session.autoLoadCleared==true
+    manager.storage=disk and "Local storage ready." or "Session only. File APIs unavailable."
+    local function stash() manager.loadouts[manager.active]=pack(state) end
+    local function snapshot()
+        stash()
+        local builds={}
+        for name,build in pairs(manager.loadouts) do builds[name]=pack(unpackBuild(build)) end
+        local weather={}
+        for _,name in ipairs(manager.weatherCatalog or {}) do if manager.weatherSelected[name] then weather[#weather+1]=name end end
+        return {version=2,misc={rareCards=manager.exportRare and manager.exportRare() or nil,eggESP=manager.eggESPEnabled==true,autoYamato=manager.autoYamato,autoGateway=manager.autoGateway,gatewayChoice=manager.gatewayChoice,gatewayWebhook=manager.gatewayWebhook,weatherSelected=weather,roamEnabled=manager.roamEnabled,roamMode=manager.roamMode,weatherPotion=manager.exportWeatherPotion and manager.exportWeatherPotion() or nil,autoEndInfinite=manager.exportAutoEndInfinite and manager.exportAutoEndInfinite() or nil,autoRaid=manager.exportAutoRaid and manager.exportAutoRaid() or nil,expedition=manager.exportExpedition and manager.exportExpedition() or nil},selections={mainMap=manager.bossViews.Bosses.map,miniMap=manager.bossViews["Mini Bosses"].map,category=manager.bossView.kind,eggGroup=manager.eggKey},bossKindsEnabled={Bosses=manager.bossKindsEnabled.Bosses,["Mini Bosses"]=manager.bossKindsEnabled["Mini Bosses"]},hideBossSyncUI=manager.hideBossSyncUI,hideBattleUI=manager.hideBattleUI,loadouts=builds,active=manager.active,theme=themeName,opacity=opacity,geometry=copyGeometry(geometry),boss=boss:exportConfig(),server={antiAfk=manager.serverOptions["Anti-AFK"],autoExecute=manager.serverOptions["Auto Execute After Hop"],autoReconnect=manager.serverOptions["Auto Reconnect"]}}
+    end
+    remember=function() session.current=snapshot() end
+    local function message(value)
+        manager.storage=value
+        status.Text=value
+        manager.ui.loadoutStatus.Text=value
+        refreshManagers()
+    end
+    local function idle(requireStoppedBoss)
+        if busy then message("Finish the current skill-tree request first.") return false end
+        if requireStoppedBoss and (boss.running or boss.active) then message("Stop Auto Boss before loading a full config.") return false end
+        return true
+    end
+    local function restore(raw)
+        if type(raw)~="table" or (raw.version~=1 and raw.version~=2) or type(raw.loadouts)~="table" then return false end
+        local builds,count={},0
+        for name,build in pairs(raw.loadouts) do
+            if nameOf(name) and type(build)=="table" then
+                builds[name]=pack(unpackBuild(build)) count=count+1
+                if count>=64 then break end
+            end
+        end
+        if count==0 then return false end
+        manager.loadouts=builds
+        manager.active=builds[raw.active] and raw.active or sorted(builds)[1]
+        state=unpackBuild(builds[manager.active])
+        manager.ui.loadoutName.Text=manager.active
+        themeName=themes[raw.theme] and raw.theme or "Midnight"
+        opacity=finite(raw.opacity,15,0,65)
+        geometry=copyGeometry(raw.geometry)
+        local selections=type(raw.selections)=="table" and raw.selections or {}
+        local maps={["All maps"]=true} for _,item in ipairs(manager.bossCatalog) do maps[item.Map]=true end
+        manager.bossViews.Bosses.map=maps[selections.mainMap] and selections.mainMap or "All maps"
+        manager.bossViews["Mini Bosses"].map=maps[selections.miniMap] and selections.miniMap or "All maps"
+        manager.bossView=manager.bossViews[selections.category] or manager.bossViews.Bosses
+        for _,group in ipairs(manager.eggGroups) do if group.Key==selections.eggGroup then manager.eggKey=group.Key break end end
+        manager.autoYamato=type(raw.misc)=="table" and raw.misc.autoYamato==true
+        if manager.refreshYamato then manager.refreshYamato() end
+        manager.autoGateway=type(raw.misc)=="table" and raw.misc.autoGateway==true
+        manager.gatewayChoice=type(raw.misc)=="table" and type(raw.misc.gatewayChoice)=="string" and raw.misc.gatewayChoice or "Any"
+        manager.gatewayWebhook=type(raw.misc)=="table" and type(raw.misc.gatewayWebhook)=="string" and raw.misc.gatewayWebhook or ""
+        manager.ui.gatewayWebhook.Text=manager.gatewayWebhook
+        manager.ui.weatherWebhook.Text=manager.gatewayWebhook
+        if manager.restoreRare then manager.restoreRare(type(raw.misc)=="table" and raw.misc.rareCards) end
+        manager.weatherSelected={}
+        if type(raw.misc)=="table" and type(raw.misc.weatherSelected)=="table" then
+            local allowed={}
+            for _,name in ipairs(manager.weatherCatalog or {}) do allowed[name]=true end
+            for _,name in ipairs(raw.misc.weatherSelected) do if allowed[name] then manager.weatherSelected[name]=true end end
+        end
+        if manager.refreshGateway then manager.refreshGateway() end
+        if manager.refreshWeather then manager.refreshWeather() end
+        local eggESP=type(raw.misc)=="table" and raw.misc.eggESP==true
+        if manager.toggleEggESP and eggESP~=(manager.eggESPEnabled==true) then manager.toggleEggESP() end
+        boss:importConfig(raw.boss)
+        manager.hideBossSyncUI=raw.hideBossSyncUI==true or (raw.hideBossSyncUI==nil and raw.hideBattleUI==true)
+        if manager.refreshBossSyncVisibility then manager.refreshBossSyncVisibility() end
+        manager.hideBattleUI=raw.hideBattleUI==true
+        if manager.refreshBattleVisibility then manager.refreshBattleVisibility() end
+        local activeKinds=type(raw.bossKindsEnabled)=="table" and raw.bossKindsEnabled or {}
+        manager.bossKindsEnabled.Bosses=activeKinds.Bosses==true
+        manager.bossKindsEnabled["Mini Bosses"]=activeKinds["Mini Bosses"]==true
+        manager.roamEnabled=type(raw.misc)=="table" and raw.misc.roamEnabled==true
+        manager.roamMode=type(raw.misc)=="table" and raw.misc.roamMode==true
+        if manager.refreshRoam then manager.refreshRoam() end
+        if manager.restoreWeatherPotion then manager.restoreWeatherPotion(type(raw.misc)=="table" and raw.misc.weatherPotion) end
+        if manager.restoreAutoEndInfinite then manager.restoreAutoEndInfinite(type(raw.misc)=="table" and raw.misc.autoEndInfinite) end
+        if manager.restoreAutoRaid then manager.restoreAutoRaid(type(raw.misc)=="table" and raw.misc.autoRaid) end
+        if manager.restoreExpedition then manager.restoreExpedition(type(raw.misc)=="table" and raw.misc.expedition) end
+        if activeKinds.Bosses then manager.startBoss("Bosses") end
+        if activeKinds["Mini Bosses"] then manager.startBoss("Mini Bosses") end
+        if manager.refreshBoss then manager.refreshBoss() end
+        local incoming=type(raw.server)=="table" and raw.server or {}
+        manager.serverOptions["Anti-AFK"]=incoming.antiAfk==true
+        manager.serverOptions["Auto Execute After Hop"]=incoming.autoExecute==true
+        manager.serverOptions["Auto Reconnect"]=incoming.autoReconnect==true
+        if manager.refreshServerServices then manager.refreshServerServices() end
+        if render and resize then resize() applyAppearance() end
+        return true
+    end
+    function manager.exportConfigClipboard()
+        local encoded=HttpService:JSONEncode(snapshot())
+        manager.ui.configTransfer.Text=encoded
+        if type(setclipboard)~="function" then
+            message("Config JSON is in the box. Clipboard API unavailable; copy it manually.")
+            return false
+        end
+        local copied,err=pcall(setclipboard,encoded)
+        if not copied then
+            message("Clipboard copy failed: "..tostring(err))
+            return false
+        end
+        message("Config JSON copied to clipboard.")
+        return true
+    end
+    function manager.importConfigText()
+        if not idle(true) then return false end
+        local decoded,raw=pcall(function() return HttpService:JSONDecode(manager.ui.configTransfer.Text) end)
+        if not decoded then message("Invalid JSON. Paste an exported config first.") return false end
+        if not restore(raw) then message("Invalid or unsupported config data.") return false end
+        deletedAutoSaveProfile=nil
+        remember()
+        refreshManagers()
+        message(manager.autoSaveEnabled and "Config imported. Auto Save will persist it." or "Config imported for this session. Use SAVE to persist it.")
+        return true
+    end
+    function manager.selectLoadout(name)
+        if not idle() or not manager.loadouts[name] then return end
+        stash()
+        manager.active=name state=unpackBuild(manager.loadouts[name])
+        manager.ui.loadoutName.Text=name
+        render()
+        status.Text="Selected "..name..". Apply when ready."
+        manager.ui.loadoutStatus.Text=status.Text
+    end
+    function manager.createLoadout()
+        if not idle() then return end
+        local name=nameOf(manager.ui.loadoutName.Text)
+        if not name then message("Use a loadout name (1-40 characters).") return end
+        if manager.loadouts[name] then message("Name already exists. Select or rename it.") return end
+        if #sorted(manager.loadouts)>=64 then message("Maximum 64 loadouts.") return end
+        stash() manager.loadouts[name]=pack(state) manager.active=name
+        render() message("Created "..name.." from the current build.")
+    end
+    function manager.renameLoadout()
+        if not idle() then return end
+        local name=nameOf(manager.ui.loadoutName.Text)
+        if not name then message("Enter a valid loadout name.") return end
+        if manager.loadouts[name] and name~=manager.active then message("Name already exists.") return end
+        stash()
+        local build=manager.loadouts[manager.active]
+        manager.loadouts[manager.active]=nil manager.loadouts[name]=build manager.active=name
+        render() message("Renamed to "..name..".")
+    end
+    function manager.deleteLoadout()
+        if not idle() then return end
+        if #sorted(manager.loadouts)<2 then message("Keep at least one loadout.") return end
+        manager.loadouts[manager.active]=nil
+        manager.active=sorted(manager.loadouts)[1] state=unpackBuild(manager.loadouts[manager.active])
+        manager.ui.loadoutName.Text=manager.active
+        render() message("Loadout deleted.")
+    end
+    local function profileName()
+        return nameOf(manager.ui.profileName.Text,true)
+    end
+    local function addName(name) manager.names[name]=true end
+    function manager.saveProfile()
+        if not idle() then return false end
+        local name=profileName()
+        if not name then message("Profile name: letters, numbers, _ or -.") return false end
+        local value=snapshot()
+        if disk and not writeJson(folder.."/profiles/"..name..".json",value) then message("Save failed. Check local storage.") return false end
+        session.profiles[name]=value addName(name) manager.profile=name
+        manager.autoSaveProfile=name session.autoSaveProfile=name autoSaveBound=true
+        lastSaved[name]=value deletedAutoSaveProfile=nil
+        local indexed=not disk or writeJson(folder.."/index.json",sorted(manager.names))
+        local automatic=not disk or writeJson(folder.."/autoload.json",{profile=name})
+        if automatic then manager.auto=name session.auto=name autoLoadCleared=false session.autoLoadCleared=false end
+        if manager.persistAutoSavePreferences then manager.persistAutoSavePreferences() end
+        if not indexed or not automatic then lastSaved[name]=nil message("Saved "..name..". Index or Auto Load write failed.")
+        else message((disk and "Saved: " or "Saved for this session: ")..name..". Auto Load set.") end
+        remember()
+        return true
+    end
+    function manager.loadProfile()
+        if not idle(true) then return false end
+        local name=profileName()
+        if not name then message("Enter a valid profile name.") return false end
+        local value
+        if disk then value=readJson(folder.."/profiles/"..name..".json") else value=session.profiles[name] end
+        if not restore(value) then message("Profile missing or invalid.") return false end
+        addName(name) manager.profile=name
+        manager.autoSaveProfile=name session.autoSaveProfile=name autoSaveBound=true
+        lastSaved[name]=snapshot() deletedAutoSaveProfile=nil
+        message("Loaded "..name..". No points spent.") remember()
+        return true
+    end
+    function manager.deleteProfile()
+        if not idle() then return end
+        local name=profileName()
+        if not name or not manager.names[name] then message("Select a saved profile.") return end
+        if manager.auto==name then message("Clear Auto Load before deleting this profile.") return end
+        if disk and (type(delfile)~="function" or not pcall(delfile,folder.."/profiles/"..name..".json")) then message("Delete failed or unavailable.") return end
+        session.profiles[name]=nil manager.names[name]=nil lastSaved[name]=nil
+        if manager.profile==name then deletedAutoSaveProfile=name end
+        local indexed=not disk or writeJson(folder.."/index.json",sorted(manager.names))
+        message(indexed and "Profile deleted." or "Deleted. Profile index write failed.")
+    end
+    function manager.setAutoProfile()
+        if not idle() then return end
+        local name=profileName()
+        if not name or not manager.names[name] then message("Save the profile first.") return end
+        if disk and not writeJson(folder.."/autoload.json",{profile=name}) then message("Auto Load write failed.") return end
+        manager.auto=name session.auto=name autoLoadCleared=false session.autoLoadCleared=false
+        if manager.persistAutoSavePreferences then manager.persistAutoSavePreferences() end
+        message("Auto Load: "..name)
+    end
+    function manager.clearAutoProfile()
+        if not idle() then return end
+        if disk and not writeJson(folder.."/autoload.json",{}) then message("Auto Load write failed.") return end
+        manager.auto=nil session.auto=nil autoLoadCleared=true session.autoLoadCleared=true
+        if manager.persistAutoSavePreferences then manager.persistAutoSavePreferences() end
+        message("Auto Load off.")
+    end
+    function manager.setDimension(key,value)
+        geometry[key]=math.floor(finite(value,geometry[key],key=="width" and 600 or 420,key=="width" and 1200 or 1000))
+        resize()
+    end
+    function manager.refreshGeometry()
+        manager.ui.width.Text=tostring(math.floor(geometry.width))
+        manager.ui.height.Text=tostring(math.floor(geometry.height))
+        manager.ui.zoom.Text=geometry.zoom==0 and "Auto" or tostring(geometry.zoom).."%"
+        manager.ui.scaleSelector.Text=manager.ui.zoom.Text..""
+        for value,b in pairs(manager.ui.presets) do
+            b.BackgroundColor3=value==geometry.zoom and C.selected or C.field
+            b.TextColor3=value==geometry.zoom and C.accent or C.text
+        end
+    end
+    function manager.chooseLoadout()
+        local choices={} for _,name in ipairs(sorted(manager.loadouts)) do choices[#choices+1]={Id=name,Label=name} end
+        manager.openChoice("Loadouts",choices,manager.active,manager.selectLoadout,manager.ui.loadoutSelector,"LoadoutOption_")
+    end
+    function manager.chooseProfile()
+        local choices={} for _,name in ipairs(sorted(manager.names)) do choices[#choices+1]={Id=name,Label=name} end
+        manager.openChoice("Profiles",choices,manager.profile,function(name)
+            manager.ui.profileName.Text=name manager.profile=name refreshManagers()
+        end,manager.ui.profileSelector,"ProfileOption_")
+    end
+    refreshManagers=function()
+        if manager.refreshAutoSaveUI then manager.refreshAutoSaveUI() end
+        manager.ui.storage.Text=manager.storage
+        manager.ui.autoStatus.Text="Auto Load: "..(manager.auto or "Off")
+        manager.ui.loadoutSelector.Text=manager.active..""
+        manager.ui.profileSelector.Text=(manager.profile or "Select profile")..""
+        manager.refreshGeometry()
+    end
+    local function same(a,b)
+        if type(a)~=type(b) then return false end
+        if type(a)~="table" then return a==b end
+        for key,value in pairs(a) do if not same(value,b[key]) then return false end end
+        for key in pairs(b) do if a[key]==nil then return false end end
+        return true
+    end
+    manager.autoSaveProfile=nameOf(session.autoSaveProfile,true) or "Default"
+    function manager.refreshAutoSaveUI()
+        local enabled=manager.autoSaveEnabled
+        manager.ui.autoSaveToggle:SetAttribute("ToggleState",enabled)
+        manager.ui.autoSaveToggle.BackgroundColor3=enabled and C.accent or C.line
+        manager.ui.autoSaveState.Text=enabled and "ON" or "OFF"
+        manager.ui.autoSaveState.TextColor3=enabled and C.accent or C.muted
+        manager.ui.autoSaveThumb.Position=UDim2.fromOffset(enabled and 23 or 3,3)
+        manager.ui.autoSaveThumb.BackgroundColor3=C.panel
+        if not enabled then manager.ui.autoSaveStatus.Text="Auto Save is off. Use SAVE to keep changes." end
+    end
+    function manager.persistAutoSavePreferences()
+        session.autoSaveEnabled=manager.autoSaveEnabled session.autoSaveProfile=manager.autoSaveProfile
+        session.autoLoadCleared=autoLoadCleared
+        if not disk then return true end
+        return writeJson(folder.."/autosave.json",{enabled=manager.autoSaveEnabled,profile=manager.autoSaveProfile,autoLoadCleared=autoLoadCleared})
+    end
+    function manager.toggleAutoSave()
+        manager.autoSaveEnabled=not manager.autoSaveEnabled
+        deletedAutoSaveProfile=nil
+        manager.refreshAutoSaveUI()
+        local saved=manager.persistAutoSavePreferences()
+        if not saved then manager.ui.autoSaveStatus.Text="Auto Save preference write failed. Current toggle applies this session."
+        elseif manager.autoSaveEnabled then manager.ui.autoSaveStatus.Text="Auto Save -> "..manager.autoSaveProfile.." / every 5 seconds." end
+    end
+    function manager.autoSaveTick()
+        if autoSaveStopped or autoSaveWriting or not manager.autoSaveEnabled then return end
+        local name=nameOf(manager.autoSaveProfile,true)
+        if not name then manager.ui.autoSaveStatus.Text="Auto Save needs a valid profile. Save or load one first." return end
+        if deletedAutoSaveProfile==name then manager.ui.autoSaveStatus.Text="Auto Save paused for deleted profile. Save/load another profile to continue." return end
+        if not lastSaved[name] and manager.names[name] and not autoSaveBound then
+            manager.ui.autoSaveStatus.Text="Load or SAVE "..name.." before Auto Save can update it." return
+        end
+        local value=snapshot()
+        session.current=value
+        if same(value,lastSaved[name]) then return end
+        autoSaveWriting=true
+        local ok,problem=pcall(function()
+            assert(manager.persistAutoSavePreferences(),"preferences write failed")
+            if disk then assert(writeJson(folder.."/profiles/"..name..".json",value),"profile write failed") end
+            autoSaveBound=true
+            session.profiles[name]=value addName(name)
+            if disk then assert(writeJson(folder.."/index.json",sorted(manager.names)),"profile index write failed") end
+            if not manager.auto and not autoLoadCleared then
+                if disk then assert(writeJson(folder.."/autoload.json",{profile=name}),"Auto Load write failed") end
+                manager.auto=name session.auto=name
+            end
+            lastSaved[name]=value
+            manager.ui.autoSaveStatus.Text=(disk and "Auto saved: " or "Session saved: ")..name.." / "..os.date("%H:%M:%S")..(disk and "" or " / File APIs unavailable.")
+            refreshManagers()
+        end)
+        autoSaveWriting=false
+        if not ok then manager.ui.autoSaveStatus.Text="Auto Save failed; retry in 5s: "..tostring(problem) end
+    end
+    function manager.startAutoSave()
+        manager.refreshAutoSaveUI()
+        if type(task.delay)~="function" then manager.ui.autoSaveStatus.Text="Auto Save unavailable: task scheduler missing." return end
+        local function pulse()
+            if autoSaveStopped or not alive then return end
+            local ok,problem=pcall(manager.autoSaveTick)
+            if not ok then manager.ui.autoSaveStatus.Text="Auto Save failed; retry in 5s: "..tostring(problem) end
+            if not autoSaveStopped and alive then task.delay(5,pulse) end
+        end
+        task.delay(5,pulse)
+    end
+    gui.Destroying:Connect(function() autoSaveStopped=true end)
+
+    function manager.initialize()
+        local prefs=readJson(folder.."/autosave.json")
+        if prefs then
+            if type(prefs.enabled)=="boolean" then manager.autoSaveEnabled=prefs.enabled session.autoSaveEnabled=prefs.enabled end
+            manager.autoSaveProfile=nameOf(prefs.profile,true) or manager.autoSaveProfile
+            autoLoadCleared=prefs.autoLoadCleared==true session.autoLoadCleared=autoLoadCleared
+        end
+        local index=readJson(folder.."/index.json")
+        if index then for _,name in ipairs(index) do if nameOf(name,true) then addName(name) end end end
+        for name in pairs(session.profiles) do if nameOf(name,true) then addName(name) end end
+        if session.current then autoSaveBound=restore(session.current) and nameOf(session.autoSaveProfile,true)~=nil end
+        local auto=readJson(folder.."/autoload.json")
+        if auto then manager.auto=nameOf(auto.profile,true) session.auto=manager.auto end
+        if manager.auto then
+            manager.ui.profileName.Text=manager.auto
+            manager.loadProfile()
+        end
+        manager.ui.loadoutName.Text=manager.active
+        refreshManagers()
+    end
+end
+
+local function getPlan()
+    local plan, nodes = {}, 0
+    for index, core in ipairs(data.CORES) do
+        local config = state[index]
+        if config.enabled then
+            local targets, highest = {}, 0
+            for p in ipairs(core.Paths) do
+                local branch = config.paths[p]
+                targets[p] = branch.enabled and branch.level or 0
+                highest = math.max(highest, targets[p])
+            end
+            -- Validate from zero, so the same build works after reset.
+            for _, gate in ipairs(core.Gates or {}) do
+                if highest >= gate.At then
+                    local count = 0
+                    for _, level in ipairs(targets) do
+                        if level >= gate.NeedIndex then count = count + 1 end
+                    end
+                    if count < gate.Count then
+                        return nil, 0, ("%s: level %d needs %d paths at level %d (%d/%d).")
+                            :format(core.Name, gate.At, gate.Count, gate.NeedIndex, count, gate.Count)
+                    end
+                end
+            end
+            table.insert(plan, core.Name)
+            nodes = nodes + 1
+            for level = 1, highest do
+                for p, target in ipairs(targets) do
+                    if level <= target then
+                        table.insert(plan, ("%s.%d.%d"):format(core.Name, p, level))
+                        nodes = nodes + 1
+                    end
+                end
+            end
+        end
+    end
+    return plan, nodes
+end
+
+local function updateSummary()
+    local active, nodes = 0, 0
+    for index, config in ipairs(state) do
+        if config.enabled then
+            active = active + 1
+            nodes = nodes + 1
+            for _, path in ipairs(config.paths) do
+                if path.enabled then nodes = nodes + path.level end
+            end
+        end
+        local b = tabButtons[index]
+        if b then
+            b.Text = (config.enabled and "[ON]  " or "[OFF]  ") .. data.CORES[index].Name
+            b.BackgroundColor3 = selected == index and C.selected or C.side
+            b.TextColor3 = selected == index and C.accent or C.muted
+        end
+    end
+    local _, _, err = getPlan()
+    summary.Text = ("%s | %d trees | %d nodes | %d points from empty.\n%s")
+        :format(manager.active, active, nodes, nodes * (tonumber(data.COST) or 2), err or "Apply sends the selected build.")
+    summary.TextColor3 = err and C.gold or C.text
+    for name,b in pairs(nav.buttons) do
+        b.BackgroundColor3=nav.page==name and C.selected or C.side
+        b.TextColor3=nav.page==name and C.accent or C.muted
+        b:FindFirstChild("NavCaption").TextColor3=nav.page==name and C.selectedText or C.muted
+        b:FindFirstChild("SelectedMarker").Visible=nav.page==name
+        for _,part in ipairs(b:GetDescendants()) do if part.Name=="VectorStroke" then skin(part,"BackgroundColor3",nav.page==name and "accent" or "muted") end end
+    end
+    for name,b in pairs(nav.subButtons) do
+        b.BackgroundColor3=nav.skill==name and C.selected or C.field
+        b.TextColor3=nav.skill==name and C.accent or C.muted
+    end
+    for name,b in pairs(nav.miscButtons) do
+        b.BackgroundColor3=nav.misc==name and C.selected or C.field
+        b.TextColor3=nav.misc==name and C.accent or C.muted
+    end
+end
+
+render = function()
+    selected=nav.page=="Auto Boss" and -3 or nav.page=="Misc" and -4 or nav.page=="Config" and -2 or nav.page=="Settings" and 0 or nav.skill=="Loadouts" and -1 or nav.core
+    local isSkill=nav.page=="Skill Tree"
+    local isBuild=isSkill and nav.skill=="Build"
+    miscRoot.Visible=nav.page=="Misc"
+    miscPane.Visible=nav.page=="Misc" and nav.misc=="NPCs"
+    eggPane.Visible=nav.page=="Misc" and nav.misc=="Easter Eggs"
+    automationPane.Visible=nav.page=="Misc" and nav.misc=="Automation"
+    gatewayPane.Visible=nav.page=="Misc" and nav.misc=="Gateway"
+    bossPane.Visible=nav.page=="Auto Boss"
+    raidPane.Visible=nav.page=="Raid"
+    weatherPane.Visible=nav.page=="Weather"
+    manager.ui.guildPane.Visible=nav.page=="Guild"
+    manager.ui.traitPane.Visible=nav.page=="Traits"
+    infinitePane.Visible=nav.page=="Infinite"
+    configPane.Visible=nav.page=="Config"
+    appearancePane.Visible=nav.page=="Settings"
+    skillRoot.Visible=isSkill
+    skillBuild.Visible=isBuild
+    pane.Visible=isBuild
+    loadoutPane.Visible=isSkill and nav.skill=="Loadouts"
+    treeMenu.Visible=false
+    for _,obj in ipairs({summary,status,apply,resetApply,stop,clear}) do obj.Visible=isBuild end
+    manager.closeChoice()
+    layoutPages(window.Size.Y.Offset,window.Size.X.Offset)
+    updateSummary()
+    remember()
+    refreshManagers()
+    refreshBoss()
+    if nav.page=="Misc" and nav.misc=="NPCs" and not manager.miscScanned then manager.scanNpcs() end
+    if nav.page=="Misc" and nav.misc=="Easter Eggs" then manager.refreshEggs() end
+    activeLoadout.Text="Loadout: "..manager.active
+    footer.Text=(nav.page=="Auto Boss" and "Boss" or nav.page)..(isSkill and (" / "..nav.skill.." / "..manager.active) or nav.page=="Misc" and (" / "..nav.misc) or "").."  |  Right Shift: show/hide"
+    if not isBuild then return end
+    for _, child in ipairs(paths:GetChildren()) do
+        if child:IsA("Frame") then child:Destroy() end
+    end
+    local core, config = data.CORES[selected], state[selected]
+    title.Text = "Tree: "..core.Name..""
+
+    enabledButton.Text = ""
+    enabledButton.BackgroundColor3 = config.enabled and C.selected or C.field
+    enabledKnob.Position = UDim2.fromOffset(config.enabled and 23 or 3, 3)
+    enabledKnob.BackgroundColor3 = config.enabled and C.accent or C.muted
+    description.Text = "Enable paths and set target levels. Root first."
+    if core.Gates then
+        description.Text = "Level 6: 4 paths at 5. Level 10: 3 paths at 9."
+    end
+    for p, branch in ipairs(core.Paths) do
+        local branchIndex = p
+        local chosen = config.paths[p]
+        local maximum = #branch.Values
+        local row = make("Frame", paths, {
+            Size = UDim2.new(1, 0, 0, compact and 88 or 52), BackgroundColor3 = C.field,
+            BorderSizePixel = 0, LayoutOrder = p,
+        })
+        round(row)
+        local toggle = button(row, "", UDim2.fromOffset(6, 12), UDim2.fromOffset(44, 28), chosen.enabled and C.selected or C.panel)
+        toggle.Name = "PathToggle"
+        round(toggle, 14)
+        local knob = make("Frame", toggle, {Position=UDim2.fromOffset(chosen.enabled and 20 or 4, 4), Size=UDim2.fromOffset(20, 20), BackgroundColor3=chosen.enabled and C.accent or C.muted, BorderSizePixel=0})
+        round(knob, 10)
+        local label = text(row, tostring(p) .. ". " .. branch.Name,
+            UDim2.fromOffset(60, 4), compact and UDim2.new(1, -70, 0, 36) or UDim2.new(1, -290, 1, -8), 12)
+        label.TextColor3 = chosen.enabled and C.text or C.muted
+        local controlY = compact and 46 or 10
+        local minus = button(row, "-", UDim2.new(1, -220, 0, controlY), UDim2.fromOffset(28, 32), C.panel)
+        local input = make("TextBox", row, {
+            Text = tostring(chosen.level), ClearTextOnFocus = false,
+            Position = UDim2.new(1, -186, 0, controlY), Size = UDim2.fromOffset(38, 32),
+            BackgroundColor3 = C.bg, BorderSizePixel = 0, TextColor3 = C.text,
+            Font = Enum.Font.BuilderSansBold, TextSize = 14,
+        })
+        round(input, 5)
+        text(row, "/ " .. maximum, UDim2.new(1, -142, 0, controlY), UDim2.fromOffset(35, 32), 12)
+        local plus = button(row, "+", UDim2.new(1, -102, 0, controlY), UDim2.fromOffset(28, 32), C.panel)
+        local maxButton = button(row, "MAX", UDim2.new(1, -68, 0, controlY), UDim2.fromOffset(60, 32), C.panel)
+        local function setLevel(value)
+            if busy then input.Text = tostring(chosen.level) return end
+            chosen.level = math.clamp(math.floor(value), 0, maximum)
+            chosen.enabled = chosen.level > 0
+            if chosen.enabled then config.enabled = true end
+            render()
+        end
+        toggle.Activated:Connect(function()
+            if busy then return end
+            local item = state[selected].paths[branchIndex]
+            item.enabled = not item.enabled
+            if item.enabled then
+                item.level = math.max(1, item.level)
+                config.enabled = true
+            end
+            render()
+        end)
+        minus.Activated:Connect(function() setLevel(chosen.level - 1) end)
+        plus.Activated:Connect(function() setLevel(chosen.level + 1) end)
+        maxButton.Activated:Connect(function() setLevel(maximum) end)
+        input.FocusLost:Connect(function()
+            setLevel(tonumber(input.Text) or chosen.level)
+        end)
+    end
+    updateSummary()
+end
+
+title.Activated:Connect(function()
+    local choices={} for index,core in ipairs(data.CORES) do choices[#choices+1]={Id=tostring(index),Label=core.Name} end
+    manager.openChoice("Skill tree",choices,tostring(nav.core),function(value)
+        if busy then return end
+        nav.page="Skill Tree" nav.skill="Build" nav.core=tonumber(value) selected=nav.core render()
+    end,title,"TreeOption_")
+end)
+for index,name in ipairs({"Auto Boss","Raid","Guild","Weather","Infinite","Traits","Skill Tree","Misc","Config","Settings"}) do
+    local pageName=name
+    local caption=name=="Auto Boss" and "Boss" or name
+    local b=button(tabs,"",UDim2.new(),UDim2.fromOffset(#caption*6+48,32))
+    b.Name="MainNav_"..name b.LayoutOrder=index surfaces[b]=nil
+    local label=text(b,caption,UDim2.fromOffset(32,0),UDim2.new(1,-38,1,0),12)
+    label.Name="NavCaption" label.Font=Enum.Font.BuilderSansBold
+    local glyph=vortexIcon(b,name=="Auto Boss" and "Boss" or name,17,"muted") glyph.Position=UDim2.new(0,8,.5,-8.5)
+    local marker=make("Frame",b,{Name="SelectedMarker",Position=UDim2.new(0,12,1,-2),Size=UDim2.new(1,-24,0,1),BackgroundColor3=C.accent,BorderSizePixel=0,Visible=false})
+    nav.buttons[name]=b
+    b.Activated:Connect(function() navigate(pageName) end)
+end
+for index,name in ipairs({"Build","Loadouts"}) do
+    local section=name
+    local b=button(skillTabs,name,UDim2.fromOffset(10+(index-1)*104,4),UDim2.fromOffset(96,30))
+    b.Name="SkillNav_"..name
+    nav.subButtons[name]=b
+    b.Activated:Connect(function() nav.page="Skill Tree" nav.skill=section render() end)
+end
+for index,name in ipairs({"NPCs","Easter Eggs","Automation","Gateway"}) do
+    local section=name
+    local b=button(miscTabs,name,UDim2.new((index-1)/4,6,0,4),UDim2.new(1/4,-12,0,30))
+    b.Name="MiscNav_"..name nav.miscButtons[name]=b
+    b.Activated:Connect(function() nav.page="Misc" nav.misc=section render() end)
+end
+navigate=function(page)
+    if not nav.buttons[page] then return end
+    nav.page=page
+    if page=="Traits" and manager.loadTraitCards then manager.loadTraitCards() end
+    bossPane.CanvasPosition=Vector2.new(0,0)
+    render()
+end
+
+refreshAppearance = function()
+    for name, b in pairs(themeButtons) do
+        b.BackgroundColor3 = name == themeName and C.selected or C.field
+        b.TextColor3 = name == themeName and C.accent or C.text
+    end
+    if manager.refreshYamato then manager.refreshYamato() end
+    if manager.refreshGateway then manager.refreshGateway() end
+    if manager.refreshServerServices then manager.refreshServerServices() end
+    manager.ui.themeSelector.Text=themeName..""
+    opacityValue.Text = tostring(opacity) .. "%"
+    badge.TextColor3 = busy and C.gold or C.green
+    render()
+end
+enabledButton.Activated:Connect(function()
+    if busy or selected <= 0 then return end
+    state[selected].enabled = not state[selected].enabled
+    render()
+end)
+clear.Activated:Connect(function()
+    if busy or nav.page~="Skill Tree" or nav.skill~="Build" then return end
+    for _, config in ipairs(state) do
+        config.enabled = false
+        for _, branch in ipairs(config.paths) do branch.enabled = false end
+    end
+    render()
+end)
+
+local function run(withReset)
+    if busy or nav.page~="Skill Tree" or nav.skill~="Build" then return end
+    local plan, _, err = getPlan()
+    if not plan then status.Text = err return end
+    if #plan == 0 then status.Text = "Select a tree or path first." return end
+    busy, cancelled = true, false
+    badge.Text = "RUNNING"
+    badge.TextColor3 = C.gold
+    apply.Text, resetApply.Text = "RUNNING...", "RUNNING..."
+    task.spawn(function()
+        local sent, rejected = 0, 0
+        local function invoke(action, node)
+            if cancelled or not alive then return false end
+            local ok, result, detail = pcall(function()
+                if node then return remote:InvokeServer(action, node) end
+                return remote:InvokeServer(action)
+            end)
+            print("[animecardzenith]", action, node or "", "pcall:", ok, "response:", result, detail)
+            if not alive then return false end
+            if not ok then
+                status.Text = "Request failed: " .. tostring(result)
+                return false
+            end
+            -- The server contract is unavailable: report replies without assuming purchases.
+            local refused = result == false or (type(result) == "table" and (result.success == false or result.ok == false))
+            if refused then rejected = rejected + 1 end
+            if action == "reset" and refused then
+                status.Text = "Reset rejected: " .. tostring(detail or result)
+                return false
+            end
+            task.wait(0.3)
+            return true
+        end
+        local function execute()
+            if withReset then
+                status.Text = "Resetting..."
+                if not invoke("reset") then return end
+                task.wait(0.5)
+            end
+            for index, node in ipairs(plan) do
+                if cancelled or not alive then break end
+                status.Text = ("Sending %d/%d: %s"):format(index, #plan, node)
+                if not invoke("buyTo", node) then return end
+                sent = sent + 1
+            end
+            if alive then
+                status.Text = ("%s Sent %d/%d requests; %d rejected. Check the tree or console.")
+                    :format(cancelled and "Stopped." or "Finished.", sent, #plan, rejected)
+            end
+        end
+        local ok, problem = pcall(execute)
+        busy = false
+        if alive then
+            badge.Text = boss.running and "AUTO BOSS" or "READY"
+            badge.TextColor3 = boss.running and C.gold or C.green
+            apply.Text, resetApply.Text = "APPLY BUILD", "RESET + APPLY"
+            if not ok then status.Text = "Error: " .. tostring(problem) end
+        end
+    end)
+end
+apply.Activated:Connect(function() run(false) end)
+resetApply.Activated:Connect(function() run(true) end)
+stop.Activated:Connect(function()
+    if nav.page~="Skill Tree" or nav.skill~="Build" then return end
+    if busy then
+        cancelled = true
+        status.Text = "Stopping after the pending request."
+    end
+end)
+minimize.Activated:Connect(function() manager.closeChoice() treeMenu.Visible=false window.Visible = false restore.Visible = true end)
+restore.Activated:Connect(function() window.Visible = true restore.Visible = false end)
+close.Activated:Connect(function() manager.closeChoice() treeMenu.Visible=false window.Visible = false restore.Visible = true end)
+gui.Destroying:Connect(function() remember() alive = false cancelled = true end)
+
+do
+    local dismiss=make("TextButton",window,{Name="ChoiceDismiss",Text="",Size=UDim2.fromScale(1,1),BackgroundColor3=Color3.fromRGB(0,0,0),BackgroundTransparency=.6,BorderSizePixel=0,Visible=false,ZIndex=90,AutoButtonColor=false})
+    local popup=make("Frame",window,{Name="ChoiceMenu",Size=UDim2.fromOffset(380,340),BackgroundColor3=C.panel,BorderSizePixel=0,Visible=false,ZIndex=91})
+    round(popup,12)
+    make("UIStroke",popup,{Thickness=1,Transparency=.35,Color=C.accent})
+    local heading=text(popup,"Select",UDim2.fromOffset(12,2),UDim2.new(1,-65,0,32),13) heading.ZIndex=92
+    local closeMenu=button(popup,"Close",UDim2.new(1,-62,0,5),UDim2.fromOffset(54,28)) closeMenu.Name="CloseDropdown" closeMenu.ZIndex=93
+    local search=field(popup,"DropdownSearch","",UDim2.fromOffset(10,38),UDim2.new(1,-20,0,30))
+    search.PlaceholderText="Search..." search.ZIndex=93
+    local toolbar=make("Frame",popup,{Name="MultiSelectToolbar",Position=UDim2.fromOffset(10,74),Size=UDim2.new(1,-20,0,30),BackgroundTransparency=1,Visible=false,ZIndex=92})
+    local all=button(toolbar,"Select all",UDim2.new(),UDim2.new(.5,-3,1,0)) all.Name="SelectAllOptions" all.ZIndex=93
+    local none=button(toolbar,"Deselect all",UDim2.new(.5,3,0,0),UDim2.new(.5,-3,1,0)) none.Name="DeselectAllOptions" none.ZIndex=93
+    local options=make("ScrollingFrame",popup,{Name="DropdownOptions",Position=UDim2.fromOffset(10,74),Size=UDim2.new(1,-20,1,-84),BackgroundTransparency=1,CanvasSize=UDim2.new(),AutomaticCanvasSize=Enum.AutomaticSize.Y,ScrollBarThickness=4,BorderSizePixel=0,ZIndex=92})
+    make("UIListLayout",options,{Padding=UDim.new(0,4),SortOrder=Enum.SortOrder.LayoutOrder})
+    local active
+    local function selected()
+        local current=active and active.current
+        if type(current)=="function" then local ok,value=pcall(current) return ok and type(value)=="table" and value or {} end
+        return {}
+    end
+    local function paint()
+        if not active then return end
+        local picked=selected()
+        for _,child in ipairs(options:GetChildren()) do
+            local id=child:GetAttribute("ChoiceId")
+            if id then
+                local checked=active.multi and picked[id] or (not active.multi and active.current==id)
+                child:SetAttribute("Selected",checked==true)
+                child.BackgroundColor3=checked and C.selected or C.field
+                child.TextColor3=checked and C.accent or C.text
+                child.Text=(active.multi and (checked and "[x]  " or "[ ]  ") or "")..child:GetAttribute("ChoiceLabel")
+            end
+        end
+    end
+    local function renderOptions()
+        for _,child in ipairs(options:GetChildren()) do if child:IsA("TextButton") or child:IsA("TextLabel") then child:Destroy() end end
+        if not active then return end
+        local query=tostring(search.Text):lower() local count=0
+        for index,item in ipairs(active.choices) do
+            local id,label=item.Id,tostring(item.Label)
+            if label:lower():find(query,1,true) then
+                count=count+1
+                local b=button(options,label,UDim2.new(),UDim2.new(1,-6,0,32))
+                b.Name=active.prefix..id b.LayoutOrder=index b.ZIndex=93
+                b.TextXAlignment=Enum.TextXAlignment.Left
+                make("UIPadding",b,{PaddingLeft=UDim.new(0,10),PaddingRight=UDim.new(0,8)})
+                b:SetAttribute("ChoiceId",id) b:SetAttribute("ChoiceLabel",label)
+                b.Activated:Connect(function()
+                    local data=active if not data then return end
+                    if data.multi then
+                        local picked=selected() local values={}
+                        for _,choice in ipairs(data.choices) do if (choice.Id==id and not picked[id]) or (choice.Id~=id and picked[choice.Id]) then values[#values+1]=choice.Id end end
+                        data.callback(values) paint()
+                    else manager.closeChoice() data.callback(id) end
+                end)
+            end
+        end
+        if count==0 then local label=text(options,"No matching options",UDim2.new(),UDim2.new(1,-6,0,32),12) label.ZIndex=93 end
+        paint()
+    end
+    manager.closeChoice=function()
+        active=nil popup.Visible=false dismiss.Visible=false
+        for _,child in ipairs(options:GetChildren()) do if child:IsA("TextButton") or child:IsA("TextLabel") then child:Destroy() end end
+        pcall(function() if UIS:GetFocusedTextBox()==search then search:ReleaseFocus() end end)
+    end
+    dismiss.Activated:Connect(manager.closeChoice) closeMenu.Activated:Connect(manager.closeChoice)
+    search:GetPropertyChangedSignal("Text"):Connect(renderOptions)
+    all.Activated:Connect(function() if not active or not active.multi then return end local values={} for _,choice in ipairs(active.choices) do values[#values+1]=choice.Id end active.callback(values) paint() end)
+    none.Activated:Connect(function() if active and active.multi then active.callback({}) paint() end end)
+    manager.openChoice=function(caption,choices,current,callback,anchor,optionPrefix,multi)
+        manager.closeChoice()
+        heading.Text=caption search.Text=""
+        local w=math.min(400,window.Size.X.Offset-24)
+        local h=math.min(multi and 360 or 315,window.Size.Y.Offset-24)
+        local x=(window.Size.X.Offset-w)/2 local y=math.max(12,math.min(90,window.Size.Y.Offset-h-12))
+        if anchor and anchor.AbsolutePosition and anchor.AbsoluteSize and window.AbsolutePosition then
+            x=math.clamp((anchor.AbsolutePosition.X-window.AbsolutePosition.X)/scale.Scale,12,math.max(12,window.Size.X.Offset-w-12))
+            local below=(anchor.AbsolutePosition.Y-window.AbsolutePosition.Y+anchor.AbsoluteSize.Y)/scale.Scale+6
+            y=math.clamp(below+h<=window.Size.Y.Offset-12 and below or below-h-anchor.AbsoluteSize.Y/scale.Scale-12,12,math.max(12,window.Size.Y.Offset-h-12))
+        end
+        popup.Size=UDim2.fromOffset(w,h) popup.Position=UDim2.fromOffset(x,y)
+        toolbar.Visible=multi==true
+        options.Position=UDim2.fromOffset(10,multi and 110 or 74)
+        options.Size=UDim2.new(1,-20,1,multi and -120 or -84)
+        active={choices=choices,current=current,callback=callback,multi=multi==true,prefix=optionPrefix or "DifficultyOption_"}
+        options.CanvasPosition=Vector2.new(0,0)
+        dismiss.Visible=true popup.Visible=true renderOptions()
+    end
+end
+
+local resizeHandle=button(window,"/",UDim2.new(1,-28,1,-25),UDim2.fromOffset(20,20))
+resizeHandle.Name="ResizeHandle"
+-- Drag the title bar or resize handle with mouse or touch.
+local dragging, dragStart, startPosition, dragInput
+local resizing, resizeStart, resizeWidth, resizeHeight, resizeInput
+local connections = {}
+table.insert(connections, UIS.InputBegan:Connect(function(input, used)
+    if not used and input.KeyCode == Enum.KeyCode.RightShift and not UIS:GetFocusedTextBox() then
+        manager.closeChoice() treeMenu.Visible=false
+        window.Visible = not window.Visible
+        restore.Visible = not window.Visible
+    end
+end))
+header.InputBegan:Connect(function(input)
+    if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+        dragging, dragStart, startPosition = true, input.Position, window.Position
+        if input.UserInputType == Enum.UserInputType.Touch then dragInput = input end
+    end
+end)
+resizeHandle.InputBegan:Connect(function(input)
+    if input.UserInputType==Enum.UserInputType.MouseButton1 or input.UserInputType==Enum.UserInputType.Touch then
+        resizing=true resizeStart=input.Position resizeWidth=geometry.width resizeHeight=geometry.height
+        if input.UserInputType==Enum.UserInputType.Touch then resizeInput=input end
+    end
+end)
+table.insert(connections, UIS.InputChanged:Connect(function(input)
+    if resizing and (input.UserInputType==Enum.UserInputType.MouseMovement or input==resizeInput) then
+        local delta=input.Position-resizeStart
+        geometry.width=math.clamp(math.floor(resizeWidth+delta.X/scale.Scale),600,1200)
+        geometry.height=math.clamp(math.floor(resizeHeight+delta.Y/scale.Scale),420,1000)
+        resize()
+        return
+    end
+    if dragging and (input.UserInputType == Enum.UserInputType.MouseMovement or input == dragInput) then
+        local delta = input.Position - dragStart
+        local camera = workspace.CurrentCamera
+        if not camera then return end
+        local view = camera.ViewportSize
+        local halfW, halfH = window.Size.X.Offset * scale.Scale / 2, window.Size.Y.Offset * scale.Scale / 2
+        window.Position = UDim2.fromOffset(
+            math.clamp(startPosition.X.Scale * view.X + startPosition.X.Offset + delta.X, halfW, view.X - halfW),
+            math.clamp(startPosition.Y.Scale * view.Y + startPosition.Y.Offset + delta.Y, halfH, view.Y - halfH))
+        geometry.x=math.clamp((window.Position.X.Offset-halfW)/math.max(1,view.X-2*halfW),0,1)
+        geometry.y=math.clamp((window.Position.Y.Offset-halfH)/math.max(1,view.Y-2*halfH),0,1)
+    end
+end))
+table.insert(connections, UIS.InputEnded:Connect(function(input)
+    if input.UserInputType==Enum.UserInputType.MouseButton1 or input==resizeInput then
+        resizing,resizeInput=false,nil
+        remember()
+    end
+    if input.UserInputType == Enum.UserInputType.MouseButton1 or input == dragInput then
+        dragging, dragInput = false, nil
+        remember()
+    end
+end))
+layoutPages=function(height,width)
+    local buildHeight=height-157
+    local reserve=compact and 220 or 154
+    pane.Position=UDim2.fromOffset(10,0)
+    pane.Size=UDim2.new(1,-20,0,math.max(100,buildHeight-reserve))
+    summary.Position=UDim2.fromOffset(12,buildHeight-(compact and 212 or 148))
+    summary.Size=UDim2.new(1,-24,0,compact and 56 or 42)
+    status.Position=UDim2.fromOffset(12,buildHeight-(compact and 152 or 102))
+    status.Size=UDim2.new(1,-24,0,compact and 48 or 36)
+    if compact then
+        apply.Position=UDim2.fromOffset(12,buildHeight-96)
+        resetApply.Position=UDim2.new(.5,6,0,buildHeight-96)
+        stop.Position=UDim2.fromOffset(12,buildHeight-52)
+        clear.Position=UDim2.new(.5,6,0,buildHeight-52)
+        for _,b in ipairs({apply,resetApply,stop,clear}) do b.Size=UDim2.new(.5,-18,0,36) end
+    else
+        for index,b in ipairs({apply,resetApply,stop,clear}) do
+            b.Position=UDim2.new((index-1)/4,12-(index-1)*4,0,buildHeight-56)
+            b.Size=UDim2.new(.25,-12,0,36)
+        end
+    end
+end
+
+resize = function()
+    local camera = workspace.CurrentCamera
+    if camera then
+        local size = camera.ViewportSize
+        local wasCompact = compact
+        compact = size.X < 680
+        local width = compact and math.min(geometry.width,math.max(260,size.X-16)) or geometry.width
+        local height = compact and math.max(650,geometry.height) or geometry.height
+        window.Size = UDim2.fromOffset(width, height)
+        local fit=math.min((size.X-16)/width,(size.Y-16)/height)
+        local zoom=geometry.zoom==0 and (UIS.TouchEnabled and .8 or 1) or geometry.zoom/100
+        scale.Scale=math.max(.01,math.min(fit,math.min(1,fit)*zoom))
+        local actualW,actualH=width*scale.Scale,height*scale.Scale
+        window.Position=UDim2.fromOffset(actualW/2+(size.X-actualW)*geometry.x,actualH/2+(size.Y-actualH)*geometry.y)
+        badge.Visible = not compact
+        resizeHandle.Visible=not compact
+        manager.closeChoice()
+        layoutPages(height,width)
+        manager.refreshGeometry()
+        remember()
+        if compact ~= wasCompact then render() end
+    end
+end
+local cameraConnection
+local function watchCamera()
+    if cameraConnection then cameraConnection:Disconnect() end
+    if workspace.CurrentCamera then
+        cameraConnection = workspace.CurrentCamera:GetPropertyChangedSignal("ViewportSize"):Connect(resize)
+    end
+    resize()
+end
+table.insert(connections, workspace:GetPropertyChangedSignal("CurrentCamera"):Connect(watchCamera))
+gui.Destroying:Connect(function()
+    for _, connection in ipairs(connections) do connection:Disconnect() end
+    if cameraConnection then cameraConnection:Disconnect() end
+end)
+
+do
+    local enabled=false
+    local generation=0
+    local markers={}
+    local function clear()
+        for _,entry in ipairs(markers) do entry.gui:Destroy() entry.anchor:Destroy() end
+        markers={}
+    end
+    local function resolve(path)
+        local target=workspace
+        for _,name in ipairs(path or {}) do target=target and target:FindFirstChild(name) end
+        return target
+    end
+    local function refresh()
+        local root=player.Character and player.Character:FindFirstChild("HumanoidRootPart")
+        for _,entry in ipairs(markers) do
+            local target=resolve(entry.item.AnchorPath) or resolve(entry.item.Path)
+            local ok,point=pcall(function()
+                if target and target:IsA("BasePart") then return target.Position end
+                return Vector3.new(table.unpack(entry.item.Position))
+            end)
+            if ok then
+                entry.anchor.Position=point
+                local distance=root and math.floor((root.Position-point).Magnitude)
+                entry.label.Text=entry.item.Label..(distance and ("  ["..distance.."m]") or "")..(target and "" or "  [saved]")
+            end
+        end
+    end
+    manager.toggleEggESP=function()
+        enabled=not enabled generation=generation+1
+        manager.eggESPEnabled=enabled
+        manager.ui.eggEspButton.Text="Easter Egg ESP: "..(enabled and "ON" or "OFF")
+        manager.ui.eggEspButton:SetAttribute("ToggleState",enabled)
+        clear()
+        if not enabled then return end
+        for _,group in ipairs(manager.eggGroups) do
+            for _,item in ipairs(group.Points) do
+                local anchor=Instance.new("Part")
+                anchor.Name="EggESPAnchor" anchor.Size=Vector3.new(.1,.1,.1)
+                anchor.Anchored=true anchor.CanCollide=false anchor.CanTouch=false anchor.CanQuery=false anchor.Transparency=1
+                anchor.Parent=workspace
+                local billboard=make("BillboardGui",gui,{Name="EggESP_"..group.Key.."_"..item.Id,Adornee=anchor,AlwaysOnTop=true,Size=UDim2.fromOffset(230,42),StudsOffset=Vector3.new(0,2,0),MaxDistance=100000})
+                local label=text(billboard,item.Label,UDim2.new(),UDim2.fromScale(1,1),13)
+                label.TextColor3=C.accent label.TextStrokeColor3=Color3.fromRGB(0,0,0) label.TextStrokeTransparency=.15
+                label.TextXAlignment=Enum.TextXAlignment.Center
+                markers[#markers+1]={anchor=anchor,gui=billboard,label=label,item=item}
+            end
+        end
+        local token=generation
+        local function pulse()
+            if not alive or not enabled or token~=generation then return end
+            refresh()
+            task.delay(.5,pulse)
+        end
+        pulse()
+    end
+    gui.Destroying:Connect(function() enabled=false generation=generation+1 clear() end)
+end
+
+do
+    local ok,teleport=pcall(function() return game:GetService("TeleportService") end)
+    local teleports=ok and teleport or nil
+    local connections={}
+    local busyHop=false
+    local queued=false
+    local lastReconnect=-math.huge
+    local reconnects=0
+    local monitorToken=0
+    session.visitedServers=type(session.visitedServers)=="table" and session.visitedServers or {}
+    local visited=session.visitedServers
+    local function show(message)
+        if alive then manager.ui.serverStatus.Text=message end
+    end
+    local function stopRuns()
+        cancelled=true
+        manager.stopBoss()
+        remember()
+    end
+    local function join(id)
+        assert(teleports,"TeleportService unavailable")
+        stopRuns()
+        teleports:TeleportToPlaceInstance(game.PlaceId,id,player)
+    end
+    function manager.rejoinServer()
+        local success,err=pcall(function() join(game.JobId) end)
+        show(success and "Rejoin requested." or ("Rejoin failed: "..tostring(err)))
+    end
+    function manager.copyServerId()
+        if type(setclipboard)~="function" then show("Clipboard unavailable. Job ID: "..tostring(game.JobId)) return end
+        local success=pcall(setclipboard,tostring(game.JobId))
+        show(success and "Server ID copied." or "Clipboard failed.")
+    end
+    function manager.hopServer()
+        if busyHop then return end
+        busyHop=true show("Searching public servers...")
+        task.spawn(function()
+            local success,err=pcall(function()
+                assert(teleports,"TeleportService unavailable")
+                local pool,seen,cursors={},{},{}
+                local cursor
+                for page=1,3 do
+                    if not alive then return end
+                    local url="https://games.roblox.com/v1/games/"..tostring(game.PlaceId).."/servers/Public?sortOrder=Asc&excludeFullGames=true&limit=100"
+                    if cursor then url=url.."&cursor="..HttpService:UrlEncode(cursor) end
+                    local client=request or http_request or (type(syn)=="table" and syn.request)
+                    local body
+                    if type(client)=="function" then
+                        local response=client({Url=url,Method="GET"})
+                        assert(type(response)=="table" and tonumber(response.StatusCode)==200,"Server list request failed")
+                        body=response.Body
+                    else body=game:HttpGet(url) end
+                    local data=HttpService:JSONDecode(body)
+                    assert(type(data)=="table" and type(data.data)=="table","Invalid server list")
+                    for _,server in ipairs(data.data) do
+                        local id=server.id local count=tonumber(server.playing) local cap=tonumber(server.maxPlayers)
+                        if type(id)=="string" and id~="" and id~=game.JobId and not seen[id] and count and cap and count>=0 and count<cap then
+                            seen[id]=true
+                            pool[#pool+1]={id=id,count=count,ping=tonumber(server.ping) or math.huge,visited=visited[id]~=nil}
+                        end
+                    end
+                    cursor=data.nextPageCursor
+                    if #pool>=20 or type(cursor)~="string" or cursor=="" or cursors[cursor] then break end
+                    cursors[cursor]=true
+                end
+                assert(#pool>0,"No other available server found")
+                table.sort(pool,function(a,b)
+                    if a.visited~=b.visited then return not a.visited end
+                    if a.count~=b.count then return a.count<b.count end
+                    return a.ping<b.ping
+                end)
+                if not alive then return end
+                local best=pool[1]
+                visited[tostring(game.JobId)]=os.time() visited[best.id]=os.time()
+                local ids={} for id,time in pairs(visited) do ids[#ids+1]={id=id,time=time} end
+                table.sort(ids,function(a,b) return a.time>b.time end)
+                for index=21,#ids do visited[ids[index].id]=nil end
+                show("Joining server with "..best.count.." players. Ping is an estimate.")
+                join(best.id)
+            end)
+            if not success then show("Hop failed: "..tostring(err)) end
+            if alive then task.delay(15,function() busyHop=false end) else busyHop=false end
+        end)
+    end
+    function manager.refreshServerServices()
+        for key,b in pairs(manager.ui.serverToggles) do
+            local on=manager.serverOptions[key]==true local parts=manager.ui.serverToggleParts[key]
+            b.Text="" b:SetAttribute("ToggleState",on) b.BackgroundColor3=on and C.accent or C.line
+            parts.value.Text=on and "ON" or "OFF" parts.value.TextColor3=on and C.accent or C.muted
+            parts.thumb.Position=UDim2.fromOffset(on and 23 or 3,3) parts.thumb.BackgroundColor3=C.panel
+        end
+        monitorToken=monitorToken+1
+        local token=monitorToken
+        local function monitor()
+            if not alive or token~=monitorToken or not manager.serverOptions["Auto Reconnect"] then return end
+            local success,message=pcall(function() return game:GetService("GuiService"):GetErrorMessage() end)
+            message=success and tostring(message):lower() or ""
+            local excluded=message:find("kick",1,true) or message:find("ban",1,true) or message:find("moderation",1,true) or message:find("267",1,true) or message:find("268",1,true)
+            local disconnected=message:find("disconnected",1,true) or message:find("lost connection",1,true) or message:find("277",1,true) or message:find("279",1,true)
+            if not excluded and disconnected and reconnects<3 and os.clock()-lastReconnect>=10 then
+                reconnects=reconnects+1 lastReconnect=os.clock() manager.rejoinServer()
+            end
+            task.delay(3,monitor)
+        end
+        if manager.serverOptions["Auto Reconnect"] then monitor() end
+    end
+    if player.Idled then connections[#connections+1]=player.Idled:Connect(function()
+        if not alive or not manager.serverOptions["Anti-AFK"] then return end
+        local success=pcall(function() game:GetService("VirtualUser"):CaptureController() game:GetService("VirtualUser"):ClickButton2(Vector2.new(0,0)) end)
+        show(success and "Anti-AFK input sent." or "Anti-AFK unavailable in this executor.")
+    end) end
+    if player.OnTeleport then connections[#connections+1]=player.OnTeleport:Connect(function(state)
+        if not alive or not manager.serverOptions["Auto Execute After Hop"] or queued then return end
+        if state~=Enum.TeleportState.Started and state~=Enum.TeleportState.InProgress then return end
+        local queue=queue_on_teleport or queueonteleport or (type(syn)=="table" and syn.queue_on_teleport)
+        if type(queue)~="function" then show("Auto execute unavailable: no teleport queue API.") return end
+        local success=pcall(queue,[[if not game:IsLoaded() then game.Loaded:Wait() end
+loadstring(game:HttpGet("https://raw.githubusercontent.com/aquapy1075-blip/animecardclashscript/main/animecardzenith.lua?t="..os.time(),false))()]])
+        queued=success show(success and "Script queued for the next server. Save Config to restore preferences." or "Teleport queue failed.")
+    end) end
+    if teleports and teleports.TeleportInitFailed then connections[#connections+1]=teleports.TeleportInitFailed:Connect(function(who,_,message)
+        if who==player then busyHop=false queued=false show("Teleport failed: "..tostring(message)) end
+    end) end
+    gui.Destroying:Connect(function()
+        monitorToken=monitorToken+1
+        for _,connection in ipairs(connections) do connection:Disconnect() end
+    end)
+end
+
+do
+    -- FightUISync opens FightUIGui. Hide only this pre-fight selection popup.
+    local tracked={}
+    local connections={}
+    local stopped=false
+    local function suppress(record)
+        if stopped or record.changing or not record.object.Parent then return end
+        record.changing=true
+        if manager.hideBossSyncUI then
+            record.object.Enabled=false
+        else
+            record.object.Enabled=record.desired
+        end
+        record.changing=false
+    end
+    local function watch(object)
+        if tracked[object] then return end
+        if not object:IsA("ScreenGui") or object.Name~="FightUIGui" or not object:IsDescendantOf(playerGui) then return end
+        local record={object=object,desired=object.Enabled~=false,changing=false}
+        tracked[object]=record
+        record.change=object:GetPropertyChangedSignal("Enabled"):Connect(function()
+            if stopped or record.changing then return end
+            if manager.hideBossSyncUI then
+                -- Ignore our own false write, including deferred property signals.
+                if object.Enabled then record.desired=true suppress(record) end
+            else record.desired=object.Enabled end
+        end)
+        record.destroy=object.Destroying:Connect(function()
+            record.change:Disconnect() record.destroy:Disconnect() tracked[object]=nil
+        end)
+        suppress(record)
+    end
+    function manager.refreshBossSyncVisibility()
+        local b=manager.ui.hideBossSyncUI
+        b.Text=""
+        manager.ui.hideBossSyncState.Text=manager.hideBossSyncUI and "ON" or "OFF"
+        manager.ui.hideBossSyncState.TextColor3=manager.hideBossSyncUI and C.accent or C.muted
+        manager.ui.hideBossSyncThumb.Position=UDim2.fromOffset(manager.hideBossSyncUI and 23 or 3,3)
+        manager.ui.hideBossSyncThumb.BackgroundColor3=C.panel
+        b:SetAttribute("ToggleState",manager.hideBossSyncUI)
+        b.BackgroundColor3=manager.hideBossSyncUI and C.accent or C.line
+        b.TextColor3=manager.hideBossSyncUI and C.accent or C.text
+        for _,record in pairs(tracked) do suppress(record) end
+        -- Keep the script accessible if a native dialog hides other ScreenGuis.
+        if manager.hideBossSyncUI then pcall(function() if gui.Enabled==false then gui.Enabled=true end end) end
+    end
+    for _,object in ipairs(playerGui:GetDescendants()) do watch(object) end
+    connections[#connections+1]=playerGui.DescendantAdded:Connect(watch)
+    connections[#connections+1]=gui:GetPropertyChangedSignal("Enabled"):Connect(function()
+        if not stopped and manager.hideBossSyncUI then pcall(function() if gui.Enabled==false then gui.Enabled=true end end) end
+    end)
+    gui.Destroying:Connect(function()
+        stopped=true
+        for _,connection in ipairs(connections) do connection:Disconnect() end
+        for object,record in pairs(tracked) do
+            record.change:Disconnect() record.destroy:Disconnect()
+            if object.Parent then object.Enabled=record.desired end
+        end
+        tracked={}
+    end)
+end
+
+do
+    -- Use the game's Hide action once per boss battle. Its dock owns Show Battle.
+    local stopped=false
+    local pending=false
+    local handled=false
+    local ended=false
+    local hiddenMode=nil
+    local connections={}
+    local view
+    do
+        local module=RS:FindFirstChild("BattleView")
+        local ok,value=pcall(function() return module and require(module) end)
+        if ok and type(value)=="table" then view=value end
+    end
+    local function openMode()
+        if not view or type(view.isOpen)~="function" then return nil end
+        for _,mode in ipairs({"Story","Roaming"}) do
+            local ok,isOpen=pcall(view.isOpen,mode)
+            if ok and isOpen then return mode end
+        end
+    end
+    local function shown(node)
+        while node and node~=playerGui do
+            if node:IsA("GuiObject") and not node.Visible then return false end
+            if node:IsA("ScreenGui") and not node.Enabled then return false end
+            node=node.Parent
+        end
+        return node==playerGui
+    end
+    -- The dock button stays visible even when its slot picker is closed.
+    local function pickerOpen()
+        for _,root in ipairs(playerGui:GetChildren()) do
+            if root:IsA("ScreenGui") and root.Enabled and root.Name:lower():find("battle",1,true)
+                and not root.Name:lower():find("pass",1,true) then
+                for _,label in ipairs(root:GetDescendants()) do
+                    if label:IsA("TextLabel") or label:IsA("TextButton") then
+                        local title=label.ContentText:upper():match("^%s*(.-)%s*$")
+                        if (title=="BATTLES" or title:match("^BATTLE%s+SLOT%s*%d") or title=="CARDS THIS GEN")
+                            and shown(label) then return true end
+                    end
+                end
+            end
+        end
+        return false
+    end
+    local function hideOnce()
+        if stopped or handled or not manager.hideBattleUI then return false end
+        local mode=openMode()
+        if not mode then return false end
+        local frame=playerGui:FindFirstChild("BattleViewGui")
+        local button=frame and frame:FindFirstChild("HideButton",true)
+        if not button or not button:IsA("GuiButton") or not shown(button) then return false end
+        if pickerOpen() then return true end
+        -- Real's firesignal and Connection:Fire can be no-ops; Function is usable.
+        if type(getconnections)=="function" then
+            local ok,handlers=pcall(getconnections,button.Activated)
+            if ok and type(handlers)=="table" then
+                for _,connection in ipairs(handlers) do
+                    if not shown(button) or openMode()~=mode or pickerOpen() then break end
+                    if type(connection.Function)=="function" then pcall(connection.Function)
+                    elseif type(connection.Fire)=="function" then pcall(function() connection:Fire() end) end
+                    if not openMode() then break end
+                end
+            end
+        end
+        if shown(button) and openMode()==mode and not pickerOpen() and type(firesignal)=="function" then pcall(firesignal,button.Activated) end
+        local ok,open=pcall(view.isOpen,mode)
+        if ok and not open then
+            handled=true hiddenMode=mode
+            pcall(function() if gui.Enabled==false then gui.Enabled=true end end)
+            return true
+        end
+        return false
+    end
+    local function scheduleHide()
+        if stopped or pending or handled or not manager.hideBattleUI then return end
+        pending=true
+        local attempts=0
+        local function attempt()
+            if stopped or not alive or not manager.hideBattleUI or handled then pending=false return end
+            attempts=attempts+1
+            if hideOnce() or attempts>=4 then pending=false return end
+            if type(task.delay)=="function" then task.delay(.15,attempt) else pending=false end
+        end
+        if type(task.defer)=="function" then task.defer(attempt)
+        elseif type(task.delay)=="function" then task.delay(0,attempt)
+        else pending=false end
+    end
+    function manager.refreshBattleVisibility()
+        local b=manager.ui.hideBattleUI
+        b.Text=""
+        manager.ui.hideBattleState.Text=manager.hideBattleUI and "ON" or "OFF"
+        manager.ui.hideBattleState.TextColor3=manager.hideBattleUI and C.accent or C.muted
+        manager.ui.hideBattleThumb.Position=UDim2.fromOffset(manager.hideBattleUI and 23 or 3,3)
+        manager.ui.hideBattleThumb.BackgroundColor3=C.panel
+        b:SetAttribute("ToggleState",manager.hideBattleUI)
+        b.BackgroundColor3=manager.hideBattleUI and C.accent or C.line
+        b.TextColor3=manager.hideBattleUI and C.accent or C.text
+        if manager.hideBattleUI then scheduleHide()
+        else
+            handled=false ended=false
+            if hiddenMode and not pickerOpen() and view and type(view.show)=="function" then
+                local mode=hiddenMode hiddenMode=nil
+                local ok,open=pcall(view.isOpen,mode)
+                if ok and not open then pcall(view.show,mode) end
+            end
+        end
+    end
+    local function onBattle(packet)
+        if type(packet)~="table" then return end
+        if packet.Phase=="ended" then
+            local name=packet.NPCName
+            if not name and type(packet.EnemyTeam)=="table" and type(packet.EnemyTeam[1])=="table" then name=packet.EnemyTeam[1].BaseName end
+            if (boss and boss.config and boss.config[name]) or (not name and hiddenMode) then ended=true hiddenMode=nil end
+        elseif packet.Phase~="error" then
+            if ended then handled=false ended=false end
+            scheduleHide()
+        end
+    end
+    local update=RS:FindFirstChild("BattleUpdate")
+    if update and update:IsA("RemoteEvent") then
+        connections[#connections+1]=update.OnClientEvent:Connect(onBattle)
+    end
+    connections[#connections+1]=playerGui.DescendantAdded:Connect(function(object)
+        if object:IsA("ScreenGui") and object.Name=="BattleViewGui" then
+            if ended and boss and boss.active then handled=false ended=false end
+            scheduleHide()
+        end
+    end)
+    gui.Destroying:Connect(function()
+        stopped=true
+        for _,connection in ipairs(connections) do connection:Disconnect() end
+        if hiddenMode and not pickerOpen() and view and type(view.show)=="function" then
+            local mode=hiddenMode hiddenMode=nil
+            local ok,open=pcall(view.isOpen,mode)
+            if ok and not open then pcall(view.show,mode) end
+        end
+    end)
+end
+
+do
+    local stopped,looping=false,false
+    local readyAt,retryAt=0,0
+    local attempting=false
+    local connections,watched={},{}
+    local inFlight
+    local generation=0
+    local previous=false
+    local lastVisualAt=-math.huge
+    local function show(message) if alive then manager.ui.yamatoStatus.Text=message end end
+    local function returnHome()
+        local trip=inFlight inFlight=nil
+        if not trip then return end
+        pcall(function()
+            local root=trip.character:FindFirstChild("HumanoidRootPart")
+            if player.Character==trip.character and root and trip.target.Parent and (root.Position-trip.target.Position).Magnitude<=20 then trip.character:PivotTo(trip.home) end
+        end)
+    end
+    local function tick()
+        if stopped or not alive or not manager.autoYamato or attempting then return end
+        local now=os.clock()
+        if now<readyAt then show("Yamato cooldown: "..math.ceil(readyAt-now).."s") return end
+        if now<retryAt then return end
+        local sword=workspace:FindFirstChild("Yamato")
+        local prompt=sword and sword:FindFirstChildWhichIsA("ProximityPrompt",true)
+        if not prompt or prompt.Enabled==false then show("Waiting for Yamato to become available.") return end
+        local target=prompt.Parent
+        if not target or not target:IsA("BasePart") then show("Yamato pickup part unavailable.") return end
+        if type(fireproximityprompt)~="function" then show("Auto Claim needs executor proximity-prompt support.") return end
+        local character=player.Character
+        local root=character and character:FindFirstChild("HumanoidRootPart")
+        if not character or not root then show("Waiting for your character.") return end
+        attempting=true retryAt=now+15
+        local token=generation
+        task.spawn(function()
+            local ok,problem=pcall(function()
+                inFlight={character=character,home=character:GetPivot(),target=target}
+                local point=target.Position
+                manager.moveToPoint({point.X,point.Y,point.Z},target)
+                task.wait(.35)
+                if stopped or not alive or not manager.autoYamato or token~=generation or player.Character~=character or not prompt.Parent or prompt.Enabled==false then return end
+                local distance=(root.Position-target.Position).Magnitude
+                if distance>(tonumber(prompt.MaxActivationDistance) or 10) then show("Yamato is out of pickup range; retrying later.") return end
+                show("Claim requested. Waiting for server confirmation.")
+                fireproximityprompt(prompt)
+                task.wait(.4)
+            end)
+            returnHome() attempting=false
+            if not ok then show("Yamato claim failed; retry in 15s: "..tostring(problem)) end
+        end)
+    end
+    local function pulse()
+        if stopped or not alive or not manager.autoYamato then looping=false return end
+        local ok,problem=pcall(tick)
+        if not ok then show("Yamato error: "..tostring(problem)) retryAt=os.clock()+15 end
+        task.delay(1,pulse)
+    end
+    function manager.refreshYamato()
+        if previous~=manager.autoYamato then generation=generation+1 previous=manager.autoYamato end
+        local on=manager.autoYamato
+        manager.ui.yamatoToggle:SetAttribute("ToggleState",on)
+        manager.ui.yamatoToggle.BackgroundColor3=on and C.accent or C.line
+        manager.ui.yamatoState.Text=on and "ON" or "OFF" manager.ui.yamatoState.TextColor3=on and C.accent or C.muted
+        manager.ui.yamatoThumb.Position=UDim2.fromOffset(on and 23 or 3,3) manager.ui.yamatoThumb.BackgroundColor3=C.panel
+        if not on then show("Off.") return end
+        if type(task.delay)~="function" then show("Task scheduler unavailable.") return end
+        if not looping then looping=true show("Watching for Yamato...") task.delay(1,pulse) end
+    end
+    local function watch(remote)
+        if watched[remote] or not remote:IsA("RemoteEvent") then return end
+        if remote.Name=="YamatoVisual" then
+            watched[remote]=true
+            connections[#connections+1]=remote.OnClientEvent:Connect(function(visible,seconds)
+                if stopped or not alive then return end
+                lastVisualAt=os.clock()
+                if visible==false then readyAt=os.clock()+math.max(1,tonumber(seconds) or 300)
+                elseif visible==true then readyAt=0 retryAt=0 end
+            end)
+        elseif remote.Name=="YamatoPickup" then
+            watched[remote]=true
+            connections[#connections+1]=remote.OnClientEvent:Connect(function(success,message)
+                if stopped or not alive then return end
+                if success==true then
+                    if lastVisualAt<os.clock()-1 or readyAt<=os.clock() then readyAt=os.clock()+300 end
+                    if manager.autoYamato then show("Yamato claim confirmed: "..tostring(message or "collected")) end
+                elseif manager.autoYamato then retryAt=os.clock()+15 show("Yamato not claimed: "..tostring(message or "retrying later")) end
+            end)
+        end
+    end
+    for _,name in ipairs({"YamatoVisual","YamatoPickup"}) do local remote=RS:FindFirstChild(name) if remote then watch(remote) end end
+    connections[#connections+1]=RS.DescendantAdded:Connect(watch)
+    gui.Destroying:Connect(function()
+        stopped=true generation=generation+1
+        for _,connection in ipairs(connections) do connection:Disconnect() end
+        returnHome()
+    end)
+end
+
+-- A gateway is a short-lived Workspace.ActiveGateway child. Use its live entrance,
+-- not fixed lobby coordinates: posters and floor doors can spawn in different spots.
+do
+    local stopped=false
+    local active=workspace:FindFirstChild("ActiveGateway")
+    local seen=setmetatable({},{__mode="k"})
+    local lastAttempt=setmetatable({},{__mode="k"})
+    local failed=setmetatable({},{__mode="k"})
+    local attemptNumber=setmetatable({},{__mode="k"})
+    local joining=false
+    local listeners={}
+    local names={Hallownest=true,InfinityCastle=true,Pizzaplex=true,DoubleDungeon=true,Hell=true}
+    local function current()
+        active=workspace:FindFirstChild("ActiveGateway") or active
+        if not active or not active.Parent then return nil end
+        for _,gate in ipairs(active:GetChildren()) do
+            if names[gate.Name] and (manager.gatewayChoice=="Any" or manager.gatewayChoice==gate.Name) then return gate end
+        end
+        return nil
+    end
+    local function show(value)
+        if alive and manager.ui.gatewayStatus then manager.ui.gatewayStatus.Text=value end
+    end
+    function manager.refreshGateway()
+        local on=manager.autoGateway
+        manager.ui.gatewayToggle:SetAttribute("ToggleState",on)
+        manager.ui.gatewayToggle.BackgroundColor3=on and C.accent or C.line
+        manager.ui.gatewayThumb.Position=UDim2.fromOffset(on and 23 or 3,3)
+        manager.ui.gatewayThumb.BackgroundColor3=C.panel
+        manager.ui.gatewaySelector.Text=manager.gatewayChoice
+        local gate=current()
+        if gate then show("Active: "..gate.Name..(on and " | Auto Join on" or " | Join Now to enter"))
+        else show("No selected gateway is active"..(on and "; watching for spawn." or ".")) end
+    end
+    function manager.chooseGateway()
+        local choices={{Id="Any",Label="Any gateway"}}
+        for _,name in ipairs({"Hallownest","InfinityCastle","Pizzaplex","DoubleDungeon","Hell"}) do
+            choices[#choices+1]={Id=name,Label=name}
+        end
+        manager.openChoice("Gateway",choices,manager.gatewayChoice,function(name)
+            if name~="Any" and not names[name] then return end
+            manager.gatewayChoice=name manager.refreshGateway() remember()
+        end,manager.ui.gatewaySelector,"GatewayOption_")
+    end
+    local function sendWebhook(gate)
+        local url=manager.gatewayWebhook
+        if type(url)~="string" or not (url:match("^https://discord%.com/api/webhooks/%d+/[%w_%-]+$") or url:match("^https://discordapp%.com/api/webhooks/%d+/[%w_%-]+$")) then
+            if url~="" then show("Gateway spawned; webhook URL is invalid.") end
+            return
+        end
+        local http=type(request)=="function" and request or type(http_request)=="function" and http_request
+        if not http then show("Gateway spawned; executor HTTP request unavailable.") return end
+        local name=gate.Name
+        task.spawn(function()
+            local payload={content="@everyone 🚪 **"..name.."** gateway spawned in Zenith.\nPlace: "..tostring(game.PlaceId).." | Job: `"..tostring(game.JobId).."`",allowed_mentions={parse={"everyone"}}}
+            local ok,response=pcall(http,{Url=url,Method="POST",Headers={["Content-Type"]="application/json"},Body=HttpService:JSONEncode(payload)})
+            if not ok then show("Gateway spawned; webhook request failed.")
+            elseif type(response)=="table" and response.StatusCode and (response.StatusCode<200 or response.StatusCode>=300) then show("Gateway spawned; webhook HTTP "..tostring(response.StatusCode)..".") end
+        end)
+    end
+    local completed=setmetatable({},{__mode="k"})
+    manager.markGateDone=function(gate)
+        if gate then completed[gate]=true end
+        show("Gateway visit finished. Returning to raid.")
+    end
+    local function join(gate,manual)
+        if not manual and completed[gate] then return end
+        if joining or stopped or not alive then return end
+        if not gate or not gate.Parent then show("No selected gateway is active.") return end
+        if player:GetAttribute("InGateway") then show("Already inside a gateway.") return end
+        local char=player.Character
+        local root=char and char:FindFirstChild("HumanoidRootPart")
+        if not root then show("Character is not ready.") return end
+        if not manual and (not manager.autoGateway or current()~=gate) then return end
+        if not manager.pauseRaidForGate then return end
+        local allowed,reason=manager.pauseRaidForGate(gate,char,manual)
+        if not allowed then show(reason) return end
+        manager.enteringGate=true
+        joining=true lastAttempt[gate]=os.clock()
+        task.spawn(function()
+            local ok,err=pcall(function()
+                local candidates={}
+                if gate.Name=="Pizzaplex" then
+                    for _,model in ipairs(gate:GetChildren()) do
+                        if model.Name:match("^Poster") then
+                            local prompt=model:FindFirstChildWhichIsA("ProximityPrompt",true)
+                            local part=prompt and prompt.Parent
+                            if part and part:IsA("BasePart") and prompt.Enabled~=false then candidates[#candidates+1]={part=part,prompt=prompt,score=10} end
+                        end
+                    end
+                elseif gate.Name=="Hell" then
+                    local shadow=gate:FindFirstChild("Shadow",true)
+                    local part=shadow and (shadow:IsA("BasePart") and shadow or shadow:FindFirstChildWhichIsA("BasePart",true))
+                    if part then candidates[1]={part=part,shadow=true,score=10} end
+                else
+                    local entrance=gate:FindFirstChild("Entrance",true)
+                    local sources={}
+                    if entrance then sources[1]=entrance end
+                    if gate.Name=="InfinityCastle" then
+                        for _,child in ipairs(gate:GetChildren()) do if child.Name:lower():find("door",1,true) then sources[#sources+1]=child end end
+                    end
+                    if #sources==0 then sources[1]=gate end
+                    for _,source in ipairs(sources) do
+                        if source:GetAttribute("Open")==false or source:GetAttribute("Closed")==true then continue end
+                        if source~=gate and source:IsA("Model") and source:FindFirstChildWhichIsA("BasePart",true) then
+                            local cf,size=source:GetBoundingBox()
+                            candidates[#candidates+1]={part=source,score=1,cf=cf,size=size}
+                        end
+                        if source:IsA("BasePart") then candidates[#candidates+1]={part=source,score=2} end
+                        for _,part in ipairs(source:GetDescendants()) do
+                            if part:IsA("BasePart") then
+                                local name=part.Name:lower()
+                                local score=(name:find("trigger",1,true) or name:find("hitbox",1,true) or name:find("touch",1,true)) and 10 or 0
+                                if score==0 and (name:find("portal",1,true) or name:find("core",1,true) or name:find("door",1,true)) then score=5 end
+                                if part:FindFirstChildOfClass("TouchTransmitter") then score=15 end
+                                if name=="entrance" then score=math.max(score,6) end
+                                if score>0 and part.CanTouch then candidates[#candidates+1]={part=part,score=score} end
+                            end
+                        end
+                    end
+                end
+                assert(#candidates>0,"entrance not loaded; retrying")
+                table.sort(candidates,function(a,b)
+                    if a.score~=b.score then return a.score>b.score end
+                    return (a.cf or a.part.CFrame).Position.Y<(b.cf or b.part.CFrame).Position.Y
+                end)
+                attemptNumber[gate]=(attemptNumber[gate] or 0)+1
+                local best=1
+                while best<#candidates and candidates[best+1].score==candidates[1].score do best=best+1 end
+                local target=candidates[(attemptNumber[gate]-1)%math.min(best,3)+1]
+                assert(gate.Parent and target.part.Parent,"gateway expired")
+                if target.prompt then
+                    assert(type(fireproximityprompt)=="function","executor prompt support unavailable")
+                    manager.moveToPoint({target.part.Position.X,target.part.Position.Y,target.part.Position.Z},target.part)
+                    task.wait(.25)
+                    assert(gate.Parent and target.prompt.Parent,"gateway expired")
+                    fireproximityprompt(target.prompt)
+                elseif target.shadow then
+                    -- Hell pulls players up after standing in the ground shadow.
+                    char:PivotTo(CFrame.new(target.part.Position+Vector3.new(0,3,0)))
+                else
+                    local part=target.part
+                    local hum=assert(char:FindFirstChildOfClass("Humanoid"),"character unavailable")
+                    local cf,size=target.cf or part.CFrame,target.size or part.Size
+                    local floorDoor=gate.Name=="InfinityCastle"
+                    local axes={{cf.RightVector,size.X},{cf.LookVector,size.Z},{cf.UpVector,size.Y}}
+                    table.sort(axes,function(a,b)
+                        return (a[2]+1000*math.abs(a[1].Y))<(b[2]+1000*math.abs(b[1].Y))
+                    end)
+                    local attempt=attemptNumber[gate]
+                    local axis=axes[attempt%3==0 and 2 or 1]
+                    local dir=Vector3.new(axis[1].X,0,axis[1].Z).Unit
+                    if attempt%2==0 then dir=-dir end
+                    local center=cf.Position
+                    local offset=math.clamp(axis[2]/2+4,6,16)
+                    local from=center-dir*offset
+                    local params=RaycastParams.new()
+                    params.FilterType=Enum.RaycastFilterType.Exclude
+                    params.FilterDescendantsInstances={char,gate}
+                    params.RespectCanCollide=true
+                    local ground=workspace:Raycast(from+Vector3.new(0,5,0),Vector3.new(0,-math.max(18,size.Y+10),0),params)
+                    local height=math.max(3,hum.HipHeight+root.Size.Y/2)
+                    local y=(ground and ground.Position.Y or center.Y-(floorDoor and 0 or size.Y/2))+height
+                    from=Vector3.new(from.X,y,from.Z)
+                    local goal=Vector3.new(center.X,y,center.Z)+dir*(floorDoor and 0 or offset)
+                    local function live()
+                        return alive and not stopped and gate.Parent and (part==gate or part:IsDescendantOf(gate))
+                            and player.Character==char and hum.Health>0 and not player:GetAttribute("InGateway")
+                            and (manual or (manager.autoGateway and current()==gate))
+                    end
+                    if not live() then return end
+                    char:PivotTo(CFrame.lookAt(from,goal))
+                    root.AssemblyLinearVelocity=Vector3.zero
+                    show("Walking into "..gate.Name.." ("..attempt..").")
+                    for step=1,24 do
+                        if not live() then break end
+                        if step%4==1 then hum:MoveTo(goal) end
+                        local delta=goal-root.Position
+                        if Vector3.new(delta.X,0,delta.Z).Magnitude<1.5 or root.Position.Y<y-6 then break end
+                        task.wait(.1)
+                    end
+                    if player.Character==char and root.Parent and not player:GetAttribute("InGateway") then hum:MoveTo(root.Position) end
+                end
+                for _=1,16 do
+                    if player:GetAttribute("InGateway") then break end
+                    if stopped or not alive or not gate.Parent or player.Character~=char then break end
+                    task.wait(.25)
+                end
+                if player:GetAttribute("InGateway") then failed[gate]=0 show("Joined "..gate.Name..".")
+                else
+                    failed[gate]=(failed[gate] or 0)+1
+                    show("Entry not confirmed ("..failed[gate].."/3). "..(failed[gate]>=3 and "Auto Join paused for this gate; use JOIN NOW to retry." or "Retrying in 8s."))
+                end
+            end)
+            if not ok then
+                failed[gate]=(failed[gate] or 0)+1
+                show("Join failed ("..failed[gate].."/3): "..tostring(err))
+            end
+            local trip=manager.raidTrip
+            if trip and trip.gate==gate then
+                if player:GetAttribute("InGateway") then trip.inside=true end
+                trip.doneTrying=manual or (failed[gate] or 0)>=3
+                trip.waitUntil=os.clock()+1
+            end
+            joining=false manager.enteringGate=false
+        end)
+    end
+    manager.joinGateway=function() local gate=current() if gate then failed[gate]=0 end join(gate,true) end
+    local function spawn(gate)
+        if stopped or not names[gate.Name] or seen[gate] then return end
+        seen[gate]=true
+        sendWebhook(gate)
+        manager.refreshGateway()
+        if manager.autoGateway and (manager.gatewayChoice=="Any" or manager.gatewayChoice==gate.Name) then
+            task.delay(.5,function() if not stopped and gate.Parent then join(gate) end end)
+        end
+    end
+    local function attach(folder)
+        if not folder or folder.Name~="ActiveGateway" then return end
+        active=folder
+        listeners[#listeners+1]=folder.ChildAdded:Connect(spawn)
+        listeners[#listeners+1]=folder.ChildRemoved:Connect(function() manager.refreshGateway() end)
+        for _,gate in ipairs(folder:GetChildren()) do spawn(gate) end
+        manager.refreshGateway()
+    end
+    if workspace.ChildAdded then listeners[#listeners+1]=workspace.ChildAdded:Connect(attach) end
+    if active then attach(active) end
+    listeners[#listeners+1]=player:GetAttributeChangedSignal("InGateway"):Connect(function()
+        if player:GetAttribute("InGateway") then
+            if manager.raidTrip then manager.raidTrip.inside=true end
+            show("Joined gateway.")
+        end
+    end)
+    local function pulse()
+        if stopped or not alive then return end
+        local gate=current()
+        if gate and not completed[gate] and manager.autoGateway and not player:GetAttribute("InGateway") and not joining and (failed[gate] or 0)<3 and os.clock()-(lastAttempt[gate] or -math.huge)>=8 then join(gate) end
+        task.delay(2,pulse)
+    end
+    if type(task.delay)=="function" then task.delay(2,pulse) end
+    gui.Destroying:Connect(function()
+        stopped=true
+        for _,connection in ipairs(listeners) do connection:Disconnect() end
+    end)
+end
+
+do
+    -- WeatherUI receives WeatherSync(Active, Name, TimeRemaining). Only a new
+    -- selected active name sends an alert; countdown refreshes stay silent.
+    manager.weatherCatalog={"Rain","Snow","Sandstorm","Infinite Tsukuyomi","Brainstorm","Eclipse","Midnight","Acid Rain","Bloom","Ash Fall","Nightmare","Psychic Storm","Urban Legend","Containment Breach","Novel","Manga","Great Cataclysm"}
+    local allowed={}
+    for _,name in ipairs(manager.weatherCatalog) do allowed[name]=true end
+    local currentName=player:GetAttribute("CurrentWeather")
+    local lastName=type(currentName)=="string" and currentName~="Clear" and currentName or nil
+    local stopped=false
+    function manager.refreshWeather()
+        local count=0
+        for _,name in ipairs(manager.weatherCatalog) do if manager.weatherSelected[name] then count=count+1 end end
+        manager.ui.weatherSelector.Text=count==0 and "None" or (count.." selected")
+        manager.ui.weatherStatus.Text="Current: "..(lastName or "Clear").." | "..count.." alert"..(count==1 and "" or "s").." selected."
+    end
+    function manager.chooseWeather()
+        local choices={}
+        for _,name in ipairs(manager.weatherCatalog) do choices[#choices+1]={Id=name,Label=name} end
+        manager.openChoice("Weather alerts",choices,function() return manager.weatherSelected end,function(values)
+            local picked={}
+            for _,name in ipairs(values) do if allowed[name] then picked[name]=true end end
+            manager.weatherSelected=picked manager.refreshWeather() remember()
+        end,manager.ui.weatherSelector,"WeatherOption_",true)
+    end
+    local function alert(name,packet)
+        local url=manager.gatewayWebhook
+        if type(url)~="string" or not (url:match("^https://discord%.com/api/webhooks/%d+/[%w_%-]+$") or url:match("^https://discordapp%.com/api/webhooks/%d+/[%w_%-]+$")) then
+            manager.ui.weatherStatus.Text="Weather matched; add a valid Discord webhook URL."
+            return
+        end
+        local http=type(request)=="function" and request or type(http_request)=="function" and http_request
+        if not http then manager.ui.weatherStatus.Text="Weather matched; executor HTTP request unavailable." return end
+        task.spawn(function()
+            local bonus=tonumber(packet.LuckMultiplier)
+            local detail=bonus and bonus>1 and (" | x"..tostring(bonus).." Luck") or ""
+            local payload={content="@everyone 🌦️ **"..name.."** weather started in Zenith"..detail..".\nPlace: "..tostring(game.PlaceId).." | Job: `"..tostring(game.JobId).."`",allowed_mentions={parse={"everyone"}}}
+            local ok,response=pcall(http,{Url=url,Method="POST",Headers={["Content-Type"]="application/json"},Body=HttpService:JSONEncode(payload)})
+            if stopped or not alive then return end
+            if not ok then manager.ui.weatherStatus.Text="Weather alert request failed."
+            elseif type(response)=="table" and response.StatusCode and (response.StatusCode<200 or response.StatusCode>=300) then manager.ui.weatherStatus.Text="Weather alert HTTP "..tostring(response.StatusCode).."." end
+        end)
+    end
+    local remote=RS:FindFirstChild("WeatherSync")
+    local connection
+    if remote and remote:IsA("RemoteEvent") then
+        connection=remote.OnClientEvent:Connect(function(packet)
+            if stopped or not alive or type(packet)~="table" then return end
+            local name=packet.Active and type(packet.Name)=="string" and packet.Name~="Clear" and packet.Name or nil
+            if name~=lastName then
+                lastName=name
+                manager.refreshWeather()
+                if name and allowed[name] and manager.weatherSelected[name] then alert(name,packet) end
+            end
+        end)
+    end
+    manager.refreshWeather()
+    gui.Destroying:Connect(function() stopped=true if connection then connection:Disconnect() end end)
+end
+
+do
+    manager.weatherPotion={enabled=false,count=1,floor=500,stop={}}
+    local stopped=false
+    local connections={}
+    local pending,lastUse,stockBefore=nil,-math.huge,nil
+    local useItem=RS:FindFirstChild("UseItem")
+    local weather=RS:FindFirstChild("WeatherSync")
+    local currentWeather=player:GetAttribute("CurrentWeather")
+    local inventory
+    local function stock()
+        local ok,data=pcall(function() return HttpService:JSONDecode(player:GetAttribute("BackpackData") or "{}") end)
+        if not ok or type(data)~="table" then return nil end
+        return math.max(0,math.floor(tonumber(data["Weather Potion"]) or 0))
+    end
+    panelLabel(weatherPane,"AUTO WEATHER POTION")
+    local row=panelRow(weatherPane,44)
+    text(row,"Auto Weather Potion",UDim2.fromOffset(10,0),UDim2.new(1,-130,1,0),13)
+    local toggle=button(row,"OFF",UDim2.new(1,-110,0,6),UDim2.fromOffset(100,32)) toggle.Name="AutoWeatherPotionToggle"
+    local countRow=panelRow(weatherPane,44)
+    text(countRow,"Potions per use",UDim2.fromOffset(10,0),UDim2.new(1,-155,1,0),13)
+    local countBox=field(countRow,"WeatherPotionCount","1",UDim2.new(1,-144,0,6),UDim2.fromOffset(134,32))
+    local floorRow=panelRow(weatherPane,44)
+    text(floorRow,"Start at floor (Infinite / Ascension)",UDim2.fromOffset(10,0),UDim2.new(1,-155,1,0),13)
+    local floorBox=field(floorRow,"WeatherPotionFloor","500",UDim2.new(1,-144,0,6),UDim2.fromOffset(134,32))
+    local floorReadout=text(panelRow(weatherPane,44),"Waiting for Infinite or Ascension floor",UDim2.fromOffset(10,0),UDim2.new(1,-20,1,0),12)
+    floorReadout.Name="InfiniteFloorStatus"
+    local function refreshFloorReadout()
+        local mode=manager.lastTowerMode
+        local run=mode and manager.towerRuns and manager.towerRuns[mode]
+        if not run or not run.floor then
+            floorReadout.Text="Waiting for Infinite or Ascension floor"
+            return nil,nil
+        end
+        floorReadout.Text=mode.." | Floor "..run.floor.." | "..(run.running and "Running" or "Paused")
+        return mode,run.running and run.floor or nil
+    end
+    local stopRow=panelRow(weatherPane,44)
+    text(stopRow,"Stop on weather",UDim2.fromOffset(10,0),UDim2.new(1,-180,1,0),13)
+    local stopButton=button(stopRow,"None",UDim2.new(1,-164,0,6),UDim2.fromOffset(154,32)) stopButton.Name="WeatherPotionStopSelector"
+    dropdownChevron(stopButton)
+    local statusLabel=text(panelRow(weatherPane,64),"Off. Select stop weather before enabling.",UDim2.fromOffset(10,0),UDim2.new(1,-20,1,0),12)
+    statusLabel.Name="WeatherPotionStatus"
+    panelLabel(weatherPane,"Pauses on selected weather. Resumes when it changes and the floor is ready.")
+    local function validInteger(value,fallback,minimum,maximum)
+        local number=tonumber(value)
+        if not number or number~=number or number==math.huge or number==-math.huge then return fallback end
+        return math.clamp(math.floor(number),minimum,maximum)
+    end
+    function manager.exportWeatherPotion()
+        local options=manager.weatherPotion
+        local selected={} for name,on in pairs(options.stop) do if on then selected[name]=true end end
+        return {enabled=options.enabled,count=options.count,floor=options.floor,stop=selected}
+    end
+    function manager.restoreWeatherPotion(raw)
+        raw=type(raw)=="table" and raw or {}
+        local selected={}
+        if type(raw.stop)=="table" then
+            for _,name in ipairs(manager.weatherCatalog or {}) do if raw.stop[name]==true then selected[name]=true end end
+        end
+        manager.weatherPotion={enabled=raw.enabled==true,count=validInteger(raw.count,1,1,10000),floor=validInteger(raw.floor,500,1,1000000),stop=selected}
+        manager.refreshWeatherPotion()
+    end
+    function manager.refreshWeatherPotion()
+        local options=manager.weatherPotion
+        toggle.Text=options.enabled and "ON" or "OFF" toggle:SetAttribute("ToggleState",options.enabled)
+        toggle.BackgroundColor3=options.enabled and C.selected or C.field
+        countBox.Text=tostring(options.count) floorBox.Text=tostring(options.floor)
+        local count=0 for _,selected in pairs(options.stop) do if selected then count=count+1 end end
+        stopButton.Text=count==0 and "None" or count.." selected"
+    end
+    countBox.FocusLost:Connect(function()
+        manager.weatherPotion.count=validInteger(countBox.Text,manager.weatherPotion.count,1,10000)
+        manager.refreshWeatherPotion() remember()
+    end)
+    floorBox.FocusLost:Connect(function()
+        manager.weatherPotion.floor=validInteger(floorBox.Text,manager.weatherPotion.floor,1,1000000)
+        manager.refreshWeatherPotion() remember()
+    end)
+    toggle.Activated:Connect(function()
+        local options=manager.weatherPotion
+        options.enabled=not options.enabled
+        manager.refreshWeatherPotion() remember()
+    end)
+    stopButton.Activated:Connect(function()
+        local choices={}
+        for _,name in ipairs(manager.weatherCatalog or {}) do choices[#choices+1]={Id=name,Label=name} end
+        manager.openChoice("Stop on weather",choices,function() return manager.weatherPotion.stop end,function(values)
+            local selected={} for _,name in ipairs(values) do selected[name]=true end
+            manager.weatherPotion.stop=selected manager.refreshWeatherPotion() remember()
+        end,stopButton,"WeatherPotionStopOption_",true)
+    end)
+    local function stopOnTarget()
+        local options=manager.weatherPotion
+        if options.enabled and currentWeather and options.stop[currentWeather] then
+            statusLabel.Text="Holding "..currentWeather..". Auto resumes when weather changes."
+            return true
+        end
+        return false
+    end
+    if weather and weather:IsA("RemoteEvent") then
+        connections[#connections+1]=weather.OnClientEvent:Connect(function(packet)
+            if type(packet)~="table" then return end
+            currentWeather=packet.Active and packet.Name or "Clear"
+            if pending then pending.weather=true end
+            stopOnTarget()
+        end)
+    end
+    connections[#connections+1]=player:GetAttributeChangedSignal("CurrentWeather"):Connect(function()
+        currentWeather=player:GetAttribute("CurrentWeather")
+        if pending then pending.weather=true end
+        stopOnTarget()
+    end)
+    local function pulse()
+        if stopped or not alive then return end
+        local options=manager.weatherPotion
+        local mode,currentFloor=refreshFloorReadout()
+        if pending and os.clock()-lastUse>=2 then
+            local remaining=stock()
+            if pending.weather and remaining and remaining<stockBefore then pending=nil end
+        end
+        manager.weatherPotionPending=pending~=nil
+        if options.enabled and not manager.infiniteEnding and not stopOnTarget() then
+            local now=os.clock()
+            if pending then
+                local remaining=stock()
+                if now-lastUse>=2 and pending.weather and remaining and remaining<stockBefore then pending=nil
+                elseif now-lastUse>=10 then
+                    options.enabled=false statusLabel.Text="No confirmed potion result. Auto stopped; check inventory."
+                    manager.refreshWeatherPotion() remember()
+                end
+            elseif not next(options.stop) then statusLabel.Text="Select at least one stop weather."
+            elseif not currentFloor then statusLabel.Text="Waiting for an active Infinite or Ascension run."
+            elseif currentFloor<options.floor then statusLabel.Text=mode.." floor "..currentFloor.." / "..options.floor..". Waiting."
+            elseif not useItem or not useItem:IsA("RemoteEvent") then statusLabel.Text="UseItem remote unavailable."
+            elseif now-lastUse>=3 then
+                inventory=stock()
+                if not inventory then statusLabel.Text="Waiting for inventory data."
+                elseif inventory==0 then statusLabel.Text="No Weather Potions left."
+                else
+                    local count=math.min(options.count,inventory)
+                    pending={weather=false} manager.weatherPotionPending=true stockBefore=inventory lastUse=now
+                    statusLabel.Text="Using "..count.." Weather Potion(s) on "..mode.." floor "..currentFloor.."."
+                    local ok,err=pcall(function() useItem:FireServer("Weather Potion",count) end)
+                    if not ok then options.enabled=false statusLabel.Text="Potion request failed: "..tostring(err) manager.refreshWeatherPotion() remember() end
+                end
+            end
+        end
+        task.delay(.5,pulse)
+    end
+    manager.refreshWeatherPotion()
+    if type(task.delay)=="function" then task.delay(.5,pulse) end
+    gui.Destroying:Connect(function() stopped=true for _,connection in ipairs(connections) do connection:Disconnect() end end)
+end
+
+
+do
+    local remote=RS:FindFirstChild("TowerDialog")
+    local update=RS:FindFirstChild("TowerBattle")
+    manager.towerRuns={
+        Infinite={mode="Infinite",id=0,floor=nil,running=false},
+        Ascension={mode="Ascension",id=0,floor=nil,running=false},
+    }
+    local observedMode=nil
+    local observedFloor={Infinite=nil,Ascension=nil}
+    local heading=panelLabel(infinitePane,"TOWER CONTROLS") heading.LayoutOrder=-100
+    local statusLabel=text(panelRow(infinitePane,44),"Waiting for tower state.",UDim2.fromOffset(10,0),UDim2.new(1,-20,1,0),12)
+    statusLabel.Name="TowerControlStatus" statusLabel.Parent.LayoutOrder=-97
+    local function command(action,mode)
+        if not remote or not remote:IsA("RemoteEvent") then statusLabel.Text="TowerDialog unavailable." return end
+        local state=manager.towerRuns[mode]
+        if action=="pause" and (not state or not state.running) then
+            statusLabel.Text="No active "..mode.." run confirmed. Waiting for its tower update."
+            return
+        end
+        local ok,err=pcall(function()
+            if action=="start" then remote:FireServer("start",mode)
+            else remote:FireServer("pause") end
+        end)
+        statusLabel.Text=ok and (action=="start" and "Start / resume requested: " or "Pause requested: ")..mode or "Request failed: "..tostring(err)
+    end
+    local function normalizeTowerMode(value)
+        if type(value)~="string" then return nil end
+        local lower=value:lower()
+        if lower:find("ascension",1,true) then return "Ascension" end
+        if lower:find("infinite",1,true) then return "Infinite" end
+        return nil
+    end
+    for index,mode in ipairs({"Infinite","Ascension"}) do
+        local selectedMode=mode
+        local row=panelRow(infinitePane,44) row.LayoutOrder=-100+index
+        local startButton=button(row,"Start "..mode,UDim2.fromOffset(6,6),UDim2.new(.5,-9,0,32))
+        local pauseButton=button(row,"Pause "..mode,UDim2.new(.5,3,0,6),UDim2.new(.5,-9,0,32))
+        startButton.Name="Start"..mode.."Button" pauseButton.Name="Pause"..mode.."Button"
+        startButton.Activated:Connect(function() command("start",selectedMode) end)
+        pauseButton.Activated:Connect(function() command("pause",selectedMode) end)
+    end
+    local connection
+    if update and update:IsA("RemoteEvent") then
+        connection=update.OnClientEvent:Connect(function(packet)
+            if not alive or type(packet)~="table" or packet.BT or packet.Trial or packet.FightNum then return end
+            local mode=normalizeTowerMode(packet.Mode)
+            if packet.Mode~=nil and not mode then return end
+            mode=mode or observedMode
+            if not mode then return end
+            observedMode=mode
+            local run=manager.towerRuns[mode]
+            if type(packet.Floor)=="number" then run.updated=os.clock() end
+            if type(packet.Floor)=="number" then observedFloor[mode]=packet.Floor end
+            local phase=type(packet.Phase)=="string" and packet.Phase:lower() or ""
+            if phase=="lost" or phase=="giveup" or phase=="paused" or phase=="fled" or phase=="ended" then
+                run.running=false
+                run.paused=phase=="paused"
+                if not run.paused then run.floor=nil end
+            elseif type(packet.Floor)=="number" then
+                if not run.floor or packet.Floor<run.floor then run.id=run.id+1 end
+                run.floor=packet.Floor run.running=true run.paused=false
+            elseif run.paused and (phase=="running" or phase=="resumed") then
+                run.running=true run.paused=false
+            end
+            if run.running and (type(packet.Floor)=="number" or phase=="resumed" or phase=="running") then
+                manager.lastTowerMode=mode
+            elseif manager.lastTowerMode==mode and not run.running then
+                local other=mode=="Infinite" and "Ascension" or "Infinite"
+                if manager.towerRuns[other].running then manager.lastTowerMode=other end
+            end
+            statusLabel.Text=mode.." | Floor "..tostring(observedFloor[mode] or "?").." | "..(phase~="" and phase or ((run and run.running) and "Running" or "Waiting"))
+        end)
+    end
+    gui.Destroying:Connect(function() if connection then connection:Disconnect() end end)
+end
+
+do
+    -- This history intentionally starts fresh on script load; old cached runs are not reused.
+    local tower=RS:FindFirstChild("TowerBattle")
+    local modes={"Infinite","Ascension"}
+    local active={Infinite=nil,Ascension=nil}
+    local history={Infinite={},Ascension={}}
+    manager.towerRunHistory=history
+    local rows={}
+    local function formatTime(seconds)
+        seconds=math.max(0,math.floor(seconds))
+        local hours=math.floor(seconds/3600)
+        local minutes=math.floor(seconds/60)%60
+        local secs=seconds%60
+        return hours>0 and string.format("%d:%02d:%02d",hours,minutes,secs) or string.format("%d:%02d",math.floor(seconds/60),secs)
+    end
+    local function elapsed(run,now)
+        return run.elapsed+(run.startedAt and (now-run.startedAt) or 0)
+    end
+    local function cardCount(packet)
+        for _,key in ipairs({"TotalCards","CardCount","CardsAdded","GeneratedCards"}) do
+            local n=tonumber(packet[key])
+            if n and n>=0 then return math.floor(n) end
+        end
+        if type(packet.Cards)=="table" then
+            local n=0
+            for _,card in pairs(packet.Cards) do n=n+(type(card)=="table" and tonumber(card.Count) or 1) end
+            return n
+        end
+        return nil
+    end
+    local function refresh()
+        local now=os.clock()
+        for _,mode in ipairs(modes) do
+            local run=active[mode]
+            if run then
+                rows[mode].current.Text=mode.." | "..(run.startedAt and "Running" or "Paused").." | "..formatTime(elapsed(run,now)).." | "..(run.cards~=nil and tostring(run.cards).." cards" or "cards pending")
+            else
+                rows[mode].current.Text=mode.." | No active run"
+            end
+            local lines={}
+            for index,entry in ipairs(history[mode]) do
+                lines[#lines+1]=string.format("%d. %s  ·  %s cards",index,formatTime(entry.seconds),entry.cards~=nil and tostring(entry.cards) or "?")
+            end
+            rows[mode].recent.Text=#lines>0 and table.concat(lines,"\n") or "No completed runs this session."
+        end
+    end
+    for index,mode in ipairs(modes) do
+        local order=-96+(index-1)*3
+        local heading=panelLabel(infinitePane,mode.." | LAST 5 RUNS") heading.LayoutOrder=order
+        local current=text(panelRow(infinitePane,38),mode.." | No active run",UDim2.fromOffset(10,0),UDim2.new(1,-20,1,0),12)
+        current.Parent.LayoutOrder=order+1
+        local recent=text(panelRow(infinitePane,116),"No completed runs this session.",UDim2.fromOffset(10,8),UDim2.new(1,-20,1,-16),12)
+        recent.Parent.LayoutOrder=order+2
+        rows[mode]={current=current,recent=recent}
+    end
+    local function normalizeMode(value)
+        if type(value)~="string" then return nil end
+        local lower=value:lower()
+        if lower:find("ascension",1,true) then return "Ascension" end
+        if lower=="infinite" or lower=="infinitetower" or lower=="infinite tower" then return "Infinite" end
+        return nil
+    end
+    local function observe(packet)
+        if not alive or type(packet)~="table" or packet.BT or packet.Trial or packet.FightNum then return end
+        local mode=normalizeMode(packet.Mode)
+        if not mode then
+            if active.Infinite and not active.Ascension then mode="Infinite"
+            elseif active.Ascension and not active.Infinite then mode="Ascension" end
+        end
+        if not mode then return end
+        local run=active[mode]
+        local phase=type(packet.Phase)=="string" and packet.Phase:lower() or ""
+        local cards=cardCount(packet)
+        if run and cards~=nil then run.cards=cards end
+        if phase=="paused" then
+            if run and run.startedAt then run.elapsed=elapsed(run,os.clock()) run.startedAt=nil end
+        elseif phase=="lost" or phase=="giveup" or phase=="fled" or phase=="ended" then
+            if run then
+                run.elapsed=elapsed(run,os.clock())
+                table.insert(history[mode],1,{seconds=run.elapsed,cards=run.cards})
+                while #history[mode]>5 do table.remove(history[mode]) end
+                active[mode]=nil
+            end
+        elseif type(packet.Floor)=="number" then
+            if not run or (run.floor and packet.Floor<run.floor) then
+                run={elapsed=0,startedAt=os.clock(),floor=packet.Floor,cards=cards}
+                active[mode]=run
+            else
+                run.floor=packet.Floor
+                if not run.startedAt then run.startedAt=os.clock() end
+            end
+        elseif run and (phase=="running" or phase=="resumed" or phase=="results") and not run.startedAt then
+            run.startedAt=os.clock()
+        end
+        refresh()
+    end
+    local watched={}
+    local function watchRemote(remote)
+        if not remote:IsA("RemoteEvent") or watched[remote] then return end
+        local name=remote.Name:lower()
+        if name~="towerbattle" and not name:find("tower",1,true) and not name:find("generation",1,true) and not name:find("card",1,true) then return end
+        watched[remote]=remote.OnClientEvent:Connect(observe)
+    end
+    for _,child in ipairs(RS:GetDescendants()) do watchRemote(child) end
+    local added=RS.DescendantAdded:Connect(watchRemote)
+    local function pulse()
+        if not alive then return end
+        refresh()
+        task.delay(1,pulse)
+    end
+    task.delay(1,pulse)
+    gui.Destroying:Connect(function()
+        added:Disconnect()
+        for _,connection in pairs(watched) do connection:Disconnect() end
+    end)
+end
+
+do
+    manager.autoEndInfinite={enabled=false,mode="Floor",floor=500,minimumFloor=500,potions={},weather={Eclipse=true}}
+    local stopped,busyEnd=false,false
+    local settleTime=3
+    local usage={}
+    local function inventory()
+        local ok,result=pcall(function() return HttpService:JSONDecode(player:GetAttribute("BackpackData")) end)
+        return ok and type(result)=="table" and result or nil
+    end
+    local endConnections={}
+    local dialog=RS:FindFirstChild("TowerDialog")
+    local weatherEvent=RS:FindFirstChild("WeatherSync")
+    local currentWeather=player:GetAttribute("CurrentWeather")
+    local function integer(value,fallback,minimum,maximum)
+        local n=tonumber(value)
+        if not n or n~=n or n==math.huge or n==-math.huge then return fallback end
+        return math.clamp(math.floor(n),minimum,maximum)
+    end
+    panelLabel(infinitePane,"AUTO END INFINITE / ASCENSION")
+    local row=panelRow(infinitePane,44)
+    text(row,"Auto End Infinite / Ascension",UDim2.fromOffset(10,0),UDim2.new(1,-200,1,0),13)
+    local toggle=button(row,"OFF",UDim2.new(1,-110,0,6),UDim2.fromOffset(100,32)) toggle.Name="AutoEndInfiniteToggle"
+    local modeRow=panelRow(infinitePane,44)
+    text(modeRow,"End condition",UDim2.fromOffset(10,0),UDim2.new(1,-155,1,0),13)
+    local modeButton=button(modeRow,"Floor",UDim2.new(1,-164,0,6),UDim2.fromOffset(154,32)) modeButton.Name="AutoEndModeSelector" dropdownChevron(modeButton)
+    local floorRow=panelRow(infinitePane,44)
+    local floorLabel=text(floorRow,"End at floor",UDim2.fromOffset(10,0),UDim2.new(1,-155,1,0),13)
+    local floorBox=field(floorRow,"AutoEndInfiniteFloor","500",UDim2.new(1,-144,0,6),UDim2.fromOffset(134,32))
+    local weatherRow=panelRow(infinitePane,44)
+    text(weatherRow,"End on weather (multi)",UDim2.fromOffset(10,0),UDim2.new(1,-155,1,0),13)
+    local weatherButton=button(weatherRow,"Select weather",UDim2.new(1,-164,0,6),UDim2.fromOffset(154,32)) weatherButton.Name="AutoEndWeatherSelector" dropdownChevron(weatherButton)
+    local potionRow=panelRow(infinitePane,44)
+    text(potionRow,"Potions before ending",UDim2.fromOffset(10,0),UDim2.new(1,-185,1,0),13)
+    local selector=button(potionRow,"None",UDim2.new(1,-164,0,6),UDim2.fromOffset(154,32)) selector.Name="AutoEndPotionSelector" dropdownChevron(selector)
+    local rows={}
+    local function potionNames()
+        local set={}
+        for _,name in ipairs({"Tier 1 Luck Potion","Tier 2 Luck Potion","Tier 3 Luck Potion","Tier 1 Speed Potion","Tier 2 Speed Potion","Tier 3 Speed Potion","Radiance Potion","Chaos Potion","Boss Potion","Weather Potion","Wheel Luck Potion","Six-Tails Luck Potion"}) do set[name]=true end
+        for name in pairs(inventory() or {}) do if type(name)=="string" and (name:find("Potion",1,true) or name:find("Elixir",1,true)) then set[name]=true end end
+        for name in pairs(manager.autoEndInfinite.potions) do set[name]=true end
+        local list={} for name in pairs(set) do list[#list+1]=name end table.sort(list) return list
+    end
+    local statusLabel=text(panelRow(infinitePane,64),"Off. Choose Floor or Weather as the end condition.",UDim2.fromOffset(10,0),UDim2.new(1,-20,1,0),12)
+    statusLabel.Name="AutoEndInfiniteStatus" statusLabel.Parent.LayoutOrder=1000000
+    function manager.refreshAutoEndInfinite()
+        local options=manager.autoEndInfinite
+        toggle.Text=options.enabled and "ON" or "OFF" toggle:SetAttribute("ToggleState",options.enabled)
+        toggle.BackgroundColor3=options.enabled and C.selected or C.field
+        local count=0
+        for name,amount in pairs(options.potions) do
+            count=count+1
+            if not rows[name] then
+                local item=panelRow(infinitePane,44)
+                text(item,name,UDim2.fromOffset(10,0),UDim2.new(1,-155,1,0),12)
+                local box=field(item,"AutoEndAmount_"..name,tostring(amount),UDim2.new(1,-144,0,6),UDim2.fromOffset(134,32))
+                box.FocusLost:Connect(function()
+                    if busyEnd then box.Text=tostring(manager.autoEndInfinite.potions[name] or 1) return end
+                    if manager.autoEndInfinite.potions[name] then manager.autoEndInfinite.potions[name]=integer(box.Text,1,1,10000) end
+                    manager.refreshAutoEndInfinite() remember()
+                end)
+                rows[name]={frame=item,box=box}
+            end
+            rows[name].box.Text=tostring(amount)
+        end
+        for name,item in pairs(rows) do item.frame.Visible=options.potions[name]~=nil end
+        selector.Text=count==0 and "None" or count.." selected"
+        floorBox.Text=tostring(options.mode=="Weather" and options.minimumFloor or options.floor)
+        options.mode=options.mode=="Weather" and "Weather" or "Floor"
+        modeButton.Text=options.mode
+        floorLabel.Text=options.mode=="Weather" and "Minimum floor" or "End at floor"
+        weatherRow.Visible=options.mode=="Weather"
+        weatherRow.Size=UDim2.new(1,-2,0,options.mode=="Weather" and 44 or 0)
+        local selected={}
+        for _,name in ipairs(manager.weatherCatalog or {}) do
+            if type(options.weather)=="table" and options.weather[name] then selected[#selected+1]=name end
+        end
+        weatherButton.Text=#selected==0 and "Select weather" or (#selected==1 and selected[1] or tostring(#selected).." selected")
+    end
+    function manager.exportAutoEndInfinite()
+        local options=manager.autoEndInfinite
+        local weather={}
+        for name,enabled in pairs(options.weather) do if enabled then weather[name]=true end end
+        local potions=table.clone(options.potions)
+        return {potions=potions,enabled=options.enabled,mode=options.mode,floor=options.floor,minimumFloor=options.minimumFloor,weather=weather}
+    end
+    function manager.restoreAutoEndInfinite(raw)
+        raw=type(raw)=="table" and raw or {}
+        local validWeather={}
+        for _,name in ipairs(manager.weatherCatalog or {}) do validWeather[name]=true end
+        local weather={}
+        if type(raw.weather)=="string" and validWeather[raw.weather] then
+            weather[raw.weather]=true
+        elseif type(raw.weather)=="table" then
+            for name,enabled in pairs(raw.weather) do
+                if enabled==true and validWeather[name] then weather[name]=true end
+            end
+        end
+        if raw.weather==nil and validWeather.Eclipse then weather.Eclipse=true end
+        local potions={}
+        if type(raw.potions)=="table" then for name,count in pairs(raw.potions) do
+            if type(name)=="string" and #name<100 and (name:find("Potion",1,true) or name:find("Elixir",1,true)) then potions[name]=integer(count,1,1,10000) end
+        end end
+        local legacyFloor=integer(raw.floor,500,1,1000000)
+        manager.autoEndInfinite={enabled=raw.enabled==true,mode=raw.mode=="Weather" and "Weather" or "Floor",floor=legacyFloor,potions=potions,minimumFloor=integer(raw.minimumFloor,legacyFloor,1,1000000),weather=weather}
+        manager.refreshAutoEndInfinite()
+    end
+    toggle.Activated:Connect(function() manager.autoEndInfinite.enabled=not manager.autoEndInfinite.enabled manager.refreshAutoEndInfinite() remember() end)
+    floorBox.FocusLost:Connect(function()
+        if not busyEnd then
+            local options=manager.autoEndInfinite
+            if options.mode=="Weather" then options.minimumFloor=integer(floorBox.Text,options.minimumFloor,1,1000000)
+            else options.floor=integer(floorBox.Text,options.floor,1,1000000) end
+        end
+        manager.refreshAutoEndInfinite() remember()
+    end)
+    modeButton.Activated:Connect(function()
+        if busyEnd then return end
+        manager.openChoice("End condition",{{Id="Floor",Label="Floor"},{Id="Weather",Label="Weather"}},manager.autoEndInfinite.mode,function(value)
+            manager.autoEndInfinite.mode=value
+            manager.refreshAutoEndInfinite() remember()
+        end,modeButton,"AutoEndModeOption_")
+    end)
+    weatherButton.Activated:Connect(function()
+        if busyEnd then return end
+        local choices={}
+        for _,name in ipairs(manager.weatherCatalog or {}) do choices[#choices+1]={Id=name,Label=name} end
+        manager.openChoice("End on weather",choices,function() return manager.autoEndInfinite.weather end,function(values)
+            local selected={}
+            for _,name in ipairs(values) do selected[name]=true end
+            manager.autoEndInfinite.weather=selected
+            manager.refreshAutoEndInfinite() remember()
+        end,weatherButton,"AutoEndWeatherOption_",true)
+    end)
+    selector.Activated:Connect(function()
+        if busyEnd then statusLabel.Text="Wait for the current end sequence before changing potions." return end
+        local choices={} for _,name in ipairs(potionNames()) do choices[#choices+1]={Id=name,Label=name} end
+        manager.openChoice("Potions before ending",choices,function()
+            local selected={} for name in pairs(manager.autoEndInfinite.potions) do selected[name]=true end return selected
+        end,function(values)
+            if busyEnd then return end
+            local selected={} for _,name in ipairs(values) do selected[name]=manager.autoEndInfinite.potions[name] or 1 end
+            manager.autoEndInfinite.potions=selected manager.refreshAutoEndInfinite() remember()
+        end,selector,"AutoEndPotionOption_",true)
+    end)
+    local function valid(run)
+        local current=manager.towerRuns and manager.towerRuns[run.mode]
+        return alive and not stopped and manager.autoEndInfinite.enabled and current and current.running and current.id==run.id and current.mode==run.mode
+    end
+    local function requestEnd(run)
+        local options=manager.autoEndInfinite
+        local record=usage[run.mode]
+        if not record or record.id~=run.id then
+            record={id=run.id,used={}}
+            usage[run.mode]=record
+        end
+        if record.sentAt then
+            local state=manager.towerRuns[run.mode]
+            if record.attempts>=3 and os.clock()-record.sentAt>=5 then
+                statusLabel.Text="End unconfirmed after 3 requests. Check "..run.mode.." manually." return
+            end
+            if not state.updated or state.updated<=record.sentAt or os.clock()-record.sentAt<5 then
+                statusLabel.Text="Waiting for "..run.mode.." to end (attempt "..record.attempts..")."
+                return
+            end
+        end
+        if record.retryAt and os.clock()<record.retryAt then statusLabel.Text=record.message return end
+        local function ready()
+            if not valid(run) or manager.lastTowerMode~=run.mode or manager.autoEndInfinite~=options then return false end
+            if record.committed then return true end
+            local floor=manager.towerRuns[run.mode].floor
+            if options.mode=="Weather" then
+                return floor>=options.minimumFloor and currentWeather and options.weather[currentWeather]==true
+            end
+            return floor>=options.floor
+        end
+        busyEnd=true manager.infiniteEnding=true
+        task.spawn(function()
+            local ok,err=pcall(function()
+                assert(dialog and dialog:IsA("RemoteEvent"),"TowerDialog unavailable")
+                if not ready() then return end
+                local plan={}
+                for name,count in pairs(record.plan or options.potions) do
+                    local remaining=count-(record.used[name] or 0)
+                    if remaining>0 then plan[#plan+1]={name=name,count=remaining} end
+                end
+                table.sort(plan,function(a,b) return a.name<b.name end)
+                local useItem=RS:FindFirstChild("UseItem")
+                if #plan>0 then
+                    assert(useItem and useItem:IsA("RemoteEvent"),"UseItem unavailable")
+                    local bag=assert(inventory(),"Waiting for inventory.")
+                    for _,item in ipairs(plan) do
+                        assert((tonumber(bag[item.name]) or 0)>=item.count,"Waiting for "..item.count.." x "..item.name)
+                    end
+                end
+                for _,item in ipairs(plan) do
+                    if not ready() then return end
+                    local before=tonumber((inventory() or {})[item.name]) or 0
+                    assert(before>=item.count,"Not enough "..item.name)
+                    statusLabel.Text="Using "..item.count.." x "..item.name.." before ending "..run.mode
+                    useItem:FireServer(item.name,item.count)
+                    record.committed=true
+                    record.plan=record.plan or table.clone(options.potions)
+                    record.used[item.name]=(record.used[item.name] or 0)+item.count
+                    record.settleUntil=os.clock()+settleTime
+                    local confirmed=false
+                    for _=1,24 do
+                        task.wait(.25)
+                        if not ready() then return end
+                        local bag=inventory()
+                        if bag and (tonumber(bag[item.name]) or 0)<=before-item.count then
+                            confirmed=true
+                            record.settleUntil=os.clock()+settleTime
+                            break
+                        end
+                    end
+                    if not confirmed then
+                        record.uncertain=true
+                        record.settleUntil=os.clock()+settleTime
+                    end
+                    task.wait(.5)
+                end
+                while record.settleUntil and os.clock()<record.settleUntil do
+                    if not ready() then return end
+                    statusLabel.Text=(record.uncertain and "Inventory unconfirmed. " or "Potions used. ").."Ending "..run.mode.." in "..math.ceil(record.settleUntil-os.clock()).."s."
+                    task.wait(.15)
+                end
+                if not ready() then return end
+                dialog:FireServer("giveup")
+                record.committed=true record.plan=record.plan or {}
+                record.sentAt=os.clock()
+                record.attempts=(record.attempts or 0)+1
+                statusLabel.Text="End requested for "..run.mode.." at floor "..run.floor.."."
+            end)
+            if not ok then
+                record.message=tostring(err) record.retryAt=os.clock()+3
+                statusLabel.Text=record.message
+            end
+            busyEnd=false manager.infiniteEnding=false
+        end)
+    end
+    local function pulse()
+        if stopped or not alive then return end
+        local options=manager.autoEndInfinite
+        if options.enabled and not busyEnd then
+            local activeCount=0
+            for _,mode in ipairs({"Infinite","Ascension"}) do
+                local state=manager.towerRuns and manager.towerRuns[mode]
+                if state and state.running and type(state.floor)=="number" then
+                    activeCount=activeCount+1
+                    local run={id=state.id,mode=mode,floor=state.floor}
+                    local threshold=options.mode=="Weather" and options.minimumFloor or options.floor
+                    local record=usage[mode]
+                    local committed=record and record.id==state.id and record.committed
+                    if manager.lastTowerMode==mode and (committed or (state.floor>=threshold
+                        and (options.mode~="Weather" or (currentWeather and options.weather[currentWeather]==true))
+                        and not manager.weatherPotionPending)) then
+                        requestEnd(run)
+                        task.delay(.5,pulse) return
+                    end
+                end
+            end
+            if not busyEnd then
+                if activeCount==0 then statusLabel.Text="Waiting for an active Infinite or Ascension run."
+                elseif options.mode=="Weather" and not next(options.weather) then statusLabel.Text="Select at least one weather."
+                elseif options.mode=="Weather" and (not currentWeather or not options.weather[currentWeather]) then statusLabel.Text="Floor ready. Waiting for selected weather (current: "..tostring(currentWeather or "Unknown")..")."
+                elseif manager.weatherPotionPending then statusLabel.Text="Waiting for the pending Weather Potion before ending Infinite."
+                else
+                    local first
+                    for _,mode in ipairs({"Infinite","Ascension"}) do
+                        local state=manager.towerRuns and manager.towerRuns[mode]
+                        local threshold=options.mode=="Weather" and options.minimumFloor or options.floor
+                        if state and state.running and type(state.floor)=="number" and state.floor<threshold then first=mode.." floor "..state.floor.." / "..(options.mode=="Weather" and "minimum " or "target ")..threshold.."." break end
+                    end
+                    statusLabel.Text=first or "Watching Infinite and Ascension runs for the end condition."
+                end
+            end
+        end
+        task.delay(.5,pulse)
+    end
+    if weatherEvent and weatherEvent:IsA("RemoteEvent") then
+        endConnections[#endConnections+1]=weatherEvent.OnClientEvent:Connect(function(packet)
+            if type(packet)=="table" then currentWeather=packet.Active and packet.Name or "Clear" end
+        end)
+    end
+    endConnections[#endConnections+1]=player:GetAttributeChangedSignal("CurrentWeather"):Connect(function()
+        currentWeather=player:GetAttribute("CurrentWeather")
+    end)
+    manager.refreshAutoEndInfinite()
+    if type(task.delay)=="function" then task.delay(.5,pulse) end
+    gui.Destroying:Connect(function()
+        stopped=true manager.infiniteEnding=false
+        for _,connection in ipairs(endConnections) do connection:Disconnect() end
+    end)
+end
+
+do
+    manager.autoRaid={enabled=false,hideUI=false,raid="Mahoraga",difficulty="Normal"}
+    local event=RS:FindFirstChild("RaidEvent")
+    local ok,data=pcall(function() return require(RS:FindFirstChild("RaidData")) end)
+    data=ok and type(data)=="table" and data or {Raids={}}
+    local party,finished,walking=nil,false,false
+    local jumpBoost=nil
+    local function restoreJump()
+        local saved=jumpBoost jumpBoost=nil
+        if saved and saved.humanoid.Parent then
+            pcall(function()
+                if math.abs(saved.humanoid[saved.property]-saved.boosted)<.001 then saved.humanoid[saved.property]=saved.original end
+            end)
+        end
+    end
+    local function boostJump(humanoid)
+        restoreJump()
+        local property=humanoid.UseJumpPower==false and "JumpHeight" or "JumpPower"
+        local original=humanoid[property]
+        if type(original)~="number" or original<=0 then return end
+        local boosted=original*1.2
+        jumpBoost={humanoid=humanoid,property=property,original=original,boosted=boosted}
+        humanoid[property]=boosted
+    end
+    local dashForce=nil
+    local lastDash,lastJump=-math.huge,-math.huge
+    local function stopDash()
+        if dashForce then dashForce:Destroy() dashForce=nil end
+    end
+    local raidStartedAt=nil
+    local history={} -- session-only, capped at five; never restore stale run cache
+    local cleared={}
+    local stopped=false
+    local generation,lastRequest=0,-math.huge
+    local visited=setmetatable({},{__mode="k"})
+    local function raidSpec()
+        for _,spec in ipairs(data.Raids or {}) do if spec.Id==manager.autoRaid.raid then return spec end end
+    end
+    panelLabel(raidPane,"AUTO RAID")
+    local row=panelRow(raidPane,44)
+    text(row,"Auto Start / Walk Raid",UDim2.fromOffset(10,0),UDim2.new(1,-130,1,0),13)
+    local toggle=button(row,"OFF",UDim2.new(1,-110,0,6),UDim2.fromOffset(100,32)) toggle.Name="AutoRaidToggle"
+    local hideRow=panelRow(raidPane,44)
+    text(hideRow,"Hide Raid UI",UDim2.fromOffset(10,0),UDim2.new(1,-130,1,0),13)
+    local hide=button(hideRow,"OFF",UDim2.new(1,-110,0,6),UDim2.fromOffset(100,32))
+    hide.Name="HideRaidUIToggle"
+    local watchedUI,uiLinks={},{}
+    local lastInput=-math.huge
+    uiLinks[1]=UIS.InputBegan:Connect(function(input)
+        local kind=input.UserInputType
+        if kind==Enum.UserInputType.MouseButton1 or kind==Enum.UserInputType.Touch
+            or kind==Enum.UserInputType.Keyboard or kind==Enum.UserInputType.Gamepad1 then lastInput=os.clock() end
+    end)
+    local function syncRaid(screen,record)
+        if not screen.Parent or record.guild then return end
+        if manager.autoRaid.hideUI then
+            if screen.Enabled then record.restore=true screen.Enabled=false end
+        elseif record.restore then
+            record.restore=false screen.Enabled=true
+        end
+    end
+    local function watchUI(screen)
+        if not screen:IsA("ScreenGui") or watchedUI[screen] then return end
+        local guild=screen.Name=="GuildScreen"
+        if not guild and screen.Name~="RaidGui" and screen.Name~="RaidBossGui" then return end
+        local record={guild=guild}
+        watchedUI[screen]=record
+        local function changed()
+            if stopped or not alive or not screen.Parent then return end
+            if guild then
+                if screen.Enabled and manager.autoRaid.enabled and player:GetAttribute("InRaid")==manager.autoRaid.raid
+                    and os.clock()-lastInput>1.5 and not UIS:GetFocusedTextBox() then
+                    screen.Enabled=false
+                end
+            else syncRaid(screen,record) end
+        end
+        record.link=screen:GetPropertyChangedSignal("Enabled"):Connect(changed)
+        record.removed=screen.Destroying:Connect(function()
+            record.link:Disconnect() watchedUI[screen]=nil
+        end)
+        if not guild then syncRaid(screen,record) end
+    end
+    uiLinks[2]=playerGui.ChildAdded:Connect(watchUI)
+    for _,screen in ipairs(playerGui:GetChildren()) do watchUI(screen) end
+    gui.Destroying:Connect(function()
+        for _,link in ipairs(uiLinks) do link:Disconnect() end
+        for screen,record in pairs(watchedUI) do
+            record.link:Disconnect() record.removed:Disconnect()
+            if record.restore and screen.Parent then screen.Enabled=true end
+        end
+    end)
+    hide.Activated:Connect(function()
+        manager.autoRaid.hideUI=not manager.autoRaid.hideUI
+        manager.refreshAutoRaid() remember()
+    end)
+    local raidRow=panelRow(raidPane,44)
+    text(raidRow,"Raid",UDim2.fromOffset(10,0),UDim2.new(1,-190,1,0),13)
+    local raidButton=button(raidRow,"Divine General",UDim2.new(1,-174,0,6),UDim2.fromOffset(164,32)) raidButton.Name="AutoRaidSelector" dropdownChevron(raidButton)
+    local diffRow=panelRow(raidPane,44)
+    text(diffRow,"Difficulty",UDim2.fromOffset(10,0),UDim2.new(1,-190,1,0),13)
+    local diffButton=button(diffRow,"Normal",UDim2.new(1,-174,0,6),UDim2.fromOffset(164,32)) diffButton.Name="AutoRaidDifficulty" dropdownChevron(diffButton)
+    local statusLabel=text(panelRow(raidPane,64),"Off. Dash + jump to NPCs, wait 1s, then move on.",UDim2.fromOffset(10,0),UDim2.new(1,-20,1,0),12) statusLabel.Name="AutoRaidStatus"
+    local runClock=text(panelRow(raidPane,40),"Run time: waiting for raid start",UDim2.fromOffset(10,0),UDim2.new(1,-20,1,0),12)
+    runClock.Name="RaidRunTime"
+    panelLabel(raidPane,"LAST 5 RAID RUNS")
+    local historyLabel=text(panelRow(raidPane,130),"No completed runs in this session.",UDim2.fromOffset(10,0),UDim2.new(1,-20,1,0),12)
+    historyLabel.Name="RaidRunHistory"
+    local function duration(seconds)
+        if not seconds then return "Start not tracked" end
+        seconds=math.max(0,math.floor(seconds))
+        return string.format("%02d:%02d",math.floor(seconds/60),seconds%60)
+    end
+    local function recordRun(packet)
+        table.insert(history,1,{seconds=raidStartedAt and os.clock()-raidStartedAt or nil,raid=type(packet)=="table" and packet.Raid or manager.autoRaid.raid,difficulty=type(packet)=="table" and packet.Difficulty or manager.autoRaid.difficulty,won=type(packet)=="table" and packet.Won==true})
+        while #history>5 do table.remove(history) end
+        local lines={}
+        for index,run in ipairs(history) do lines[#lines+1]=index..". "..tostring(run.raid).." / "..tostring(run.difficulty).." | "..duration(run.seconds).." | "..(run.won and "Clear" or "Ended") end
+        historyLabel.Text=table.concat(lines,"\n")
+        runClock.Text="Last run: "..duration(history[1].seconds)
+        raidStartedAt=nil
+    end
+    manager.refreshAutoRaid=function()
+        hide.Text=manager.autoRaid.hideUI and "ON" or "OFF"
+        hide:SetAttribute("ToggleState",manager.autoRaid.hideUI)
+        hide.BackgroundColor3=manager.autoRaid.hideUI and C.selected or C.field
+        for screen,record in pairs(watchedUI) do syncRaid(screen,record) end
+        local spec=raidSpec()
+        toggle.Text=manager.autoRaid.enabled and "ON" or "OFF" toggle:SetAttribute("ToggleState",manager.autoRaid.enabled)
+        toggle.BackgroundColor3=manager.autoRaid.enabled and C.selected or C.field
+        raidButton.Text=spec and spec.Name or manager.autoRaid.raid diffButton.Text=manager.autoRaid.difficulty
+    end
+    manager.exportAutoRaid=function() local o=manager.autoRaid return {enabled=o.enabled,hideUI=o.hideUI,raid=o.raid,difficulty=o.difficulty} end
+    manager.restoreAutoRaid=function(raw)
+        raw=type(raw)=="table" and raw or {}
+        manager.autoRaid.enabled=raw.enabled==true
+        manager.autoRaid.hideUI=raw.hideUI==true
+        for _,spec in ipairs(data.Raids or {}) do if spec.Id==raw.raid then manager.autoRaid.raid=raw.raid break end end
+        manager.autoRaid.difficulty="Normal"
+        local spec=raidSpec()
+        for _,diff in ipairs(spec and spec.Difficulties or {}) do if diff.Id==raw.difficulty then manager.autoRaid.difficulty=diff.Id break end end
+        manager.refreshAutoRaid()
+    end
+    local function stopMoving()
+        stopDash() restoreJump()
+        generation=generation+1
+        local char=player.Character local humanoid=char and char:FindFirstChildOfClass("Humanoid") local root=char and char:FindFirstChild("HumanoidRootPart")
+        if walking and humanoid and root then humanoid:MoveTo(root.Position) end
+    end
+    function manager.pauseRaidForGate(gate,char,manual)
+        local trip=manager.raidTrip
+        if trip then
+            if trip.gate~=gate or trip.inside or trip.returning then return false,"Returning to the previous raid." end
+            return true
+        end
+        local id=player:GetAttribute("InRaid")
+        if not id then return true end
+        if not manager.autoRaid.enabled then return false,"Manual raid active." end
+        if id~=manager.autoRaid.raid then return false,"Active raid differs from selection: "..tostring(id) end
+        if finished then
+            return false,"Raid result pending. Waiting for exit."
+        end
+        local spec=raidSpec()
+        local folder=spec and spec.Map and workspace:FindFirstChild(spec.Map.Folder or "")
+        manager.raidTrip={gate=gate,raid=id,retryDeadline=os.clock()+35,pivot=char:GetPivot(),run=folder and folder:FindFirstChild("Run"),manual=manual}
+        stopMoving()
+        statusLabel.Text="Raid movement paused for "..gate.Name.."."
+        return true
+    end
+    local function raidLocation(spec,root)
+        local folder=spec and spec.Map and workspace:FindFirstChild(spec.Map.Folder or "")
+        local run=folder and folder:FindFirstChild("Run")
+        local closest,dist=nil,math.huge
+        if run then
+            for _,npc in ipairs(run:GetChildren()) do
+                if npc:IsA("Model") then
+                    local part=npc:FindFirstChild("HumanoidRootPart") or npc.PrimaryPart
+                    if part then
+                        local d=(part.Position-root.Position).Magnitude
+                        if d<dist then closest=part dist=d end
+                    end
+                end
+            end
+        end
+        return run,closest,dist
+    end
+    local function resumeTrip(trip)
+        if not manager.autoRaid.enabled then manager.raidTrip=nil return end
+        if not trip.inside and not trip.doneTrying and manager.autoGateway and trip.gate.Parent==workspace:FindFirstChild("ActiveGateway") and trip.gate.Parent and os.clock()<(trip.retryDeadline or 0)
+            and (manager.gatewayChoice=="Any" or manager.gatewayChoice==trip.gate.Name) then
+            statusLabel.Text="Raid paused. Waiting for gateway retry." return
+        end
+        local now=os.clock()
+        if now<(trip.waitUntil or 0) then return end
+        if trip.invalid or finished or manager.autoRaid.raid~=trip.raid or (party and party.Raid and party.Raid~=trip.raid)
+            or (party and party.State=="lobby") then
+            manager.autoRaid.enabled=false manager.raidTrip=nil
+            manager.refreshAutoRaid() remember()
+            statusLabel.Text="Previous raid ended. Auto Raid stopped without starting another run."
+            return
+        end
+        local char=player.Character
+        local hum=char and char:FindFirstChildOfClass("Humanoid")
+        local root=char and char:FindFirstChild("HumanoidRootPart")
+        if not root or not hum or hum.Health<=0 then statusLabel.Text="Waiting for character to return." return end
+        local id=player:GetAttribute("InRaid")
+        local run,anchor,distance=raidLocation(raidSpec(),root)
+        if trip.closed and not id and (not run or run~=trip.run) then
+            trip.closedSince=trip.closedSince or now
+            if now-trip.closedSince>8 then trip.invalid=true end
+            statusLabel.Text="Checking previous raid after gate exit." return
+        end
+        if (id and id~=trip.raid) or (not id and not (run and run==trip.run)) then
+            statusLabel.Text="Waiting for "..trip.raid.." to sync. New runs blocked." return
+        end
+        if id==trip.raid and (distance<250 or (trip.pivot and (root.Position-trip.pivot.Position).Magnitude<18)) then
+            manager.raidTrip=nil lastRequest=now
+            manager.refreshGateway()
+            statusLabel.Text="Back in "..trip.raid..". Resuming route." return
+        end
+        local dest=trip.pivot
+        if anchor and (not dest or (trip.tries or 0)>=2) then dest=CFrame.new(anchor.Position+Vector3.new(0,3,5)) end
+        if not dest then statusLabel.Text="Waiting for the previous raid map to load." return end
+        trip.returning=true trip.tries=(trip.tries or 0)+1 trip.waitUntil=now+math.min(10,trip.tries*1.5)
+        char:PivotTo(dest)
+        root.AssemblyLinearVelocity=Vector3.zero
+        hum:MoveTo(root.Position)
+        statusLabel.Text="Returning to the previous "..trip.raid.." run."
+    end
+    toggle.Activated:Connect(function()
+        manager.autoRaid.enabled=not manager.autoRaid.enabled
+        if not manager.autoRaid.enabled then manager.raidTrip=nil stopMoving() end
+        manager.refreshAutoRaid() remember()
+    end)
+    raidButton.Activated:Connect(function()
+        local choices={} for _,spec in ipairs(data.Raids or {}) do choices[#choices+1]={Id=spec.Id,Label=spec.Name} end
+        manager.openChoice("Raid",choices,manager.autoRaid.raid,function(value)
+            if manager.raidTrip or player:GetAttribute("InRaid") then statusLabel.Text="Leave your current raid before changing raid." return end
+            manager.autoRaid.raid=value manager.autoRaid.difficulty="Normal" party=nil finished=false stopMoving() manager.refreshAutoRaid() remember()
+        end,raidButton,"AutoRaidOption_")
+    end)
+    diffButton.Activated:Connect(function()
+        local choices={} local spec=raidSpec()
+        for _,diff in ipairs(spec and spec.Difficulties or {}) do choices[#choices+1]={Id=diff.Id,Label=diff.Name or diff.Id} end
+        manager.openChoice("Raid difficulty",choices,manager.autoRaid.difficulty,function(value)
+            if player:GetAttribute("InRaid") then statusLabel.Text="Difficulty will apply to the next raid." end
+            manager.autoRaid.difficulty=value manager.refreshAutoRaid() remember()
+        end,diffButton,"AutoRaidDifficultyOption_")
+    end)
+    local connection
+    if event and event:IsA("RemoteEvent") then
+        connection=event.OnClientEvent:Connect(function(kind,packet)
+            if not alive then return end
+            if kind=="party" or kind=="started" then
+                party=packet
+                if type(party)=="table" and (party.State=="boss" or party.State=="cinematic") then stopMoving() end
+                if type(party)=="table" and party.State=="lobby" then finished=false end
+                if kind=="started" and manager.raidTrip then manager.raidTrip.invalid=true end
+                if kind=="started" then raidStartedAt=os.clock() finished=false cleared={} visited=setmetatable({},{__mode="k"}) generation=generation+1 end
+            elseif kind=="stageCleared" and type(packet)=="table" then cleared[packet.Marker or ""]=true
+            -- raidView is emitted every combat tick, including ordinary raid NPCs.
+            -- Only authoritative party boss/cinematic states should stop the route.
+            elseif kind=="result" then if manager.raidTrip then manager.raidTrip.invalid=true end if not finished then recordRun(packet) end finished=true stopMoving() lastRequest=os.clock()
+            elseif kind=="closed" then
+                if manager.raidTrip then manager.raidTrip.closed=true end
+                party=nil finished=false raidStartedAt=nil stopMoving()
+            elseif kind=="toast" and manager.autoRaid.enabled then statusLabel.Text=tostring(packet) end
+        end)
+    end
+    local function valid(token,char)
+        return not stopped and alive and manager.autoRaid.enabled and not manager.raidTrip and not manager.enteringGate and generation==token and player.Character==char and not finished and player:GetAttribute("InRaid")==manager.autoRaid.raid
+    end
+    local function targets(spec,root)
+        local folder=workspace:FindFirstChild(spec.Map and spec.Map.Folder or "")
+        local run=folder and folder:FindFirstChild("Run")
+        if not run then return {} end
+        local list={}
+        local ranks={} for index,stage in ipairs(spec.Stages or {}) do ranks[stage.Marker]={rank=index,range=stage.Range or 30} end
+        for _,obj in ipairs(run:GetChildren()) do
+            if obj:IsA("Model") then
+                local stage=ranks[obj:GetAttribute("Stage")]
+                local targetRoot=obj:FindFirstChild("HumanoidRootPart") or obj.PrimaryPart
+                local humanoid=obj:FindFirstChildOfClass("Humanoid")
+                local isBoss=spec.Map and obj.Name==spec.Map.BossModel or obj.Name:lower():find("boss",1,true)
+                if targetRoot and not cleared[obj:GetAttribute("Stage") or ""] and (stage or isBoss) and (not humanoid or humanoid.Health>0) and not visited[obj] then
+                    list[#list+1]={model=obj,part=targetRoot,rank=stage and stage.rank or 100,range=stage and stage.range or 35,distance=(targetRoot.Position-root.Position).Magnitude}
+                end
+            end
+        end
+        table.sort(list,function(a,b) return a.rank==b.rank and a.distance<b.distance or a.rank<b.rank end)
+        return list
+    end
+    local function walk(target)
+        local char=player.Character local humanoid=char and char:FindFirstChildOfClass("Humanoid") local root=char and char:FindFirstChild("HumanoidRootPart")
+        if not humanoid or not root or humanoid.Health<=0 then return end
+        local token=generation walking=true
+        task.spawn(function()
+            local ok,err=pcall(function()
+                boostJump(humanoid)
+                local function active()
+                    return valid(token,char) and humanoid.Health>0 and root.Parent and target.model.Parent and target.part.Parent and not cleared[target.model:GetAttribute("Stage") or ""]
+                end
+                local function flatDistance(a,b)
+                    local d=a-b return Vector3.new(d.X,0,d.Z).Magnitude
+                end
+                local arrivalRange=math.max(4,target.range-3)
+                local function reached()
+                    return (root.Position-target.part.Position).Magnitude<=arrivalRange
+                end
+                local function nearWaypoint(position)
+                    return flatDistance(root.Position,position)<4 and math.abs(root.Position.Y-position.Y)<8
+                end
+                local params
+                if RaycastParams then
+                    params=RaycastParams.new() params.FilterType=Enum.RaycastFilterType.Exclude
+                    params.FilterDescendantsInstances={char,target.model} params.RespectCanCollide=true
+                end
+                local function jumpNow()
+                    local now=os.clock()
+                    if humanoid.FloorMaterial~=Enum.Material.Air and now-lastJump>=1.1 then
+                        humanoid.Jump=true
+                        humanoid:ChangeState(Enum.HumanoidStateType.Jumping)
+                        lastJump=now
+                        return true
+                    end
+                    return false
+                end
+                local function hopTarget(position)
+                    if not params then return nil end
+                    local delta=position-root.Position
+                    local flat=Vector3.new(delta.X,0,delta.Z)
+                    if flat.Magnitude<8 then return nil end
+                    local direction=flat.Unit
+                    local distance=math.min(12,flat.Magnitude)
+                    local feet=(humanoid.HipHeight or 2)+(root.Size and root.Size.Y/2 or 1)
+                    local low=workspace:Raycast(root.Position-Vector3.new(0,feet-.5,0),direction*7,params)
+                    local landing=workspace:Raycast(root.Position+direction*distance+Vector3.new(0,5,0),Vector3.new(0,-26,0),params)
+                    if not landing or landing.Normal.Y<.55 then return nil end
+                    local goal=landing.Position+Vector3.new(0,feet,0)
+                    local drop=root.Position.Y-goal.Y
+                    if drop>16 or drop< -3 or (not low and drop<3) then return nil end
+                    local side=Vector3.new(-direction.Z,0,direction.X)*2
+                    for _,offset in ipairs({Vector3.new(0,0,0),side,side*-1}) do
+                        if workspace:Raycast(root.Position+offset+Vector3.new(0,3,0),direction*(distance+2),params) then return nil end
+                    end
+                    return goal
+                end
+                local function clearRoute(position)
+                    if not params then return false end
+                    local delta=position-root.Position
+                    local flat=Vector3.new(delta.X,0,delta.Z)
+                    if flat.Magnitude<1 or math.abs(delta.Y)>6 then return false end
+                    local side=Vector3.new(-flat.Unit.Z,0,flat.Unit.X)*2
+                    for _,offset in ipairs({Vector3.new(0,0,0),side,side*-1}) do
+                        if workspace:Raycast(root.Position+offset,flat,params) then return false end
+                    end
+                    -- Do not steer/dash across a hole merely because the air is clear.
+                    for step=1,math.ceil(flat.Magnitude/6) do
+                        local distance=math.min(flat.Magnitude,step*6)
+                        if not workspace:Raycast(root.Position+flat.Unit*distance+Vector3.new(0,3,0),Vector3.new(0,-12,0),params) then return false end
+                    end
+                    return true
+                end
+                local began=os.clock()
+                local failures=0
+                while active() and not reached() and os.clock()-began<120 do
+                    local destination=target.part.Position
+                    local delta=destination-root.Position
+                    -- Bounded legs keep large maps within the pathfinder's useful range.
+                    local goal=delta.Magnitude>160 and root.Position+delta.Unit*160 or destination
+                    local points
+                    statusLabel.Text="Moving to "..target.model.Name.." | "..math.floor(delta.Magnitude).." studs"
+                    local hop=hopTarget(goal)
+                    if hop then
+                        points={{Position=hop,Action=Enum.PathWaypointAction.Jump}}
+                    elseif clearRoute(goal) then
+                        points={{Position=goal}}
+                    else
+                        local path=game:GetService("PathfindingService"):CreatePath({AgentRadius=2,AgentHeight=5,AgentCanJump=true,WaypointSpacing=12})
+                        local computed=false local pathOK=false
+                        task.spawn(function() pathOK=pcall(function() path:ComputeAsync(root.Position,goal) end) computed=true end)
+                        local deadline=os.clock()+2
+                        while not computed and active() and os.clock()<deadline do task.wait(.05) end
+                        if not active() then return end
+                        if computed and pathOK and path.Status==Enum.PathStatus.Success then points=path:GetWaypoints() end
+                        if not points or #points==0 then
+                            -- Try a shorter, verified open leg when a distant endpoint has no navmesh.
+                            local flat=Vector3.new(delta.X,0,delta.Z)
+                            local short=flat.Magnitude>1 and root.Position+flat.Unit*math.min(32,flat.Magnitude) or goal
+                            if clearRoute(short) then points={{Position=short}} else points={} end
+                        end
+                    end
+                    local legStart=root.Position
+                    for _,waypoint in ipairs(points) do
+                        if not active() or reached() then break end
+                        -- Path waypoint 1 is usually under the feet, not at root height.
+                        if not nearWaypoint(waypoint.Position) then
+                            local waypointStart=root.Position
+                            local segment=waypoint.Position-waypointStart
+                            local segmentFlat=Vector3.new(segment.X,0,segment.Z)
+                            local waypointJumped=false
+                            if waypoint.Action==Enum.PathWaypointAction.Jump then waypointJumped=jumpNow() end
+                            local function passedWaypoint()
+                                local remaining=flatDistance(root.Position,waypoint.Position)
+                                if remaining<4 then return true end
+                                if segmentFlat.Magnitude<1 then return false end
+                                local direction=segmentFlat.Unit
+                                local offset=root.Position-waypointStart
+                                local along=offset.X*direction.X+offset.Z*direction.Z
+                                local across=math.abs(offset.X*direction.Z-offset.Z*direction.X)
+                                return along>=segmentFlat.Magnitude-2 and across<6
+                            end
+                            local previousPosition=root.Position
+                            local bestRemaining=flatDistance(root.Position,waypoint.Position)
+                            local lastProgress=os.clock()
+                            local deadline=os.clock()+8
+                            local lastMove=-math.huge
+                            repeat
+                                if not active() or reached() then break end
+                                local now=os.clock()
+                                -- Do not steer back toward a landing point already crossed in the air.
+                                if passedWaypoint() then
+                                    stopDash()
+                                    humanoid:MoveTo(root.Position)
+                                    break
+                                end
+                                if now-lastMove>=.25 then humanoid:MoveTo(waypoint.Position) lastMove=now end
+                                local remaining=flatDistance(root.Position,waypoint.Position)
+                                if remaining<bestRemaining-1 then bestRemaining=remaining lastProgress=now end
+                                if nearWaypoint(waypoint.Position) then break end
+                                local travel=flatDistance(root.Position,waypoint.Position)
+                                local levelTravel=math.abs(root.Position.Y-waypoint.Position.Y)<4 and travel>12
+                                if not waypointJumped and (hopTarget(waypoint.Position) or now-lastProgress>.65 or (levelTravel and now-lastJump>=1.4)) then
+                                    waypointJumped=jumpNow() or waypointJumped
+                                end
+                                if now-lastProgress>1.5 or now>deadline then break end
+                        local delta=waypoint.Position-root.Position
+                        local flat=Vector3.new(delta.X,0,delta.Z)
+                        -- Match the game's dash speed; shorten bursts near turns/NPCs.
+                        if params and flat.Magnitude>7 and delta.Y<5 and delta.Y> -18 and now-lastDash>=1.1 and not dashForce then
+                            local params=RaycastParams.new()
+                            params.FilterType=Enum.RaycastFilterType.Exclude
+                            params.FilterDescendantsInstances={char}
+                            params.RespectCanCollide=true
+                            local direction=flat.Unit
+                            local distance=math.min(25,flat.Magnitude-6,math.max(0,(root.Position-destination).Magnitude-arrivalRange))
+                            local side=Vector3.new(-direction.Z,0,direction.X)*2
+                            local clear=distance>3
+                            for _,offset in ipairs({Vector3.new(0,0,0),side,side*-1}) do
+                                if workspace:Raycast(root.Position+offset,direction*(distance+4),params) then clear=false break end
+                            end
+                            -- Airborne dash needs foot clearance and a nearby landing, not a flat navmesh.
+                            local feet=(humanoid.HipHeight or 2)+(root.Size and root.Size.Y/2 or 1)
+                            if humanoid.FloorMaterial==Enum.Material.Air and workspace:Raycast(root.Position-Vector3.new(0,feet-.5,0),direction*(distance+2),params) then clear=false end
+                            local landing=workspace:Raycast(root.Position+direction*(distance+2)+Vector3.new(0,3,0),Vector3.new(0,-24,0),params)
+                            if clear and landing and landing.Normal.Y>=.55 then
+                                lastDash=now
+                                local force=Instance.new("BodyVelocity")
+                                force.Name="RaidDash"
+                                force.Velocity=direction*100
+                                force.MaxForce=Vector3.new(100000,0,100000)
+                                force.P=100000
+                                force.Parent=root dashForce=force
+                                task.delay(distance/100,function()
+                                    force:Destroy()
+                                    if dashForce==force then dashForce=nil end
+                                end)
+                            end
+                        end
+
+                                task.wait(.05)
+                            until nearWaypoint(waypoint.Position)
+                            stopDash()
+                            if passedWaypoint() and humanoid.FloorMaterial==Enum.Material.Air then
+                                humanoid:MoveTo(root.Position)
+                                local landingDeadline=os.clock()+2.5
+                                while active() and humanoid.FloorMaterial==Enum.Material.Air and os.clock()<landingDeadline do task.wait(.05) end
+                            end
+                            if os.clock()-lastProgress>1.5 or os.clock()>deadline then break end
+                        end
+                    end
+                    if flatDistance(root.Position,legStart)<2 then
+                        failures=failures+1
+                        statusLabel.Text="Replanning route to "..target.model.Name.." ("..failures..")"
+                        task.wait(.3)
+                        if failures>=3 then break end
+                    else failures=0 end
+                end
+                stopDash()
+                if active() and reached() then
+                    visited[target.model]=true
+                    humanoid:MoveTo(root.Position)
+                    local prompt=target.model:FindFirstChildWhichIsA("ProximityPrompt",true)
+                    if prompt and prompt.Enabled and type(fireproximityprompt)=="function"
+                        and not (prompt.Name.." "..prompt.ActionText.." "..prompt.ObjectText):lower():find("guild",1,true)
+                        and (root.Position-target.part.Position).Magnitude<=(prompt.MaxActivationDistance or 10) then fireproximityprompt(prompt) end
+                    statusLabel.Text="Reached "..target.model.Name..". Next NPC in 1s."
+                    task.wait(1)
+                elseif active() then
+                    humanoid:MoveTo(root.Position)
+                    statusLabel.Text="Route unavailable. Retrying "..target.model.Name.."."
+                    task.wait(.5)
+                end
+            end)
+            stopDash() restoreJump()
+            walking=false
+            if not ok then statusLabel.Text="Raid movement error: "..tostring(err) end
+        end)
+    end
+    local function pulse()
+        if stopped or not alive then return end
+        local gateId=player:GetAttribute("InGateway")
+        local raidId=player:GetAttribute("InRaid")
+        local now=os.clock()
+        if gateId~=manager.lastGateId then
+            manager.lastGateId=gateId manager.expiredGate=nil
+            local trip=manager.raidTrip
+            if trip and gateId then
+                if trip.gate and trip.gate.Name~=gateId then manager.markGateDone(trip.gate) trip.gate=nil end
+                trip.exited=false trip.returning=false trip.tries=0 trip.missingSince=nil trip.seenGate=false
+            end
+        end
+        if gateId and manager.expiredGate~=gateId then
+            local folder=workspace:FindFirstChild("ActiveGateway")
+            local gate=folder and folder:FindFirstChild(tostring(gateId))
+            local trip=manager.raidTrip
+            if not trip and raidId and manager.autoRaid.enabled and raidId==manager.autoRaid.raid then
+                stopMoving()
+                local root=player.Character and player.Character:FindFirstChild("HumanoidRootPart")
+                trip={raid=raidId,gate=gate,run=root and raidLocation(raidSpec(),root),inside=true}
+                manager.raidTrip=trip
+            end
+            if trip then
+                trip.inside=true trip.gate=gate or trip.gate
+                if gate then trip.seenGate=true trip.missingSince=nil
+                else trip.missingSince=trip.missingSince or now end
+                if trip.missingSince and now-trip.missingSince>=(trip.seenGate and 5 or 15) then manager.expiredGate=gateId end
+            end
+            if manager.expiredGate~=gateId then
+                local message="Inside "..tostring(gateId).."."
+                if manager.ui.gatewayStatus.Text~=message then manager.ui.gatewayStatus.Text=message end
+                statusLabel.Text=message.." Raid movement paused."
+                task.delay(.25,pulse) return
+            end
+        end
+        if manager.enteringGate then statusLabel.Text="Entering gateway." task.delay(.25,pulse) return end
+        if not manager.autoRaid.enabled then statusLabel.Text="Auto Raid off." task.delay(.25,pulse) return end
+        local trip=manager.raidTrip
+        if trip and trip.inside and not trip.exited then
+            trip.exited=true trip.waitUntil=now+1
+            manager.markGateDone(trip.gate)
+        end
+        if manager.raidTrip then
+            local ok,err=pcall(resumeTrip,manager.raidTrip)
+            if not ok then statusLabel.Text="Raid return pending: "..tostring(err) end
+            task.delay(.25,pulse) return
+        end
+        if raidStartedAt then runClock.Text="Run time: "..duration(os.clock()-raidStartedAt) end
+        if manager.autoRaid.enabled and not walking then
+            local spec=raidSpec() local now=os.clock()
+            if not spec or not event then statusLabel.Text="Raid data/remotes unavailable."
+            elseif finished then
+                if now-lastRequest>4 then event:FireServer("return") lastRequest=now end
+            elseif player:GetAttribute("InRaid") then
+                if cleared.Stage3 and manager.autoRaid.raid=="Mahoraga" or party and (party.State=="boss" or party.State=="cinematic") then statusLabel.Text="Holding position after Megumi / raid boss. Waiting for result."
+                elseif player:GetAttribute("InRaid")~=manager.autoRaid.raid then statusLabel.Text="Waiting until you leave the other raid."
+                else
+                    local char=player.Character local root=char and char:FindFirstChild("HumanoidRootPart")
+                    local list=root and targets(spec,root) or {}
+                    if list[1] then walk(list[1])
+                    elseif now-lastRequest>8 then visited=setmetatable({},{__mode="k"}) lastRequest=now statusLabel.Text="Route visited. Checking for next stage / retry."
+                    else statusLabel.Text="Waiting for raid NPCs / next stage." end
+                end
+            elseif now-lastRequest>=3 then
+                if not party then event:FireServer("create",manager.autoRaid.raid) statusLabel.Text="Creating raid lobby."
+                elseif party.Leader~=player.UserId then statusLabel.Text="Waiting for your party leader."
+                elseif party.Raid~=manager.autoRaid.raid then statusLabel.Text="Current party belongs to another raid. Leave it before switching."
+                elseif party.State=="lobby" then
+                    if party.Difficulty~=manager.autoRaid.difficulty then event:FireServer("difficulty",manager.autoRaid.difficulty) statusLabel.Text="Setting raid difficulty."
+                    else event:FireServer("start") statusLabel.Text="Starting "..spec.Name.." / "..manager.autoRaid.difficulty end
+                end
+                lastRequest=now
+            end
+        end
+        task.delay(.25,pulse)
+    end
+    manager.refreshAutoRaid()
+    if type(task.delay)=="function" then task.delay(.25,pulse) end
+    gui.Destroying:Connect(function() stopped=true stopMoving() if connection then connection:Disconnect() end end)
+end
+
+do
+    local pane=manager.ui.guildPane
+    local ok,data=pcall(function() return require(RS:FindFirstChild("GuildExpeditionData")) end)
+    data=ok and type(data)=="table" and type(data.TIERS)=="table" and data or {TIERS={}}
+    local options={enabled=false,tiers={},weather={}}
+    local stopped=false
+    local snapshot,receivedAt,lastPoll=nil,0,-math.huge
+    local planned=nil
+    local revision=0
+    local weatherName=player:GetAttribute("CurrentWeather")
+    local connections={}
+    panelLabel(pane,"GUILD EXPEDITIONS")
+    local row=panelRow(pane,44)
+    text(row,"Auto Claim / Restart",UDim2.fromOffset(10,0),UDim2.new(1,-130,1,0),13)
+    local toggle=button(row,"OFF",UDim2.new(1,-110,0,6),UDim2.fromOffset(100,32)) toggle.Name="AutoExpeditionToggle"
+    local function dropdown(label,name)
+        local r=panelRow(pane,44)
+        text(r,label,UDim2.fromOffset(10,0),UDim2.new(1,-195,1,0),13)
+        local b=button(r,"None",UDim2.new(1,-180,0,6),UDim2.fromOffset(170,32)) b.Name=name dropdownChevron(b) return b
+    end
+    local tiersButton=dropdown("Expeditions (choose 2)","ExpeditionSelector")
+    local weatherButton=dropdown("Claim only in weather","ExpeditionWeatherSelector")
+    local statusLabel=text(panelRow(pane,78),"Off. Choose 2 expeditions and allowed weather.",UDim2.fromOffset(10,0),UDim2.new(1,-20,1,0),12) statusLabel.Name="ExpeditionStatus"
+    local runLabel=text(panelRow(pane,88),"Run status: waiting",UDim2.fromOffset(10,0),UDim2.new(1,-20,1,0),12) runLabel.Name="ExpeditionRuns"
+    panelLabel(pane,"Waits for all current runs. Uses the lowest eligible free card. Closed runs are retried.")
+    local function copy(values) local out={} for k,v in pairs(values) do if v then out[k]=true end end return out end
+    local function count(values) local n=0 for _,v in pairs(values) do if v then n=n+1 end end return n end
+    local function weatherChoices()
+        local choices={{Id="Clear",Label="Clear"}}
+        for _,name in ipairs(manager.weatherCatalog or {}) do choices[#choices+1]={Id=name,Label=name} end
+        return choices
+    end
+    local function refresh()
+        toggle.Text=options.enabled and "ON" or "OFF" toggle:SetAttribute("ToggleState",options.enabled)
+        toggle.BackgroundColor3=options.enabled and C.selected or C.field
+        tiersButton.Text=count(options.tiers).." selected" weatherButton.Text=count(options.weather).." selected"
+    end
+    manager.exportExpedition=function() return {enabled=options.enabled,tiers=copy(options.tiers),weather=copy(options.weather)} end
+    manager.restoreExpedition=function(raw)
+        raw=type(raw)=="table" and raw or {}
+        options={enabled=raw.enabled==true,tiers={},weather={}}
+        for index in ipairs(data.TIERS) do if type(raw.tiers)=="table" and raw.tiers[tostring(index)]==true then options.tiers[tostring(index)]=true end end
+        for _,choice in ipairs(weatherChoices()) do if type(raw.weather)=="table" and raw.weather[choice.Id]==true then options.weather[choice.Id]=true end end
+        planned=nil snapshot=nil revision=revision+1 refresh()
+    end
+    toggle.Activated:Connect(function() options.enabled=not options.enabled revision=revision+1 planned=nil snapshot=nil refresh() remember() end)
+    tiersButton.Activated:Connect(function()
+        local choices={} for index,tier in ipairs(data.TIERS) do choices[#choices+1]={Id=tostring(index),Label=tier.Numeral.." - "..tier.Name} end
+        manager.openChoice("Choose 2 expeditions",choices,function() return options.tiers end,function(values)
+            if #values>2 then statusLabel.Text="Choose at most 2 expeditions." return end
+            options.tiers={} for _,id in ipairs(values) do options.tiers[id]=true end
+            revision=revision+1 planned=nil refresh() remember()
+        end,tiersButton,"ExpeditionOption_",true)
+    end)
+    weatherButton.Activated:Connect(function()
+        manager.openChoice("Allowed claim weather",weatherChoices(),function() return options.weather end,function(values)
+            options.weather={} for _,name in ipairs(values) do options.weather[name]=true end
+            revision=revision+1 planned=nil refresh() remember()
+        end,weatherButton,"ExpeditionWeatherOption_",true)
+    end)
+    local weatherRemote=RS:FindFirstChild("WeatherSync")
+    if weatherRemote then connections[#connections+1]=weatherRemote.OnClientEvent:Connect(function(packet)
+        if type(packet)=="table" then weatherName=packet.Active and packet.Name or "Clear" end
+    end) end
+    connections[#connections+1]=player:GetAttributeChangedSignal("CurrentWeather"):Connect(function() weatherName=player:GetAttribute("CurrentWeather") end)
+    local function request(action,...)
+        local folder=RS:FindFirstChild("GuildExpeditionRemotes") local remote=folder and folder:FindFirstChild("Request")
+        if not remote or not remote:IsA("RemoteFunction") then return false,"Guild Expedition remote unavailable." end
+        local token=revision
+        local success,result=pcall(remote.InvokeServer,remote,action,...)
+        if stopped or not alive or not options.enabled or token~=revision then return false,"Cancelled" end
+        if not success or type(result)~="table" then return false,"Request failed. Retrying." end
+        if result.ok~=true then return false,tostring(result.err or "Server rejected request.") end
+        return true,result.data
+    end
+    local function step()
+        if not options.enabled then statusLabel.Text="Off." return end
+        if count(options.tiers)~=2 then statusLabel.Text="Choose exactly 2 expeditions." return end
+        if count(options.weather)==0 then statusLabel.Text="Choose allowed weather before enabling claims." return end
+        if not snapshot or os.clock()-lastPoll>=6 then
+            local success,state=request("State") lastPoll=os.clock()
+            if success and type(state)=="table" and type(state.Now)=="number" and type(state.Mine)=="table" then snapshot=state receivedAt=os.clock()
+            else snapshot=nil statusLabel.Text=tostring(state) end
+            return
+        end
+        if not snapshot.InGuild then statusLabel.Text="Join a guild first." return end
+        local now=snapshot.Now+(os.clock()-receivedAt)
+        local ready,active,mine,lines=0,0,{},{}
+        for _,run in ipairs(snapshot.Mine) do
+            mine[run.Tier]=true
+            if type(run.EndsAt)~="number" then snapshot=nil return end
+            local remaining=math.max(0,math.ceil(run.EndsAt-now))
+            if remaining==0 then ready=ready+1 else active=active+1 end
+            local tier=data.TIERS[run.Tier]
+            lines[#lines+1]=(tier and tier.Name or tostring(run.Tier))..": "..(remaining==0 and "Ready" or string.format("%02d:%02d:%02d",math.floor(remaining/3600),math.floor(remaining/60)%60,remaining%60))
+        end
+        runLabel.Text=#lines>0 and table.concat(lines,"\n") or "No active expeditions."
+        if ready>0 then
+            planned=nil
+            if active>0 or ready<2 then statusLabel.Text="Waiting for both runs to finish. No individual claims." return end
+            if not weatherName or not options.weather[weatherName] then statusLabel.Text="Ready. Waiting for allowed weather (now: "..tostring(weatherName or "Unknown")..")." return end
+            local success,message=request("Claim","all")
+            snapshot=nil
+            statusLabel.Text=success and "Claim sent. Confirming before restart." or tostring(message)
+            return
+        end
+        if active>=math.min(2,data.MAX_ACTIVE or 2) then planned=nil statusLabel.Text="Both expeditions running." return end
+        local waiting="Waiting for selected expeditions to open."
+        for index in ipairs(data.TIERS) do
+            if options.tiers[tostring(index)] and not mine[index] then
+                local tier=snapshot.Tiers and snapshot.Tiers[index]
+                local run=tier and tier.Run
+                local closed=run and type(run.EndsAt)=="number" and run.EndsAt>now and run.EndsAt-now<(data.JOIN_CUTOFF or 14400)
+                if not closed and tier and tier.Fit and (tonumber(tier.Fit.Count) or 0)>0 then
+                    if planned and planned.tier==index then
+                        local card=planned.card planned=nil
+                        local success,message=request("Join",index,card.BaseName,card.BorderLevel,card.IsShiny==true)
+                        snapshot=nil statusLabel.Text=success and "Run sent. Confirming server state." or tostring(message)
+                    else
+                        local success,cards=request("Cards",index)
+                        if success and type(cards)=="table" then
+                            local best
+                            for _,card in ipairs(cards) do
+                                if type(card.BaseName)=="string" and type(card.BorderLevel)=="number" and type(card.FinalN)=="number" and (tonumber(card.Free) or 1)>0 and (not best or card.FinalN<best.FinalN) then best=card end
+                            end
+                            planned=best and {tier=index,card=best} or nil
+                            statusLabel.Text=best and "Preparing "..data.TIERS[index].Name.." with "..best.BaseName or "No free eligible card."
+                        else statusLabel.Text=tostring(cards) end
+                    end
+                    return
+                elseif not closed then waiting="No eligible free card for "..data.TIERS[index].Name.."." end
+            end
+        end
+        planned=nil statusLabel.Text=waiting
+    end
+    local function pulse()
+        if stopped or not alive then return end
+        local success,err=pcall(step)
+        if not success then snapshot=nil planned=nil statusLabel.Text="Expedition error: "..tostring(err) end
+        if not stopped and alive then task.delay(2,pulse) end
+    end
+    refresh() if type(task.delay)=="function" then task.delay(2,pulse) end
+    gui.Destroying:Connect(function() stopped=true revision=revision+1 for _,c in ipairs(connections) do c:Disconnect() end end)
+end
+
+
+for _,control in ipairs({manager.ui.BossMapSelector,manager.ui.bossTargets,manager.ui.themeSelector,manager.ui.scaleSelector,manager.ui.loadoutSelector,manager.ui.profileSelector,manager.ui.eggSelector,title}) do dropdownChevron(control) end
+for _,row in pairs(manager.ui.bossRows) do dropdownChevron(row.choose) end
+dropdownChevron(manager.ui.gatewaySelector)
+dropdownChevron(manager.ui.weatherSelector)
+do
+    panelLabel(weatherPane,"RARE CARDS • ROLLS & TOWER")
+    local row=panelRow(weatherPane,44)
+    text(row,"Discord alerts (shared webhook)",UDim2.fromOffset(10,0),UDim2.new(1,-130,1,0),13)
+    local toggle=button(row,"OFF",UDim2.new(1,-110,0,6),UDim2.fromOffset(100,32))
+    local limit=panelRow(weatherPane,44)
+    text(limit,"Minimum rarity 1 / N (K, M, B, T)",UDim2.fromOffset(10,0),UDim2.new(1,-170,1,0),13)
+    local box=field(limit,"RareCardThreshold","100M",UDim2.new(1,-154,0,6),UDim2.fromOffset(144,32))
+    local stats=text(panelRow(weatherPane,76),"",UDim2.fromOffset(10,0),UDim2.new(1,-20,1,0),13)
+    local last=text(panelRow(weatherPane,54),"No rare cards this session.",UDim2.fromOffset(10,0),UDim2.new(1,-20,1,0),12)
+    local status=text(panelRow(weatherPane,42),"",UDim2.fromOffset(10,0),UDim2.new(1,-20,1,0),12)
+    local enabled,threshold=false,100000000
+    local rolls,hits,towerHits,started=0,0,0,nil
+    local links,queue={},{}
+    local sending=false
+    local recent={}
+    local function key(c)
+        return tostring(c.BaseName or c.Name).."|"..tostring(c.BorderLevel or 1).."|"..tostring(c.IsShiny==true).."|"..tostring(tonumber(c.FinalN))
+    end
+    local ok,styles=pcall(function() return require(RS:FindFirstChild("BorderStyles")) end)
+    local names=ok and type(styles)=="table" and styles.Names or {}
+    local function formatN(n) return string.format("%.0f",n) end
+    local function refresh()
+        toggle.Text=enabled and "ON" or "OFF"
+        toggle:SetAttribute("ToggleState",enabled)
+        toggle.BackgroundColor3=enabled and C.selected or C.field
+        box.Text=formatN(threshold)
+        status.Text=enabled and (manager.gatewayWebhook=="" and "Enter a webhook URL above." or "Alerts enabled.") or "Discord alerts off."
+    end
+    function manager.exportRare()
+        return {enabled=enabled,threshold=threshold}
+    end
+    function manager.restoreRare(raw)
+        raw=type(raw)=="table" and raw or {}
+        enabled=raw.enabled==true
+        local n=tonumber(raw.threshold) or 100000000
+        if n<1 or n>1e18 or n~=n then n=100000000 end
+        if threshold~=math.floor(n) then
+            threshold=math.floor(n)
+            rolls,hits,towerHits,started=0,0,0,nil
+            last.Text="Waiting for a card at this threshold."
+        end
+        table.clear(queue)
+        refresh()
+    end
+    toggle.Activated:Connect(function()
+        enabled=not enabled
+        if not enabled then table.clear(queue) end
+        refresh() remember()
+    end)
+    box.FocusLost:Connect(function()
+        local digits,suffix=box.Text:upper():gsub("[,%s]",""):match("^([%d%.]+)([KMBT]?)$")
+        local n=tonumber(digits)
+        if n then n=n*(({K=1e3,M=1e6,B=1e9,T=1e12})[suffix] or 1) end
+        if not n or n<1 or n>1e18 then refresh() status.Text="Invalid threshold. Try 100M." return end
+        manager.restoreRare({enabled=enabled,threshold=n}) remember()
+    end)
+    local function send(line)
+        if not enabled then return end
+        local url=manager.gatewayWebhook
+        if not url:match("^https://discord%.com/api/webhooks/%d+/[%w_%-]+$") and not url:match("^https://discordapp%.com/api/webhooks/%d+/[%w_%-]+$") then status.Text="Check the shared webhook URL." return end
+        local http=type(request)=="function" and request or type(http_request)=="function" and http_request or (type(syn)=="table" and syn.request)
+        if type(http)~="function" then status.Text="HTTP requests unavailable." return end
+        if #queue>=150 then status.Text="Alert queue full." return end
+        queue[#queue+1]=line
+        status.Text="Queued "..#queue.." rare card alert(s)."
+        if sending then return end
+        sending=true
+        task.spawn(function()
+            task.wait(1)
+            while alive and enabled and #queue>0 and manager.gatewayWebhook==url do
+                local body="**Zenith | "..player.Name.."**"
+                while #queue>0 and #body+#queue[1]<1850 do body=body.."\n"..table.remove(queue,1) end
+                local payload=HttpService:JSONEncode({content=body,allowed_mentions={parse={}}})
+                for attempt=1,3 do
+                    if not alive or not enabled or manager.gatewayWebhook~=url then break end
+                    local success,res=pcall(http,{Url=url,Method="POST",Headers={["Content-Type"]="application/json"},Body=payload})
+                    local code=success and type(res)=="table" and tonumber(res.StatusCode) or 0
+                    if code>=200 and code<300 then
+                        status.Text="Discord received alerts (HTTP "..code..") • "..os.date("%H:%M:%S")
+                        break
+                    end
+                    status.Text="Discord failed (HTTP "..code..") • attempt "..attempt
+                    if attempt==3 or (code>0 and code<500 and code~=429) then break end
+                    local delay=attempt*2
+                    if code==429 then
+                        local decoded,data=pcall(function() return HttpService:JSONDecode(res.Body) end)
+                        if decoded and type(data)=="table" then delay=math.clamp(tonumber(data.retry_after) or delay,1,60)+.5 end
+                    end
+                    task.wait(delay)
+                end
+                task.wait(2)
+            end
+            table.clear(queue) sending=false
+        end)
+    end
+    local function card(c,source,weather,fallback)
+        if not alive or type(c)~="table" then return end
+        local n=tonumber(c.FinalN)
+        if not n or n<1 then return end
+        if n>=threshold then
+            local now=os.clock()
+            local id=key(c)
+            local prev=recent[id]
+            if prev and now-prev.time<60 and (fallback or prev.fallback) then
+                if not fallback then prev.fallback=false end
+                return
+            end
+            recent[id]={time=now,fallback=fallback}
+            for k,v in pairs(recent) do if now-v.time>60 then recent[k]=nil end end
+        end
+        local count=source=="Roll" and 1 or math.max(1,tonumber(c.Count) or 1)
+        if source=="Roll" then
+            started=started or os.clock() rolls=rolls+1
+            if n>=threshold then hits=hits+1 end
+        elseif n>=threshold and source~="Record" and source~="Manual" then towerHits=towerHits+count end
+        if n<threshold then return end
+        local level=c.BorderLevel or 1
+        local line=source.." | "..tostring(c.BaseName or c.Name or "Unknown").." x"..count.." | 1/"..formatN(n).." | "..tostring(names[level] or ("Border "..level)).." | "..(c.IsShiny and "Shiny" or "Normal").." | "..tostring(weather or player:GetAttribute("CurrentWeather") or "Unknown")
+        last.Text=line
+        send(line:sub(1,700))
+    end
+    local function watch(remote)
+        if not remote:IsA("RemoteEvent") or links[remote] then return end
+        if remote.Name=="RollCard" then
+            links[remote]=remote.OnClientEvent:Connect(function(c,err) if not err then card(c,"Roll") end end)
+        elseif remote.Name=="TowerGenerate" then
+            links[remote]=remote.OnClientEvent:Connect(function(p)
+                if type(p)~="table" or p.Phase~="results" or p.Replay or type(p.Cards)~="table" then return end
+                local source=tostring(p.Mode or player:GetAttribute("LastTowerMode") or "Tower").." F"..tostring(p.Floor or "?")
+                local matches={}
+                for _,c in pairs(p.Cards) do
+                    if type(c)=="table" and (tonumber(c.FinalN) or 0)>=threshold then matches[#matches+1]=c end
+                end
+                table.sort(matches,function(a,b) return tonumber(a.FinalN)>tonumber(b.FinalN) end)
+                for _,c in ipairs(matches) do card(c,source,p.Weather) end
+                if matches[1] then last.Text=source.." | Best: "..tostring(matches[1].BaseName or matches[1].Name).." | 1/"..formatN(tonumber(matches[1].FinalN)).." | "..#matches.." qualifying entries" end
+            end)
+        end
+    end
+    for _,v in ipairs(RS:GetChildren()) do watch(v) end
+    local function readRecord(attr)
+        local ok,c=pcall(function() return HttpService:JSONDecode(player:GetAttribute(attr)) end)
+        if ok and type(c)=="table" then return c end
+    end
+    for _,attr in ipairs({"DailyRarestPull","RarestPull"}) do
+        links[attr]=player:GetAttributeChangedSignal(attr):Connect(function()
+            local c=readRecord(attr)
+            if not c or not enabled then return end
+            local weather=player:GetAttribute("CurrentWeather")
+            task.delay(8,function()
+                if alive and enabled then card(c,"Record",weather or "Unknown",true) end
+            end)
+        end)
+    end
+    for _,mode in ipairs({"Ascension","Infinite"}) do
+        local attr=mode=="Ascension" and "AscensionHistory" or "TowerHistory"
+        links[attr]=player:GetAttributeChangedSignal(attr):Connect(function()
+            if not enabled then return end
+            local startedAt=os.time()
+            task.delay(12,function()
+                if not alive or not enabled then return end
+                local remote=RS:FindFirstChild("TowerGenerations")
+                if not remote then return end
+                local ok,data=pcall(remote.InvokeServer,remote,"list",nil,mode)
+                local entry=ok and type(data)=="table" and type(data.List)=="table" and data.List[1]
+                if not alive or not enabled or type(entry)~="table" then return end
+                local stamp=tonumber(entry.Time or entry.Timestamp)
+                if stamp and math.abs(stamp-startedAt)<45 then
+                    card(entry.Best,mode.." F"..tostring(entry.Floor or "?"),entry.Weather,true)
+                end
+            end)
+        end)
+    end
+    local resend=button(panelRow(weatherPane,44),"Send daily best to Discord",UDim2.fromOffset(8,6),UDim2.new(1,-16,0,32))
+    resend.Activated:Connect(function()
+        if not enabled then status.Text="Enable Discord alerts first." return end
+        local c=readRecord("DailyRarestPull")
+        if not c or (tonumber(c.FinalN) or 0)<threshold then status.Text="No daily best above threshold." return end
+        recent[key(c)]=nil
+        card(c,"Manual",c.Weather or "Unknown")
+    end)
+    links.add=RS.ChildAdded:Connect(watch)
+    gui.Destroying:Connect(function() for _,link in pairs(links) do link:Disconnect() end table.clear(queue) end)
+    local function tickStats()
+        if not alive then return end
+        local counter=tonumber(player:GetAttribute("LuckRollCounter"))
+        local progress=counter and ("Luck counter: "..counter.."/100") or "Luck counter unavailable"
+        local estimate="Average interval needs 3 rare rolls."
+        if hits>=3 then estimate=string.format("Session average: %.0f rolls per hit (~%.1f min)",rolls/hits,(os.clock()-started)/hits/60) end
+        stats.Text=progress.." | Rolls: "..rolls.." | Hits: "..hits.." | Tower hits: "..towerHits.."\n"..estimate
+        task.delay(1,tickStats)
+    end
+    refresh() tickStats()
+end
+-- Trait controls are session-only. Never include them in profiles or auto-save.
+function manager.initTraits()
+    local pane=manager.ui.traitPane
+    local traits={"STR 1","DEF 1","Soul 1","Speed 1","Luck 1","STR 2","DEF 2","Soul 2","Speed 2","Luck 2","STR 3","DEF 3","Soul 3","Speed 3","Luck 3","Charge","Midas","Force","S Class","Divine Light","Monarch","Fallen Star","The Honored One","The Disgraced One","Void Shark"}
+    local known,choices={},{}
+    for _,name in ipairs(traits) do
+        known[name]=true
+        table.insert(choices,{Id=name,Label=name})
+    end
+    local normal,shards="Trait Crystal","Shattered Trait Crystal"
+    local currency,selected,targets,limit=normal,nil,{},10
+    local cards,owned={},{}
+    local running,cancelled=false,false
+    local get=RS:FindFirstChild("GetCards")
+    local read=RS:FindFirstChild("GetCardTrait")
+    local roll=RS:FindFirstChild("RollTrait")
+    local resolve=RS:FindFirstChild("ResolvePendingTrait")
+    local wallet=RS:FindFirstChild("GetTraitCurrency")
+    panelLabel(pane,"AUTO ROLL TRAIT")
+    local function pick(label,id)
+        local row=panelRow(pane,44)
+        text(row,label,UDim2.fromOffset(10,0),UDim2.new(.48,-12,1,0),13)
+        local b=button(row,"Select",UDim2.new(.48,0,0,6),UDim2.new(.52,-10,0,32))
+        b.Name=id dropdownChevron(b) return b
+    end
+    local cardButton=pick("Card (base name)","TraitCard")
+    local traitButton=pick("Keep any selected trait","TraitTargets")
+    local currencyButton=pick("Currency","TraitCurrency")
+    local row=panelRow(pane,44)
+    text(row,"Max rolls per start",UDim2.fromOffset(10,0),UDim2.new(1,-140,1,0),13)
+    local box=field(row,"TraitRollLimit","10",UDim2.new(1,-130,0,6),UDim2.fromOffset(120,32))
+    local cost=text(panelRow(pane,44),"",UDim2.fromOffset(10,0),UDim2.new(1,-20,1,0),12)
+    local action=panelRow(pane,46)
+    local reload=button(action,"Refresh cards",UDim2.fromOffset(8,6),UDim2.new(.5,-12,0,34))
+    local start=button(action,"Start",UDim2.new(.5,4,0,6),UDim2.new(.5,-12,0,34),C.accent)
+    local status=text(panelRow(pane,64),"Choose a card and target traits. Session only.",UDim2.fromOffset(10,0),UDim2.new(1,-20,1,0),13)
+    local function refresh()
+        cardButton.Text=selected or "Choose card"
+        currencyButton.Text=currency
+        local list={}
+        for _,name in ipairs(traits) do if targets[name] then table.insert(list,name) end end
+        traitButton.Text=#list==0 and "Choose traits" or (#list==1 and list[1] or #list.." selected")
+        box.Text=tostring(limit)
+        cost.Text="Up to "..limit*(currency==normal and 1 or 3).." x "..currency..". Other traits will be rerolled."
+        start.Text=running and (cancelled and "Stopping..." or "Stop") or "Start"
+    end
+    local function requestCards()
+        if running then return end
+        if not get then status.Text="GetCards unavailable." return end
+        status.Text="Loading cards..."
+        get:FireServer()
+    end
+    if get then
+        local link=get.OnClientEvent:Connect(function(data)
+            if not alive or type(data)~="table" then return end
+            local list,seen={},{}
+            for _,c in ipairs(data) do
+                local name=type(c)=="table" and c.BaseName
+                if type(name)=="string" and not seen[name] and (tonumber(c.Count) or 1)>0 then
+                    seen[name]=true table.insert(list,{Id=name,Label=name})
+                end
+            end
+            table.sort(list,function(a,b) return a.Id<b.Id end)
+            cards,owned=list,seen
+            if status.Text=="Loading cards..." then status.Text=#cards.." cards available. Choose a card." end
+        end)
+        gui.Destroying:Connect(function() cancelled=true link:Disconnect() end)
+    end
+    reload.Activated:Connect(requestCards)
+    cardButton.Activated:Connect(function()
+        if running then return end
+        if #cards==0 then requestCards() return end
+        manager.openChoice("Choose card",cards,selected,function(name)
+            if running then return end
+            selected=name refresh()
+            task.spawn(function()
+                local ok,r=pcall(function() return read:InvokeServer(name) end)
+                if alive and not running and selected==name then
+                    status.Text=name.." | Current trait: "..(ok and type(r)=="table" and r.TraitName or "None / unavailable")
+                end
+            end)
+        end,cardButton,"TraitCard_")
+    end)
+    traitButton.Activated:Connect(function()
+        if running then return end
+        manager.openChoice("Stop on any",choices,function() return targets end,function(values)
+            if running then return end
+            targets={} for _,v in ipairs(values) do targets[v]=true end refresh()
+        end,traitButton,"TraitTarget_",true)
+    end)
+    currencyButton.Activated:Connect(function()
+        if running then return end
+        manager.openChoice("Currency",{{Id=normal,Label=normal.." (1)"},{Id=shards,Label=shards.." (3)"}},currency,function(v)
+            if not running then currency=v refresh() end
+        end,currencyButton,"TraitCost_")
+    end)
+    box.FocusLost:Connect(function()
+        if not running then limit=math.clamp(math.floor(tonumber(box.Text) or limit),1,10000) end
+        refresh()
+    end)
+    local function run()
+        local name=selected
+        local current=read:InvokeServer(name)
+        if cancelled or not alive then return "Stopped." end
+        if current~=nil and type(current)~="table" then return "Could not read current trait." end
+        if current and (current.Error or current.Success==false) then return "Could not read current trait." end
+        if current and current.TraitName and targets[current.TraitName] then return "Already has "..current.TraitName.."." end
+        local bag=wallet:InvokeServer()
+        local balance=type(bag)=="table" and tonumber(bag[currency])
+        local price=currency==normal and 1 or 3
+        if not balance then return "Currency unavailable." end
+        local last="None"
+        for i=1,limit do
+            if cancelled or not alive then return "Stopped after "..(i-1).." rolls." end
+            if balance<price then return "Not enough "..currency..". Last: "..last end
+            status.Text=name.." | Rolling "..i.."/"..limit.." | Last: "..last
+            local result=roll:InvokeServer(name,currency,nil)
+            if type(result)~="table" or not result.Success then
+                return type(result)=="table" and tostring(result.Message or "Roll rejected.") or "No roll confirmation."
+            end
+            last=result.TraitName
+            if type(last)~="string" or last=="" then return "Missing trait result. Check the game." end
+            local hit=targets[last]==true
+            local protect=not known[last] or cancelled or not alive
+            if result.NeedsConfirm then
+                resolve:FireServer(name,hit or protect)
+            end
+            balance=tonumber(result.Currency) or balance-price
+            if hit or protect then return name.." | "..last.." | Stopped after "..i.." rolls." end
+            status.Text=i.."/"..limit.." | "..last.." | "..balance.." crystals left"
+            if i<limit then task.wait(1) end
+        end
+        return "Limit reached ("..limit.."). Last roll: "..last
+    end
+    start.Activated:Connect(function()
+        if running then cancelled=true refresh() return end
+        if not selected or not owned[selected] then status.Text="Choose an owned card first." return end
+        if not next(targets) then status.Text="Choose at least one target trait." return end
+        if not (read and roll and resolve and wallet) then status.Text="Trait service unavailable." return end
+        running=true cancelled=false refresh()
+        task.spawn(function()
+            local ok,message=pcall(run)
+            running=false
+            if not alive then return end
+            refresh()
+            status.Text=ok and message or "Roll interrupted. Check the current trait before restarting."
+            if get then get:FireServer() end
+        end)
+    end)
+    manager.loadTraitCards=function() if #cards==0 then requestCards() end end
+    refresh()
+end
+manager.initTraits()
+manager.initialize()
+manager.refreshServerServices()
+manager.startAutoSave()
+watchCamera()
+applyAppearance()
