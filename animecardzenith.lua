@@ -30,7 +30,7 @@ if type(gethui)=="function" then
     if ok and typeof(host)=="Instance" then uiHost=host end
 end
 local old=uiHost:FindFirstChild("SkillTreeBuildUI") or (uiHost~=playerGui and playerGui:FindFirstChild("SkillTreeBuildUI"))
-if old and old:GetAttribute("BuildVersion") == 61 then
+if old and old:GetAttribute("BuildVersion") == 62 then
     old.Enabled = true
     old.DisplayOrder=2147483647
     local window = old:FindFirstChild("Window")
@@ -273,7 +273,7 @@ local window = make("Frame", gui, {
     Position = UDim2.fromScale(0.5, 0.5), AnchorPoint = Vector2.new(0.5, 0.5),
     BackgroundColor3 = C.bg, BorderSizePixel = 0,
 })
-gui:SetAttribute("BuildVersion", 61)
+gui:SetAttribute("BuildVersion", 62)
 round(window, 18)
 make("UIStroke", window, {Thickness=1, Transparency=0.38, Color=C.accent})
 make("Frame", window, {Name="AccentLine", Position=UDim2.fromOffset(18, 0), Size=UDim2.new(1, -36, 0, 2), BackgroundColor3=C.accent, BorderSizePixel=0})
@@ -289,7 +289,7 @@ round(iconTile, 10)
 local icon = make("ImageLabel", iconTile, {BackgroundTransparency=1, Size=UDim2.fromScale(1, 1), Image="rbxthumb://type=GameIcon&id=" .. tostring(game.GameId or game.PlaceId) .. "&w=150&h=150", ScaleType=Enum.ScaleType.Crop})
 round(icon, 10)
 text(header, "animecardzenith", UDim2.fromOffset(54, 6), UDim2.new(1, -62, 0, 19), 16).Font = Enum.Font.BuilderSansBold
-local versionTag=text(header,"V61",UDim2.fromOffset(54,27),UDim2.fromOffset(32,14),10)
+local versionTag=text(header,"V62",UDim2.fromOffset(54,27),UDim2.fromOffset(32,14),10)
 versionTag.TextXAlignment=Enum.TextXAlignment.Center versionTag.BackgroundTransparency=.08 round(versionTag,4)
 skin(versionTag,"BackgroundColor3","selected") skin(versionTag,"TextColor3","accent")
 do
@@ -4937,21 +4937,31 @@ function manager.initTraits()
     local traitButton=pick("Keep any selected trait","TraitTargets")
     local currencyButton=pick("Currency","TraitCurrency")
     local row=panelRow(pane,44)
-    text(row,"Max rolls per start",UDim2.fromOffset(10,0),UDim2.new(1,-140,1,0),13)
+    text(row,"Max crystals per start",UDim2.fromOffset(10,0),UDim2.new(1,-140,1,0),13)
     local box=field(row,"TraitRollLimit","10",UDim2.new(1,-130,0,6),UDim2.fromOffset(120,32))
+    local batch=false
+    local mode=pick("Roll mode","TraitBatch")
+    local refresh
+    mode.Activated:Connect(function()
+        if running then return end
+        batch=not batch
+        refresh()
+    end)
+    mode.Text="Single"
     local cost=text(panelRow(pane,44),"",UDim2.fromOffset(10,0),UDim2.new(1,-20,1,0),12)
     local action=panelRow(pane,46)
     local reload=button(action,"Refresh cards",UDim2.fromOffset(8,6),UDim2.new(.5,-12,0,34))
     local start=button(action,"Start",UDim2.new(.5,4,0,6),UDim2.new(.5,-12,0,34),C.accent)
     local status=text(panelRow(pane,64),"Choose a card and target traits. Session only.",UDim2.fromOffset(10,0),UDim2.new(1,-20,1,0),13)
-    local function refresh()
+    refresh=function()
+        mode.Text=batch and "50x + singles" or "Single"
         cardButton.Text=selected or "Choose card"
         currencyButton.Text=currency
         local list={}
         for _,name in ipairs(traits) do if targets[name] then table.insert(list,name) end end
         traitButton.Text=#list==0 and "Choose traits" or (#list==1 and list[1] or #list.." selected")
         box.Text=tostring(limit)
-        cost.Text="Up to "..limit*(currency==normal and 1 or 3).." x "..currency..". Other traits will be rerolled."
+        cost.Text=math.floor(limit/(currency==normal and 1 or 3)).." rolls max. "..(batch and "50x checks only the returned trait." or "Checks each trait.")
         start.Text=running and (cancelled and "Stopping..." or "Stop") or "Start"
     end
     local function requestCards()
@@ -5020,11 +5030,13 @@ function manager.initTraits()
         local price=currency==normal and 1 or 3
         if not balance then return "Currency unavailable." end
         local last="None"
-        for i=1,limit do
-            if cancelled or not alive then return "Stopped after "..(i-1).." rolls." end
+        local spent=0
+        while limit-spent>=price do
+            if cancelled or not alive then return "Stopped. Spent "..spent.." crystals." end
+            local count=batch and math.min(limit-spent,balance)>=50*price and 50 or 1
             if balance<price then return "Not enough "..currency..". Last: "..last end
-            status.Text=name.." | Rolling "..i.."/"..limit.." | Last: "..last
-            local result=roll:InvokeServer(name,currency,nil)
+            status.Text=name.." | Spent "..spent.."/"..limit.." | Rolling x"..count
+            local result=roll:InvokeServer(name,currency,count==50 and 50 or nil)
             if type(result)~="table" or not result.Success then
                 return type(result)=="table" and tostring(result.Message or "Roll rejected.") or "No roll confirmation."
             end
@@ -5035,18 +5047,32 @@ function manager.initTraits()
             if result.NeedsConfirm then
                 resolve:FireServer(name,hit or protect)
             end
-            balance=tonumber(result.Currency) or balance-price
-            if hit or protect then return name.." | "..last.." | Stopped after "..i.." rolls." end
-            status.Text=i.."/"..limit.." | "..last.." | "..balance.." crystals left"
-            if i<limit then task.wait(1) end
+            local after
+            for check=1,4 do
+                if not alive then return "Stopped." end
+                if check>1 then task.wait(.5) end
+                local data=wallet:InvokeServer()
+                after=type(data)=="table" and tonumber(data[currency])
+                if after and after~=balance then break end
+            end
+            if not after or after>=balance or balance-after>count*price then
+                return "Stopped. Cannot verify cost. Confirmed: "..spent.." | Last: "..last
+            end
+            spent=spent+(balance-after)
+            balance=after
+            status.Text="Spent "..spent.."/"..limit.." | "..last.." | "..balance.." left"
+            if hit or protect or cancelled then return "Stopped. "..status.Text end
+            if limit-spent>=price then task.wait(1) end
         end
-        return "Limit reached ("..limit.."). Last roll: "..last
+        return "Budget reached. Spent "..spent.."/"..limit.." | Last: "..last
     end
     start.Activated:Connect(function()
         if running then cancelled=true refresh() return end
         if not selected or not owned[selected] then status.Text="Choose an owned card first." return end
         if not next(targets) then status.Text="Choose at least one target trait." return end
         if not (read and roll and resolve and wallet) then status.Text="Trait service unavailable." return end
+        limit=math.clamp(math.floor(tonumber(box.Text) or limit),1,10000)
+        if currency==shards and limit<3 then status.Text="Need 3 shards per roll." return end
         running=true cancelled=false refresh()
         task.spawn(function()
             local ok,message=pcall(run)
