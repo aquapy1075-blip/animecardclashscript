@@ -30,7 +30,7 @@ if type(gethui)=="function" then
     if ok and typeof(host)=="Instance" then uiHost=host end
 end
 local old=uiHost:FindFirstChild("SkillTreeBuildUI") or (uiHost~=playerGui and playerGui:FindFirstChild("SkillTreeBuildUI"))
-if old and old:GetAttribute("BuildVersion") == 69 then
+if old and old:GetAttribute("BuildVersion") == 70 then
     old.Enabled = true
     old.DisplayOrder=2147483647
     local window = old:FindFirstChild("Window")
@@ -273,7 +273,7 @@ local window = make("Frame", gui, {
     Position = UDim2.fromScale(0.5, 0.5), AnchorPoint = Vector2.new(0.5, 0.5),
     BackgroundColor3 = C.bg, BorderSizePixel = 0,
 })
-gui:SetAttribute("BuildVersion", 69)
+gui:SetAttribute("BuildVersion", 70)
 round(window, 18)
 make("UIStroke", window, {Thickness=1, Transparency=0.38, Color=C.accent})
 make("Frame", window, {Name="AccentLine", Position=UDim2.fromOffset(18, 0), Size=UDim2.new(1, -36, 0, 2), BackgroundColor3=C.accent, BorderSizePixel=0})
@@ -289,7 +289,7 @@ round(iconTile, 10)
 local icon = make("ImageLabel", iconTile, {BackgroundTransparency=1, Size=UDim2.fromScale(1, 1), Image="rbxthumb://type=GameIcon&id=" .. tostring(game.GameId or game.PlaceId) .. "&w=150&h=150", ScaleType=Enum.ScaleType.Crop})
 round(icon, 10)
 text(header, "animecardzenith", UDim2.fromOffset(54, 6), UDim2.new(1, -62, 0, 19), 16).Font = Enum.Font.BuilderSansBold
-local versionTag=text(header,"V69",UDim2.fromOffset(54,27),UDim2.fromOffset(32,14),10)
+local versionTag=text(header,"V70",UDim2.fromOffset(54,27),UDim2.fromOffset(32,14),10)
 versionTag.TextXAlignment=Enum.TextXAlignment.Center versionTag.BackgroundTransparency=.08 round(versionTag,4)
 skin(versionTag,"BackgroundColor3","selected") skin(versionTag,"TextColor3","accent")
 do
@@ -5124,6 +5124,8 @@ do
     local vim=game:GetService("VirtualInputManager")
     local touchId=69412
     local held,hold,track,fish,zone,oldVisible,tx,ty
+    local raisedUI,priorOrder
+    local reelOrder=2147483646
     local lastX,lastFish,lastTime
     local nextCast,nextRead,nextUnlock=0,0,0
     local state,goal,reading
@@ -5135,6 +5137,8 @@ do
     end
     local function reset()
         release()
+        if raisedUI and raisedUI.Parent and raisedUI.DisplayOrder==reelOrder then raisedUI.DisplayOrder=priorOrder end
+        raisedUI,priorOrder=nil,nil
         if hold and hold.Parent and oldVisible~=nil then hold.Visible=oldVisible end
         hold,track,fish,zone,oldVisible,lastTime=nil,nil,nil,nil,nil,nil
     end
@@ -5234,10 +5238,17 @@ do
     end
     local function control()
         if not alive or not options.enabled or not track or not track.Parent or not track.Visible or not player:GetAttribute("OnFishingIsland") then
-            if lastTime then reset() nextCast=os.clock()+2 nextRead=0 end
+            if lastTime or raisedUI then reset() nextCast=os.clock()+2 nextRead=0 end
             return
         end
-        if oldVisible==nil then oldVisible=hold.Visible end
+        if oldVisible==nil then
+            oldVisible=hold.Visible
+            raisedUI=hold:FindFirstAncestorWhichIsA("ScreenGui")
+            if raisedUI then
+                priorOrder=raisedUI.DisplayOrder
+                raisedUI.DisplayOrder=math.max(priorOrder,reelOrder)
+            end
+        end
         hold.Visible=true
         local now=os.clock()
         local x=zone.Position.X.Scale+zone.Size.X.Scale/2
