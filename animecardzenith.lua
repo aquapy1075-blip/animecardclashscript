@@ -30,7 +30,7 @@ if type(gethui)=="function" then
     if ok and typeof(host)=="Instance" then uiHost=host end
 end
 local old=uiHost:FindFirstChild("SkillTreeBuildUI") or (uiHost~=playerGui and playerGui:FindFirstChild("SkillTreeBuildUI"))
-if old and old:GetAttribute("BuildVersion") == 68 then
+if old and old:GetAttribute("BuildVersion") == 69 then
     old.Enabled = true
     old.DisplayOrder=2147483647
     local window = old:FindFirstChild("Window")
@@ -203,7 +203,7 @@ local function vortexIcon(parent,kind,size,role)
         Config={{3,6,10,6,12,9,21,9,21,21,3,21,3,6},{3,12,21,12}},
         Settings={{9,3,15,3,21,9,21,15,15,21,9,21,3,15,3,9,9,3},{12,8,16,12,12,16,8,12,12,8}},
     }
-    paths["Skill Tree"]=paths.EX paths.Misc=paths.Hunt paths.Guild=paths.Boss paths.Raid=paths.Boss paths.Traits=paths.Hardcore paths.Weather=paths.EX paths.Infinite=paths["Divinity Tower"]
+    paths["Skill Tree"]=paths.EX paths.Misc=paths.Hunt paths.Guild=paths.Boss paths.Raid=paths.Boss paths.Traits=paths.Hardcore paths.Weather=paths.EX paths.Infinite=paths["Divinity Tower"] paths.Fishing={{3,7,9,7,14,12,9,17,3,17,6,12,3,7},{14,12,21,7,21,17,14,12}}
     for _,path in ipairs(paths[kind]or paths.Config)do
         for index=1,#path-2,2 do
             local x1,y1,x2,y2=path[index],path[index+1],path[index+2],path[index+3]
@@ -273,7 +273,7 @@ local window = make("Frame", gui, {
     Position = UDim2.fromScale(0.5, 0.5), AnchorPoint = Vector2.new(0.5, 0.5),
     BackgroundColor3 = C.bg, BorderSizePixel = 0,
 })
-gui:SetAttribute("BuildVersion", 68)
+gui:SetAttribute("BuildVersion", 69)
 round(window, 18)
 make("UIStroke", window, {Thickness=1, Transparency=0.38, Color=C.accent})
 make("Frame", window, {Name="AccentLine", Position=UDim2.fromOffset(18, 0), Size=UDim2.new(1, -36, 0, 2), BackgroundColor3=C.accent, BorderSizePixel=0})
@@ -289,7 +289,7 @@ round(iconTile, 10)
 local icon = make("ImageLabel", iconTile, {BackgroundTransparency=1, Size=UDim2.fromScale(1, 1), Image="rbxthumb://type=GameIcon&id=" .. tostring(game.GameId or game.PlaceId) .. "&w=150&h=150", ScaleType=Enum.ScaleType.Crop})
 round(icon, 10)
 text(header, "animecardzenith", UDim2.fromOffset(54, 6), UDim2.new(1, -62, 0, 19), 16).Font = Enum.Font.BuilderSansBold
-local versionTag=text(header,"V68",UDim2.fromOffset(54,27),UDim2.fromOffset(32,14),10)
+local versionTag=text(header,"V69",UDim2.fromOffset(54,27),UDim2.fromOffset(32,14),10)
 versionTag.TextXAlignment=Enum.TextXAlignment.Center versionTag.BackgroundTransparency=.08 round(versionTag,4)
 skin(versionTag,"BackgroundColor3","selected") skin(versionTag,"TextColor3","accent")
 do
@@ -409,6 +409,8 @@ local raidPane=scrollPage("Raid")
 local weatherPane=scrollPage("Weather")
 manager.ui.guildPane=scrollPage("Guild")
 manager.ui.traitPane=scrollPage("Traits")
+manager.ui.fishingPane=scrollPage("Fishing")
+manager.fishing={enabled=false,advance=false}
 local infinitePane=scrollPage("Infinite")
 local appearancePane = scrollPage("Appearance")
 
@@ -1846,7 +1848,7 @@ do
         for name,build in pairs(manager.loadouts) do builds[name]=pack(unpackBuild(build)) end
         local weather={}
         for _,name in ipairs(manager.weatherCatalog or {}) do if manager.weatherSelected[name] then weather[#weather+1]=name end end
-        return {version=2,misc={remoteChristmas=manager.xmasBoss,rareCards=manager.exportRare and manager.exportRare() or nil,eggESP=manager.eggESPEnabled==true,autoYamato=manager.autoYamato,autoGateway=manager.autoGateway,gatewayChoice=manager.gatewayChoice,gatewayWebhook=manager.gatewayWebhook,weatherSelected=weather,roamEnabled=manager.roamEnabled,roamMode=manager.roamMode,weatherPotion=manager.exportWeatherPotion and manager.exportWeatherPotion() or nil,autoEndInfinite=manager.exportAutoEndInfinite and manager.exportAutoEndInfinite() or nil,autoRaid=manager.exportAutoRaid and manager.exportAutoRaid() or nil,expedition=manager.exportExpedition and manager.exportExpedition() or nil},selections={mainMap=manager.bossViews.Bosses.map,miniMap=manager.bossViews["Mini Bosses"].map,category=manager.bossView.kind,eggGroup=manager.eggKey},bossKindsEnabled={Bosses=manager.bossKindsEnabled.Bosses,["Mini Bosses"]=manager.bossKindsEnabled["Mini Bosses"]},hideBossSyncUI=manager.hideBossSyncUI,hideBattleUI=manager.hideBattleUI,loadouts=builds,active=manager.active,theme=themeName,opacity=opacity,geometry=copyGeometry(geometry),boss=boss:exportConfig(),server={antiAfk=manager.serverOptions["Anti-AFK"],autoExecute=manager.serverOptions["Auto Execute After Hop"],autoReconnect=manager.serverOptions["Auto Reconnect"]}}
+        return {version=2,misc={fishing={enabled=manager.fishing.enabled,advance=manager.fishing.advance},remoteChristmas=manager.xmasBoss,rareCards=manager.exportRare and manager.exportRare() or nil,eggESP=manager.eggESPEnabled==true,autoYamato=manager.autoYamato,autoGateway=manager.autoGateway,gatewayChoice=manager.gatewayChoice,gatewayWebhook=manager.gatewayWebhook,weatherSelected=weather,roamEnabled=manager.roamEnabled,roamMode=manager.roamMode,weatherPotion=manager.exportWeatherPotion and manager.exportWeatherPotion() or nil,autoEndInfinite=manager.exportAutoEndInfinite and manager.exportAutoEndInfinite() or nil,autoRaid=manager.exportAutoRaid and manager.exportAutoRaid() or nil,expedition=manager.exportExpedition and manager.exportExpedition() or nil},selections={mainMap=manager.bossViews.Bosses.map,miniMap=manager.bossViews["Mini Bosses"].map,category=manager.bossView.kind,eggGroup=manager.eggKey},bossKindsEnabled={Bosses=manager.bossKindsEnabled.Bosses,["Mini Bosses"]=manager.bossKindsEnabled["Mini Bosses"]},hideBossSyncUI=manager.hideBossSyncUI,hideBattleUI=manager.hideBattleUI,loadouts=builds,active=manager.active,theme=themeName,opacity=opacity,geometry=copyGeometry(geometry),boss=boss:exportConfig(),server={antiAfk=manager.serverOptions["Anti-AFK"],autoExecute=manager.serverOptions["Auto Execute After Hop"],autoReconnect=manager.serverOptions["Auto Reconnect"]}}
     end
     remember=function() session.current=snapshot() end
     local function message(value)
@@ -1884,6 +1886,10 @@ do
         manager.bossView=manager.bossViews[selections.category] or manager.bossViews.Bosses
         for _,group in ipairs(manager.eggGroups) do if group.Key==selections.eggGroup then manager.eggKey=group.Key break end end
         manager.autoYamato=type(raw.misc)=="table" and raw.misc.autoYamato==true
+        local fishing=type(raw.misc)=="table" and raw.misc.fishing
+        manager.fishing.enabled=type(fishing)=="table" and fishing.enabled==true
+        manager.fishing.advance=type(fishing)=="table" and fishing.advance==true
+        if manager.refreshFishing then manager.refreshFishing() end
         if manager.refreshYamato then manager.refreshYamato() end
         manager.autoGateway=type(raw.misc)=="table" and raw.misc.autoGateway==true
         manager.gatewayChoice=type(raw.misc)=="table" and type(raw.misc.gatewayChoice)=="string" and raw.misc.gatewayChoice or "Any"
@@ -2278,6 +2284,7 @@ render = function()
     weatherPane.Visible=nav.page=="Weather"
     manager.ui.guildPane.Visible=nav.page=="Guild"
     manager.ui.traitPane.Visible=nav.page=="Traits"
+    manager.ui.fishingPane.Visible=nav.page=="Fishing"
     infinitePane.Visible=nav.page=="Infinite"
     configPane.Visible=nav.page=="Config"
     appearancePane.Visible=nav.page=="Settings"
@@ -2375,7 +2382,7 @@ title.Activated:Connect(function()
         nav.page="Skill Tree" nav.skill="Build" nav.core=tonumber(value) selected=nav.core render()
     end,title,"TreeOption_")
 end)
-for index,name in ipairs({"Auto Boss","Raid","Guild","Weather","Infinite","Traits","Skill Tree","Misc","Config","Settings"}) do
+for index,name in ipairs({"Auto Boss","Raid","Guild","Weather","Infinite","Fishing","Traits","Skill Tree","Misc","Config","Settings"}) do
     local pageName=name
     local caption=name=="Auto Boss" and "Boss" or name
     local b=button(tabs,"",UDim2.new(),UDim2.fromOffset(#caption*6+48,32))
@@ -5106,6 +5113,252 @@ do
     refresh() tickStats()
 end
 -- Trait controls are session-only. Never include them in profiles or auto-save.
+do
+    local pane=manager.ui.fishingPane
+    local options=manager.fishing
+    local enabled,advance,info,progress,feedback
+    local request=RS:FindFirstChild("FishingRemotes")
+    request=request and request:FindFirstChild("Request")
+    local ok,data=pcall(function() return require(RS.FishingData) end)
+    local areas=ok and data.AREAS
+    local vim=game:GetService("VirtualInputManager")
+    local touchId=69412
+    local held,hold,track,fish,zone,oldVisible,tx,ty
+    local lastX,lastFish,lastTime
+    local nextCast,nextRead,nextUnlock=0,0,0
+    local state,goal,reading
+    local function release()
+        if held then
+            pcall(function() vim:SendTouchEvent(touchId,2,tx,ty) end)
+            held=false
+        end
+    end
+    local function reset()
+        release()
+        if hold and hold.Parent and oldVisible~=nil then hold.Visible=oldVisible end
+        hold,track,fish,zone,oldVisible,lastTime=nil,nil,nil,nil,nil,nil
+    end
+    local function toggle(title,key)
+        local row=panelRow(pane,46)
+        text(row,title,UDim2.fromOffset(10,0),UDim2.new(1,-126,1,0),13)
+        local b=button(row,"OFF",UDim2.new(1,-110,0,7),UDim2.fromOffset(100,32))
+        b.Name="Fishing_"..key
+        b.Activated:Connect(function()
+            options[key]=not options[key]
+            manager.refreshFishing() remember()
+        end)
+        return b
+    end
+    local function label(h,msg)
+        local l=text(panelRow(pane,h),msg,UDim2.fromOffset(10,0),UDim2.new(1,-20,1,0),13)
+        l.TextWrapped=true
+        return l
+    end
+    panelLabel(pane,"Fishing Island")
+    enabled=toggle("Auto Fishing","enabled")
+    advance=toggle("Auto Unlock & Move to Next Pier","advance")
+    info=label(44,"Visit Nyaw to reach Fishing Island.")
+    progress=label(50,"Waiting for fishing data.")
+    feedback=label(52,"Off")
+    label(54,"Enter via Nyaw, then enable Auto Fishing. Keep the HOLD button clear while reeling.")
+    panelLabel(pane,"Island progress")
+    local rows={}
+    if areas then for i,area in ipairs(areas) do rows[i]=label(44,area.Name) end end
+    manager.refreshFishing=function()
+        for b,on in pairs({[enabled]=options.enabled,[advance]=options.advance}) do
+            b.Text=on and "ON" or "OFF"
+            b.BackgroundColor3=on and C.selected or C.field
+            b:SetAttribute("ToggleState",on)
+        end
+        if not options.enabled then reset() feedback.Text="Off" end
+        if not options.advance or not options.enabled then goal=nil end
+        nextRead=0
+    end
+    manager.refreshFishing()
+    local function counts(s,i)
+        local species=0
+        for _,item in ipairs(areas[i].Pool) do if s.Fish[item.Id] then species=species+1 end end
+        return tonumber(s.Areas[tostring(i)]) or 0,species
+    end
+    local function renderState(s)
+        local i=tonumber(s.Area) or 1
+        local top=1
+        for k,area in ipairs(areas) do
+            local n,m=counts(s,k)
+            local open=k==1 or s.Unlocked[tostring(k)]==true
+            if open then top=k end
+            rows[k].Text=area.Name.." | "..(open and (n.." catches · "..m.."/"..#area.Pool.." species") or "Locked")
+        end
+        local n,m=counts(s,top)
+        local nextArea=areas[top+1]
+        local req=nextArea and nextArea.Unlock
+        info.Text=(areas[i] or areas[top]).Name.." | Energy: "..tostring(player:GetAttribute("FishingEnergy") or "?").." | Total: "..tostring(s.Total or 0)
+        progress.Text=req and (areas[top].Name.." → "..nextArea.Name.." | "..n.."/"..req.Catches.." catches · "..m.."/"..req.Species.." species") or "All fishing areas unlocked."
+        if not options.enabled or not options.advance then return end
+        if i<top then goal=top elseif goal and goal<=i then goal=nil end
+        if req and n>=req.Catches and m>=req.Species and os.clock()>=nextUnlock then
+            nextUnlock=os.clock()+15
+            local r=request:InvokeServer("Unlock",top+1)
+            if not alive then return end
+            if r and r.ok then
+                if options.enabled and options.advance then goal=top+1 end
+                nextRead=0
+            else feedback.Text=tostring(r and r.err or "Unlock failed") end
+        end
+    end
+    local function readState()
+        if reading or os.clock()<nextRead then return end
+        reading=true nextRead=os.clock()+6
+        task.spawn(function()
+            local success=pcall(function()
+                local r=request:InvokeServer("State")
+                if not alive or not player:GetAttribute("OnFishingIsland") then return end
+                if not r or not r.ok then error("State unavailable") end
+                state=r.data renderState(state)
+            end)
+            reading=false
+            if not success and alive then state=nil feedback.Text="Waiting for fishing data." end
+        end)
+    end
+    local function locate(ui)
+        if track and track.Parent and hold and hold.Parent then return true end
+        for _,v in ipairs(ui:GetDescendants()) do
+            if v:IsA("TextButton") and v.Text=="HOLD" then hold=v end
+            if v:IsA("ImageLabel") and v.ZIndex==23 and v.Size.X.Offset==54 then
+                for _,z in ipairs(v.Parent:GetChildren()) do
+                    if z:IsA("Frame") and z.ZIndex==22 then fish=v zone=z track=v.Parent.Parent end
+                end
+            end
+        end
+        return hold and track
+    end
+    local function control()
+        if not alive or not options.enabled or not track or not track.Parent or not track.Visible or not player:GetAttribute("OnFishingIsland") then
+            if lastTime then reset() nextCast=os.clock()+2 nextRead=0 end
+            return
+        end
+        if oldVisible==nil then oldVisible=hold.Visible end
+        hold.Visible=true
+        local now=os.clock()
+        local x=zone.Position.X.Scale+zone.Size.X.Scale/2
+        local f=fish.Position.X.Scale
+        local dt=math.max(.001,now-(lastTime or now))
+        local speed=lastTime and (x-lastX)/dt or 0
+        local drift=lastTime and (f-lastFish)/dt or 0
+        lastTime,lastX,lastFish=now,x,f
+        local want=f+math.clamp(drift,-.6,.6)*.12-x>speed*.17+speed*math.abs(speed)/5.2
+        if not want then release() return end
+        if held then return end
+        local p=hold.AbsolutePosition+hold.AbsoluteSize*.5
+        local inset=game:GetService("GuiService"):GetGuiInset()
+        if not hold.Parent.IgnoreGuiInset then p=p+inset end
+        local hit=playerGui:GetGuiObjectsAtPosition(p.X-inset.X,p.Y-inset.Y)
+        if hit[1]~=hold and playerGui:GetGuiObjectsAtPosition(p.X,p.Y)[1]~=hold then feedback.Text="Move other windows away from HOLD." return end
+        tx,ty=p.X,p.Y
+        vim:SendTouchEvent(touchId,0,tx,ty)
+        held=true
+    end
+    local function moveToPier(root,index)
+        local island=workspace:FindFirstChild("FishingIsland")
+        local docks=island and island:FindFirstChild("Docks")
+        local pier=docks and docks:FindFirstChild("Pier_Area"..index.."_South")
+        local best
+        if pier then
+            for _,part in ipairs(pier:GetDescendants()) do
+                if part:IsA("BasePart") and part.Name=="Plank" and (not best or part.Position.Z<best.Position.Z) then best=part end
+            end
+        end
+        if not best then feedback.Text="Waiting for the next pier to load." return end
+        local p=best.Position+Vector3.new(0,3.5,0)
+        root.AssemblyLinearVelocity=Vector3.zero
+        root.Parent:PivotTo(CFrame.lookAt(p,p+Vector3.new(0,0,-1)))
+        nextRead=os.clock()+2 nextCast=os.clock()+4
+        feedback.Text="Moving to "..areas[index].Name
+    end
+    local params=RaycastParams.new()
+    params.FilterType=Enum.RaycastFilterType.Include
+    params.FilterDescendantsInstances={workspace.Terrain}
+    local function faceWater(root)
+        local look=root.CFrame.LookVector
+        local base=math.atan2(look.X,look.Z)
+        for j=0,11 do
+            local angle=base+j*math.pi/6
+            local dir=Vector3.new(math.sin(angle),0,math.cos(angle))
+            for r=8,data.CAST_RANGE,2 do
+                local v=root.Position+dir*r
+                local hit=workspace:Raycast(Vector3.new(v.X,36,v.Z),Vector3.new(0,-12,0),params)
+                if hit and hit.Material==Enum.Material.Water then
+                    if j>0 then root.CFrame=CFrame.lookAt(root.Position,root.Position+dir) end
+                    return true
+                end
+            end
+        end
+    end
+    local function pulse()
+        if not request or not areas then feedback.Text="Fishing data unavailable." return end
+        if not player:GetAttribute("OnFishingIsland") then
+            state=nil goal=nil
+            info.Text="Travel via Misc > NPCs > Fishing (Nyaw)."
+            if options.enabled then feedback.Text="Waiting for Fishing Island." end
+            return
+        end
+        if not options.enabled and not pane.Visible then return end
+        readState()
+        if not options.enabled or not state then return end
+        local ui=playerGui:FindFirstChild("FishingUI")
+        local char=player.Character
+        local root=char and char:FindFirstChild("HumanoidRootPart")
+        if not root or not ui or not ui.Enabled or not locate(ui) then feedback.Text="Waiting for Fishing UI." return end
+        if track.Visible then feedback.Text="Reeling in..." return end
+        if workspace:FindFirstChild("Bobber") then feedback.Text="Waiting for a bite..." return end
+        if os.clock()<nextCast or reading then return end
+        if options.advance and goal then
+            local current=tonumber(state.Area) or 1
+            local aim=math.min(goal,current+1)
+            if aim>current and state.Unlocked[tostring(aim)] then moveToPier(root,aim) end
+            return
+        end
+        if (tonumber(player:GetAttribute("FishingEnergy")) or 0)<=0 then feedback.Text="Waiting for energy refill." return end
+        local rod=char:FindFirstChild("Fishing Rod")
+        if not rod then
+            nextCast=os.clock()+3
+            feedback.Text="Equipping Fishing Rod..."
+            request:InvokeServer("Rod",true)
+            return
+        end
+        if not faceWater(root) then
+            if options.advance then moveToPier(root,tonumber(state.Area) or 1)
+            else feedback.Text="Stand closer to the water or enable Auto Unlock & Move." end
+            return
+        end
+        if not rod.Enabled then return end
+        nextCast=os.clock()+4
+        feedback.Text="Casting..."
+        rod:Activate()
+    end
+    local function fault(err)
+        reset()
+        options.enabled=false
+        manager.refreshFishing()
+        feedback.Text="Stopped: "..tostring(err):sub(1,110)
+        remember()
+    end
+    local connection=game:GetService("RunService").RenderStepped:Connect(function()
+        if not options.enabled then return end
+        local success,err=pcall(control)
+        if not success then fault(err) end
+    end)
+    gui.Destroying:Connect(function() connection:Disconnect() reset() end)
+    task.spawn(function()
+        while alive do
+            task.wait(.55)
+            if not alive then return end
+            local success,err=pcall(pulse)
+            if not success and alive then fault(err) end
+        end
+    end)
+end
+
 function manager.initTraits()
     local pane=manager.ui.traitPane
     local traits={"STR 1","DEF 1","Soul 1","Speed 1","Luck 1","STR 2","DEF 2","Soul 2","Speed 2","Luck 2","STR 3","DEF 3","Soul 3","Speed 3","Luck 3","Charge","Midas","Force","S Class","Divine Light","Monarch","Fallen Star","The Honored One","The Disgraced One","Void Shark"}
