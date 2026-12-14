@@ -30,7 +30,7 @@ if type(gethui)=="function" then
     if ok and typeof(host)=="Instance" then uiHost=host end
 end
 local old=uiHost:FindFirstChild("SkillTreeBuildUI") or (uiHost~=playerGui and playerGui:FindFirstChild("SkillTreeBuildUI"))
-if old and old:GetAttribute("BuildVersion") == 65 then
+if old and old:GetAttribute("BuildVersion") == 66 then
     old.Enabled = true
     old.DisplayOrder=2147483647
     local window = old:FindFirstChild("Window")
@@ -273,7 +273,7 @@ local window = make("Frame", gui, {
     Position = UDim2.fromScale(0.5, 0.5), AnchorPoint = Vector2.new(0.5, 0.5),
     BackgroundColor3 = C.bg, BorderSizePixel = 0,
 })
-gui:SetAttribute("BuildVersion", 65)
+gui:SetAttribute("BuildVersion", 66)
 round(window, 18)
 make("UIStroke", window, {Thickness=1, Transparency=0.38, Color=C.accent})
 make("Frame", window, {Name="AccentLine", Position=UDim2.fromOffset(18, 0), Size=UDim2.new(1, -36, 0, 2), BackgroundColor3=C.accent, BorderSizePixel=0})
@@ -289,7 +289,7 @@ round(iconTile, 10)
 local icon = make("ImageLabel", iconTile, {BackgroundTransparency=1, Size=UDim2.fromScale(1, 1), Image="rbxthumb://type=GameIcon&id=" .. tostring(game.GameId or game.PlaceId) .. "&w=150&h=150", ScaleType=Enum.ScaleType.Crop})
 round(icon, 10)
 text(header, "animecardzenith", UDim2.fromOffset(54, 6), UDim2.new(1, -62, 0, 19), 16).Font = Enum.Font.BuilderSansBold
-local versionTag=text(header,"V65",UDim2.fromOffset(54,27),UDim2.fromOffset(32,14),10)
+local versionTag=text(header,"V66",UDim2.fromOffset(54,27),UDim2.fromOffset(32,14),10)
 versionTag.TextXAlignment=Enum.TextXAlignment.Center versionTag.BackgroundTransparency=.08 round(versionTag,4)
 skin(versionTag,"BackgroundColor3","selected") skin(versionTag,"TextColor3","accent")
 do
@@ -1159,13 +1159,17 @@ do
     if ports.BattleUpdate then
         signalConnections[#signalConnections+1]=ports.BattleUpdate.OnClientEvent:Connect(function(packet)
             if not alive then return end
-            if manager.xmasPacket and manager.xmasPacket(packet) then return end
+            if type(packet)=="table" then
+                local first=type(packet.EnemyTeam)=="table" and packet.EnemyTeam[1]
+                local detail=string.lower(tostring(packet.NPCName).." "..tostring(type(first)=="table" and first.BaseName).." "..tostring(packet.Message))
+                if detail:find("scourge of christmas",1,true) or detail:find("father christmas",1,true) then return end
+            end
             boss:onBattle(packet) pcall(refreshBoss)
         end)
     end
     manager.schedulerStep=function()
         local ok,err=pcall(function()
-        if not boss.active and not boss.external and not (manager.roamBusy and manager.roamBusy()) and manager.xmasTick and manager.xmasTick(slotAvailable) then refreshBoss() return end
+
         local occupied=manager.roamTick and manager.roamTick()
         if not occupied and boss.running then boss:tick() end
             refreshBoss()
@@ -1257,7 +1261,7 @@ do
             else active.seen=true end
         end)
     end
-    manager.roamBusy=function() return active or working or manager.manualRoam end
+
     manager.roamTick=function()
         if active then
             if os.clock()-active.at>180 then label.Text="Roaming result timed out. Automation paused." manager.roamEnabled=false manager.refreshRoam() end
@@ -1315,100 +1319,6 @@ do
         return true
     end
     gui.Destroying:Connect(function() manager.roamEnabled=false for _,c in ipairs(connections) do c:Disconnect() end end)
-end
-do
-    local names={"Father Christmas","Scourge of Christmas"}
-    local enabled,buttons={},{}
-    manager.xmasBoss=enabled
-    local pending,retry=nil,{}
-    local heading=panelLabel(bossPane,"Christmas World Bosses") heading.LayoutOrder=135
-    local status=text(panelRow(bossPane,48),"Off",UDim2.fromOffset(10,0),UDim2.new(1,-20,1,0),12)
-    status.Parent.LayoutOrder=138
-    manager.refreshXmas=function()
-        for name,b in pairs(buttons) do
-            b.Text=enabled[name] and "ON" or "OFF"
-            b:SetAttribute("ToggleState",enabled[name]==true)
-            b.BackgroundColor3=enabled[name] and C.selected or C.field
-        end
-    end
-    for i,key in ipairs(names) do
-        local name=key
-        local row=panelRow(bossPane,44) row.LayoutOrder=135+i
-        text(row,"Auto "..name,UDim2.fromOffset(10,0),UDim2.new(1,-125,1,0),13)
-        local b=button(row,"OFF",UDim2.new(1,-110,0,6),UDim2.fromOffset(100,32))
-        buttons[name]=b
-        b.Activated:Connect(function()
-            enabled[name]=not enabled[name]
-            manager.refreshXmas() remember()
-        end)
-    end
-    manager.refreshXmas()
-    manager.xmasPacket=function(p)
-        if type(p)~="table" then return false end
-        local first=type(p.EnemyTeam)=="table" and p.EnemyTeam[1]
-        local name=p.NPCName or (type(first)=="table" and first.BaseName)
-        if not buttons[name] then
-            if not (pending and pending.sent and not name and p.Phase=="error") then return false end
-            name=pending.name
-        end
-        if p.Phase=="ended" or p.Phase=="error" then
-            if pending and pending.name==name then pending=nil end
-            retry[name]=os.clock()+(p.Phase=="error" and 10 or 1)
-            status.Text=name.." | "..tostring(p.Message or p.Phase)
-        else
-            pending={name=name,sent=true,untilTime=os.clock()+180}
-            status.Text="Fighting "..name
-        end
-        return true
-    end
-    manager.xmasTick=function(free)
-        local now=os.clock()
-        if pending then
-            if now<pending.untilTime then return true end
-            retry[pending.name]=now+8 pending=nil
-        end
-        if not enabled[names[1]] and not enabled[names[2]] then status.Text="Off" return false end
-        local world=workspace:FindFirstChild("ChristmasWorld")
-        local folder=world and world:FindFirstChild("Bosses")
-        local char=player.Character
-        local root=char and char:FindFirstChild("HumanoidRootPart")
-        if not folder or not root then status.Text="Waiting for Christmas World" return false end
-        if manager.raidTrip or player:GetAttribute("InRaid") or player:GetAttribute("InGateway") then
-            status.Text="Waiting for raid or gate" return false
-        end
-        for _,name in ipairs(names) do
-            local model=enabled[name] and folder:FindFirstChild(name)
-            local prompt=model and model:FindFirstChild("ChristmasBossPrompt",true)
-            if prompt and prompt.Enabled and now>=(retry[name] or 0) then
-                if free()==false then status.Text="Waiting for a battle slot" return true end
-                if type(fireproximityprompt)~="function" then status.Text="Prompt support unavailable" return false end
-                local token={name=name,untilTime=now+12}
-                pending=token
-                status.Text="Approaching "..name
-                task.spawn(function()
-                    local ok=pcall(function()
-                        local part=prompt:FindFirstAncestorWhichIsA("BasePart")
-                        local point=part and part.Position or model:GetPivot().Position
-                        if (root.Position-point).Magnitude>prompt.MaxActivationDistance then
-                            manager.moveToPoint({point.X,point.Y,point.Z+6})
-                            task.wait(.65)
-                        end
-                        if not alive or pending~=token or not enabled[name] or not prompt.Enabled or not prompt:IsDescendantOf(workspace)
-                            or player.Character~=char or (root.Position-point).Magnitude>prompt.MaxActivationDistance or free()==false then return end
-                        token.sent=true
-                        status.Text="Starting "..name
-                        fireproximityprompt(prompt)
-                    end)
-                    if pending==token and (not ok or not token.sent) then
-                        pending=nil retry[name]=os.clock()+6 status.Text="Could not reach "..name..". Retrying."
-                    end
-                end)
-                return true
-            end
-        end
-        status.Text="Waiting for a selected Christmas boss"
-        return false
-    end
 end
 
 
@@ -1818,7 +1728,7 @@ do
         for name,build in pairs(manager.loadouts) do builds[name]=pack(unpackBuild(build)) end
         local weather={}
         for _,name in ipairs(manager.weatherCatalog or {}) do if manager.weatherSelected[name] then weather[#weather+1]=name end end
-        return {version=2,misc={xmasBoss=manager.xmasBoss,rareCards=manager.exportRare and manager.exportRare() or nil,eggESP=manager.eggESPEnabled==true,autoYamato=manager.autoYamato,autoGateway=manager.autoGateway,gatewayChoice=manager.gatewayChoice,gatewayWebhook=manager.gatewayWebhook,weatherSelected=weather,roamEnabled=manager.roamEnabled,roamMode=manager.roamMode,weatherPotion=manager.exportWeatherPotion and manager.exportWeatherPotion() or nil,autoEndInfinite=manager.exportAutoEndInfinite and manager.exportAutoEndInfinite() or nil,autoRaid=manager.exportAutoRaid and manager.exportAutoRaid() or nil,expedition=manager.exportExpedition and manager.exportExpedition() or nil},selections={mainMap=manager.bossViews.Bosses.map,miniMap=manager.bossViews["Mini Bosses"].map,category=manager.bossView.kind,eggGroup=manager.eggKey},bossKindsEnabled={Bosses=manager.bossKindsEnabled.Bosses,["Mini Bosses"]=manager.bossKindsEnabled["Mini Bosses"]},hideBossSyncUI=manager.hideBossSyncUI,hideBattleUI=manager.hideBattleUI,loadouts=builds,active=manager.active,theme=themeName,opacity=opacity,geometry=copyGeometry(geometry),boss=boss:exportConfig(),server={antiAfk=manager.serverOptions["Anti-AFK"],autoExecute=manager.serverOptions["Auto Execute After Hop"],autoReconnect=manager.serverOptions["Auto Reconnect"]}}
+        return {version=2,misc={rareCards=manager.exportRare and manager.exportRare() or nil,eggESP=manager.eggESPEnabled==true,autoYamato=manager.autoYamato,autoGateway=manager.autoGateway,gatewayChoice=manager.gatewayChoice,gatewayWebhook=manager.gatewayWebhook,weatherSelected=weather,roamEnabled=manager.roamEnabled,roamMode=manager.roamMode,weatherPotion=manager.exportWeatherPotion and manager.exportWeatherPotion() or nil,autoEndInfinite=manager.exportAutoEndInfinite and manager.exportAutoEndInfinite() or nil,autoRaid=manager.exportAutoRaid and manager.exportAutoRaid() or nil,expedition=manager.exportExpedition and manager.exportExpedition() or nil},selections={mainMap=manager.bossViews.Bosses.map,miniMap=manager.bossViews["Mini Bosses"].map,category=manager.bossView.kind,eggGroup=manager.eggKey},bossKindsEnabled={Bosses=manager.bossKindsEnabled.Bosses,["Mini Bosses"]=manager.bossKindsEnabled["Mini Bosses"]},hideBossSyncUI=manager.hideBossSyncUI,hideBattleUI=manager.hideBattleUI,loadouts=builds,active=manager.active,theme=themeName,opacity=opacity,geometry=copyGeometry(geometry),boss=boss:exportConfig(),server={antiAfk=manager.serverOptions["Anti-AFK"],autoExecute=manager.serverOptions["Auto Execute After Hop"],autoReconnect=manager.serverOptions["Auto Reconnect"]}}
     end
     remember=function() session.current=snapshot() end
     local function message(value)
@@ -1882,9 +1792,9 @@ do
         manager.bossKindsEnabled.Bosses=activeKinds.Bosses==true
         manager.bossKindsEnabled["Mini Bosses"]=activeKinds["Mini Bosses"]==true
         manager.roamEnabled=type(raw.misc)=="table" and raw.misc.roamEnabled==true
-        local xmas=type(raw.misc)=="table" and raw.misc.xmasBoss
-        for _,name in ipairs({"Father Christmas","Scourge of Christmas"}) do manager.xmasBoss[name]=type(xmas)=="table" and xmas[name]==true end
-        manager.refreshXmas()
+
+
+
         manager.roamMode=type(raw.misc)=="table" and raw.misc.roamMode==true
         if manager.refreshRoam then manager.refreshRoam() end
         if manager.restoreWeatherPotion then manager.restoreWeatherPotion(type(raw.misc)=="table" and raw.misc.weatherPotion) end
@@ -3497,15 +3407,15 @@ do
     text(countRow,"Potions per use",UDim2.fromOffset(10,0),UDim2.new(1,-155,1,0),13)
     local countBox=field(countRow,"WeatherPotionCount","1",UDim2.new(1,-144,0,6),UDim2.fromOffset(134,32))
     local floorRow=panelRow(weatherPane,44)
-    text(floorRow,"Start at floor (Infinite / Ascension)",UDim2.fromOffset(10,0),UDim2.new(1,-155,1,0),13)
+    text(floorRow,"Start at floor (all towers)",UDim2.fromOffset(10,0),UDim2.new(1,-155,1,0),13)
     local floorBox=field(floorRow,"WeatherPotionFloor","500",UDim2.new(1,-144,0,6),UDim2.fromOffset(134,32))
-    local floorReadout=text(panelRow(weatherPane,44),"Waiting for Infinite or Ascension floor",UDim2.fromOffset(10,0),UDim2.new(1,-20,1,0),12)
+    local floorReadout=text(panelRow(weatherPane,44),"Waiting for tower floor",UDim2.fromOffset(10,0),UDim2.new(1,-20,1,0),12)
     floorReadout.Name="InfiniteFloorStatus"
     local function refreshFloorReadout()
         local mode=manager.lastTowerMode
         local run=mode and manager.towerRuns and manager.towerRuns[mode]
         if not run or not run.floor then
-            floorReadout.Text="Waiting for Infinite or Ascension floor"
+            floorReadout.Text="Waiting for tower floor"
             return nil,nil
         end
         floorReadout.Text=mode.." | Floor "..run.floor.." | "..(run.running and "Running" or "Paused")
@@ -3606,7 +3516,7 @@ do
                     manager.refreshWeatherPotion() remember()
                 end
             elseif not next(options.stop) then statusLabel.Text="Select at least one stop weather."
-            elseif not currentFloor then statusLabel.Text="Waiting for an active Infinite or Ascension run."
+            elseif not currentFloor then statusLabel.Text="Waiting for an active tower run."
             elseif currentFloor<options.floor then statusLabel.Text=mode.." floor "..currentFloor.." / "..options.floor..". Waiting."
             elseif not useItem or not useItem:IsA("RemoteEvent") then statusLabel.Text="UseItem remote unavailable."
             elseif now-lastUse>=3 then
@@ -3636,20 +3546,25 @@ do
     manager.towerRuns={
         Infinite={mode="Infinite",id=0,floor=nil,running=false},
         Ascension={mode="Ascension",id=0,floor=nil,running=false},
+        Christmas={mode="Christmas",id=0,floor=nil,running=false},
     }
     local observedMode=nil
-    local observedFloor={Infinite=nil,Ascension=nil}
+    local observedFloor={Infinite=nil,Ascension=nil,Christmas=nil}
     local heading=panelLabel(infinitePane,"TOWER CONTROLS") heading.LayoutOrder=-100
     local statusLabel=text(panelRow(infinitePane,44),"Waiting for tower state.",UDim2.fromOffset(10,0),UDim2.new(1,-20,1,0),12)
-    statusLabel.Name="TowerControlStatus" statusLabel.Parent.LayoutOrder=-97
+    statusLabel.Name="TowerControlStatus" statusLabel.Parent.LayoutOrder=-100
     local function command(action,mode)
         if not remote or not remote:IsA("RemoteEvent") then statusLabel.Text="TowerDialog unavailable." return end
         local state=manager.towerRuns[mode]
-        if action=="pause" and (not state or not state.running) then
+        if action=="pause" and (manager.lastTowerMode~=mode or not state or not state.running) then
             statusLabel.Text="No active "..mode.." run confirmed. Waiting for its tower update."
             return
         end
         local ok,err=pcall(function()
+            if action=="start" and mode=="Christmas" then
+                local mods=HttpService:JSONDecode(player:GetAttribute("ChristmasModifiers") or "[]")
+                if type(mods)~="table" or not next(mods) then error("Choose a modifier at the Grinch first.") end
+            end
             if action=="start" then remote:FireServer("start",mode)
             else remote:FireServer("pause") end
         end)
@@ -3658,12 +3573,12 @@ do
     local function normalizeTowerMode(value)
         if type(value)~="string" then return nil end
         local lower=value:lower()
-        if lower:find("christmas",1,true) or lower:find("xmas",1,true) then return nil end
+        if lower:find("christmas",1,true) or lower:find("xmas",1,true) then return "Christmas" end
         if lower:find("ascension",1,true) then return "Ascension" end
         if lower:find("infinite",1,true) then return "Infinite" end
         return nil
     end
-    for index,mode in ipairs({"Infinite","Ascension"}) do
+    for index,mode in ipairs({"Infinite","Ascension","Christmas"}) do
         local selectedMode=mode
         local row=panelRow(infinitePane,44) row.LayoutOrder=-100+index
         local startButton=button(row,"Start "..mode,UDim2.fromOffset(6,6),UDim2.new(.5,-9,0,32))
@@ -3698,8 +3613,11 @@ do
             if run.running and (type(packet.Floor)=="number" or phase=="resumed" or phase=="running") then
                 manager.lastTowerMode=mode
             elseif manager.lastTowerMode==mode and not run.running then
-                local other=mode=="Infinite" and "Ascension" or "Infinite"
-                if manager.towerRuns[other].running then manager.lastTowerMode=other end
+                manager.lastTowerMode=nil
+                for key,state in pairs(manager.towerRuns) do
+                    if state.running and (not manager.lastTowerMode or (state.updated or 0)>(manager.towerRuns[manager.lastTowerMode].updated or 0)) then manager.lastTowerMode=key end
+                end
+
             end
             statusLabel.Text=mode.." | Floor "..tostring(observedFloor[mode] or "?").." | "..(phase~="" and phase or ((run and run.running) and "Running" or "Waiting"))
         end)
@@ -3711,7 +3629,7 @@ do
     -- This history intentionally starts fresh on script load; old cached runs are not reused.
     local tower=RS:FindFirstChild("TowerBattle")
     local modes={"Infinite","Ascension","Christmas"}
-    local active={Infinite=nil,Ascension=nil}
+    local active={Infinite=nil,Ascension=nil,Christmas=nil}
     local history={Infinite={},Ascension={},Christmas={}}
     manager.towerRunHistory=history
     local rows={}
@@ -3851,7 +3769,7 @@ do
     end
     panelLabel(infinitePane,"AUTO END INFINITE / ASCENSION")
     local row=panelRow(infinitePane,44)
-    text(row,"Auto End Infinite / Ascension",UDim2.fromOffset(10,0),UDim2.new(1,-200,1,0),13)
+    text(row,"Auto End (all towers)",UDim2.fromOffset(10,0),UDim2.new(1,-200,1,0),13)
     local toggle=button(row,"OFF",UDim2.new(1,-110,0,6),UDim2.fromOffset(100,32)) toggle.Name="AutoEndInfiniteToggle"
     local modeRow=panelRow(infinitePane,44)
     text(modeRow,"End condition",UDim2.fromOffset(10,0),UDim2.new(1,-155,1,0),13)
@@ -4076,7 +3994,7 @@ do
         local options=manager.autoEndInfinite
         if options.enabled and not busyEnd then
             local activeCount=0
-            for _,mode in ipairs({"Infinite","Ascension"}) do
+            for _,mode in ipairs({"Infinite","Ascension","Christmas"}) do
                 local state=manager.towerRuns and manager.towerRuns[mode]
                 if state and state.running and type(state.floor)=="number" then
                     activeCount=activeCount+1
@@ -4093,18 +4011,18 @@ do
                 end
             end
             if not busyEnd then
-                if activeCount==0 then statusLabel.Text="Waiting for an active Infinite or Ascension run."
+                if activeCount==0 then statusLabel.Text="Waiting for an active tower run."
                 elseif options.mode=="Weather" and not next(options.weather) then statusLabel.Text="Select at least one weather."
                 elseif options.mode=="Weather" and (not currentWeather or not options.weather[currentWeather]) then statusLabel.Text="Floor ready. Waiting for selected weather (current: "..tostring(currentWeather or "Unknown")..")."
                 elseif manager.weatherPotionPending then statusLabel.Text="Waiting for the pending Weather Potion before ending Infinite."
                 else
                     local first
-                    for _,mode in ipairs({"Infinite","Ascension"}) do
+                    for _,mode in ipairs({"Infinite","Ascension","Christmas"}) do
                         local state=manager.towerRuns and manager.towerRuns[mode]
                         local threshold=options.mode=="Weather" and options.minimumFloor or options.floor
                         if state and state.running and type(state.floor)=="number" and state.floor<threshold then first=mode.." floor "..state.floor.." / "..(options.mode=="Weather" and "minimum " or "target ")..threshold.."." break end
                     end
-                    statusLabel.Text=first or "Watching Infinite and Ascension runs for the end condition."
+                    statusLabel.Text=first or "Watching the active tower."
                 end
             end
         end
@@ -5021,8 +4939,8 @@ do
             end)
         end)
     end
-    for _,mode in ipairs({"Ascension","Infinite"}) do
-        local attr=mode=="Ascension" and "AscensionHistory" or "TowerHistory"
+    for _,mode in ipairs({"Ascension","Infinite","Christmas"}) do
+        local attr=mode=="Ascension" and "AscensionHistory" or mode=="Christmas" and "XmasTowerHistory" or "TowerHistory"
         links[attr]=player:GetAttributeChangedSignal(attr):Connect(function()
             if not enabled then return end
             local startedAt=os.time()
