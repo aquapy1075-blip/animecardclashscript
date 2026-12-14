@@ -30,7 +30,7 @@ if type(gethui)=="function" then
     if ok and typeof(host)=="Instance" then uiHost=host end
 end
 local old=uiHost:FindFirstChild("SkillTreeBuildUI") or (uiHost~=playerGui and playerGui:FindFirstChild("SkillTreeBuildUI"))
-if old and old:GetAttribute("BuildVersion") == 70 then
+if old and old:GetAttribute("BuildVersion") == 71 then
     old.Enabled = true
     old.DisplayOrder=2147483647
     local window = old:FindFirstChild("Window")
@@ -273,7 +273,7 @@ local window = make("Frame", gui, {
     Position = UDim2.fromScale(0.5, 0.5), AnchorPoint = Vector2.new(0.5, 0.5),
     BackgroundColor3 = C.bg, BorderSizePixel = 0,
 })
-gui:SetAttribute("BuildVersion", 70)
+gui:SetAttribute("BuildVersion", 71)
 round(window, 18)
 make("UIStroke", window, {Thickness=1, Transparency=0.38, Color=C.accent})
 make("Frame", window, {Name="AccentLine", Position=UDim2.fromOffset(18, 0), Size=UDim2.new(1, -36, 0, 2), BackgroundColor3=C.accent, BorderSizePixel=0})
@@ -289,7 +289,7 @@ round(iconTile, 10)
 local icon = make("ImageLabel", iconTile, {BackgroundTransparency=1, Size=UDim2.fromScale(1, 1), Image="rbxthumb://type=GameIcon&id=" .. tostring(game.GameId or game.PlaceId) .. "&w=150&h=150", ScaleType=Enum.ScaleType.Crop})
 round(icon, 10)
 text(header, "animecardzenith", UDim2.fromOffset(54, 6), UDim2.new(1, -62, 0, 19), 16).Font = Enum.Font.BuilderSansBold
-local versionTag=text(header,"V70",UDim2.fromOffset(54,27),UDim2.fromOffset(32,14),10)
+local versionTag=text(header,"V71",UDim2.fromOffset(54,27),UDim2.fromOffset(32,14),10)
 versionTag.TextXAlignment=Enum.TextXAlignment.Center versionTag.BackgroundTransparency=.08 round(versionTag,4)
 skin(versionTag,"BackgroundColor3","selected") skin(versionTag,"TextColor3","accent")
 do
@@ -3274,9 +3274,15 @@ do
         end)
     end
     local completed=setmetatable({},{__mode="k"})
+    local visitedGate
+    manager.gateQueued=function()
+        if not manager.autoGateway then return false end
+        local g=current()
+        return g~=nil and not completed[g] and (failed[g] or 0)<3
+    end
     manager.markGateDone=function(gate)
         if gate then completed[gate]=true end
-        show("Gateway visit finished. Returning to raid.")
+        show("Gateway visit finished.")
     end
     local function join(gate,manual)
         if not manual and completed[gate] then return end
@@ -3287,10 +3293,13 @@ do
         local root=char and char:FindFirstChild("HumanoidRootPart")
         if not root then show("Character is not ready.") return end
         if not manual and (not manager.autoGateway or current()~=gate) then return end
+        if not manual and manager.fishingTravelBusy and manager.fishingTravelBusy() then return end
+        if not manual and player:GetAttribute("OnFishingIsland") and manager.gateQueued() then return end
         if not manager.pauseRaidForGate then return end
         local allowed,reason=manager.pauseRaidForGate(gate,char,manual)
         if not allowed then show(reason) return end
         manager.enteringGate=true
+        visitedGate=gate
         joining=true lastAttempt[gate]=os.clock()
         task.spawn(function()
             local ok,err=pcall(function()
@@ -3441,6 +3450,9 @@ do
     if workspace.ChildAdded then listeners[#listeners+1]=workspace.ChildAdded:Connect(attach) end
     if active then attach(active) end
     listeners[#listeners+1]=player:GetAttributeChangedSignal("InGateway"):Connect(function()
+        if not player:GetAttribute("InGateway") and visitedGate then
+            completed[visitedGate]=true visitedGate=nil
+        end
         if player:GetAttribute("InGateway") then
             if manager.raidTrip then manager.raidTrip.inside=true end
             show("Joined gateway.")
@@ -4279,6 +4291,7 @@ do
     text(diffRow,"Difficulty",UDim2.fromOffset(10,0),UDim2.new(1,-190,1,0),13)
     local diffButton=button(diffRow,"Normal",UDim2.new(1,-174,0,6),UDim2.fromOffset(164,32)) diffButton.Name="AutoRaidDifficulty" dropdownChevron(diffButton)
     local statusLabel=text(panelRow(raidPane,64),"Off. Dash + jump to NPCs, wait 1s, then move on.",UDim2.fromOffset(10,0),UDim2.new(1,-20,1,0),12) statusLabel.Name="AutoRaidStatus"
+    manager.ui.raidEnergy=text(panelRow(raidPane,40),"Checking fishing energy...",UDim2.fromOffset(10,0),UDim2.new(1,-20,1,0),12)
     local runClock=text(panelRow(raidPane,40),"Run time: waiting for raid start",UDim2.fromOffset(10,0),UDim2.new(1,-20,1,0),12)
     runClock.Name="RaidRunTime"
     panelLabel(raidPane,"LAST 5 RAID RUNS")
@@ -4325,9 +4338,27 @@ do
         local char=player.Character local humanoid=char and char:FindFirstChildOfClass("Humanoid") local root=char and char:FindFirstChild("HumanoidRootPart")
         if walking and humanoid and root then humanoid:MoveTo(root.Position) end
     end
+    function manager.pauseRaidForFishing()
+        if manager.raidTrip then manager.raidTrip.fishing=true return true end
+        local id=player:GetAttribute("InRaid")
+        if not id then return true end
+        if not manager.autoRaid.enabled or id~=manager.autoRaid.raid or finished then return false end
+        local char=player.Character
+        if not char then return false end
+        local spec=raidSpec()
+        local folder=spec and spec.Map and workspace:FindFirstChild(spec.Map.Folder or "")
+        manager.raidTrip={raid=id,fishing=true,pivot=char:GetPivot(),run=folder and folder:FindFirstChild("Run"),doneTrying=true}
+        stopMoving()
+        return true
+    end
     function manager.pauseRaidForGate(gate,char,manual)
         local trip=manager.raidTrip
         if trip then
+            if trip.fishing then
+                trip.gate=gate trip.inside=false trip.exited=false trip.returning=false
+                trip.doneTrying=false trip.retryDeadline=os.clock()+35
+                return true
+            end
             if trip.gate~=gate or trip.inside or trip.returning then return false,"Returning to the previous raid." end
             return true
         end
@@ -4364,7 +4395,7 @@ do
     end
     local function resumeTrip(trip)
         if not manager.autoRaid.enabled then manager.raidTrip=nil return end
-        if not trip.inside and not trip.doneTrying and manager.autoGateway and trip.gate.Parent==workspace:FindFirstChild("ActiveGateway") and trip.gate.Parent and os.clock()<(trip.retryDeadline or 0)
+        if not trip.inside and not trip.doneTrying and manager.autoGateway and trip.gate and trip.gate.Parent==workspace:FindFirstChild("ActiveGateway") and trip.gate.Parent and os.clock()<(trip.retryDeadline or 0)
             and (manager.gatewayChoice=="Any" or manager.gatewayChoice==trip.gate.Name) then
             statusLabel.Text="Raid paused. Waiting for gateway retry." return
         end
@@ -4372,6 +4403,11 @@ do
         if now<(trip.waitUntil or 0) then return end
         if trip.invalid or finished or manager.autoRaid.raid~=trip.raid or (party and party.Raid and party.Raid~=trip.raid)
             or (party and party.State=="lobby") then
+            if trip.fishing and (finished or trip.closed or (party and party.State=="lobby")) then
+                manager.raidTrip=nil lastRequest=now
+                statusLabel.Text="Previous raid finished. Resuming Auto Raid."
+                return
+            end
             manager.autoRaid.enabled=false manager.raidTrip=nil
             manager.refreshAutoRaid() remember()
             statusLabel.Text="Previous raid ended. Auto Raid stopped without starting another run."
@@ -4727,6 +4763,15 @@ do
         if trip and trip.inside and not trip.exited then
             trip.exited=true trip.waitUntil=now+1
             manager.markGateDone(trip.gate)
+        end
+        if manager.gateQueued and manager.gateQueued() then
+            if walking then stopMoving() end
+            statusLabel.Text="Waiting for gateway entry." task.delay(.25,pulse) return
+        end
+        if manager.fishingPriority and manager.fishingPriority() then
+            if walking then stopMoving() end
+            if finished and now-lastRequest>4 and event then event:FireServer("return") lastRequest=now end
+            statusLabel.Text="Paused for Fishing." task.delay(.25,pulse) return
         end
         if manager.raidTrip then
             local ok,err=pcall(resumeTrip,manager.raidTrip)
@@ -5198,7 +5243,7 @@ do
         local req=nextArea and nextArea.Unlock
         info.Text=(areas[i] or areas[top]).Name.." | Energy: "..tostring(player:GetAttribute("FishingEnergy") or "?").." | Total: "..tostring(s.Total or 0)
         progress.Text=req and (areas[top].Name.." → "..nextArea.Name.." | "..n.."/"..req.Catches.." catches · "..m.."/"..req.Species.." species") or "All fishing areas unlocked."
-        if not options.enabled or not options.advance then return end
+        if not options.enabled or not options.advance or manager.enteringGate or player:GetAttribute("InGateway") then return end
         if i<top then goal=top elseif goal and goal<=i then goal=nil end
         if req and n>=req.Catches and m>=req.Species and os.clock()>=nextUnlock then
             nextUnlock=os.clock()+15
@@ -5305,8 +5350,125 @@ do
             end
         end
     end
+    local energyLine=label(40,"Checking energy...") energyLine.Parent.LayoutOrder=-1
+    local lastCheck,nextTravel,travel,pausedUntil,lastPier=0,0,nil,0,nil
+    local travelFolder=RS:FindFirstChild("FishingTravel")
+    local ask=travelFolder and travelFolder:FindFirstChild("Ask")
+    local answer=travelFolder and travelFolder:FindFirstChild("Answer")
+    manager.fishingTravelBusy=function() return travel~=nil end
+    local function gateFirst()
+        local id=player:GetAttribute("InGateway")
+        return manager.enteringGate or (id and id~=manager.expiredGate) or (manager.gateQueued and manager.gateQueued())
+    end
+    local function wantsFish()
+        local id=player:GetAttribute("InRaid")
+        if id and (not manager.autoRaid or not manager.autoRaid.enabled or manager.autoRaid.raid~=id) then return false end
+        return options.enabled and areas and request and os.clock()>=pausedUntil and (tonumber(player:GetAttribute("FishingEnergy")) or 0)>0
+    end
+    manager.fishingPriority=function()
+        return travel~=nil or wantsFish() or player:GetAttribute("OnFishingIsland")==true
+    end
+    local function displayEnergy()
+        local energy=tonumber(player:GetAttribute("FishingEnergy"))
+        local stamp=tonumber(player:GetAttribute("FishingEnergyNext"))
+        local left=stamp and math.ceil(stamp-workspace:GetServerTimeNow())
+        local msg="Fishing energy: "..tostring(energy or "?")
+        if energy and energy>=(data.ENERGY_MAX or 160) then msg=msg.." | Full"
+        elseif left and left>0 then
+            msg=msg..string.format(" | +%d in %02d:%02d:%02d",data.ENERGY_REFILL or 40,math.floor(left/3600),math.floor(left/60)%60,left%60)
+        elseif options.enabled and not player:GetAttribute("OnFishingIsland") and os.clock()-lastCheck>30 then
+            lastCheck=os.clock()
+            task.spawn(function() pcall(function() request:InvokeServer("State") end) end)
+        end
+        energyLine.Text=msg
+        if manager.ui.raidEnergy then manager.ui.raidEnergy.Text=msg end
+    end
+    if ask and answer then
+        local connection=ask.OnClientEvent:Connect(function(packet)
+            local token=travel
+            if not alive or not token or not token.prompted or token.sent or type(packet)~="table" or not packet.Dest then return end
+            if token.toIsland and (gateFirst() or not wantsFish()) then return end
+            if not token.toIsland and not player:GetAttribute("OnFishingIsland") then return end
+            token.sent=true
+            answer:FireServer(packet.Dest,true)
+            local dialog=playerGui:FindFirstChild("FishingTravelUI")
+            if dialog then dialog.Enabled=false end
+        end)
+        gui.Destroying:Connect(function() connection:Disconnect() end)
+    end
+    local function ferry(toIsland)
+        if travel or os.clock()<nextTravel then return end
+        local char=player.Character
+        local root=char and char:FindFirstChild("HumanoidRootPart")
+        if not root or not ask or not answer or type(fireproximityprompt)~="function" then
+            feedback.Text="Fishing travel unavailable. Use Nyaw or the return post."
+            if toIsland then pausedUntil=os.clock()+30 end
+            return
+        end
+        local token={toIsland=toIsland}
+        travel=token
+        task.spawn(function()
+            local ok=pcall(function()
+                reset()
+                if char:FindFirstChild("Fishing Rod") then
+                    task.spawn(function() pcall(function() request:InvokeServer("Rod",false) end) end)
+                end
+                local location=toIsland and Vector3.new(-30167.352,56.249,29704.572) or Vector3.new(-31340,45.899,25014)
+                for i=1,35 do
+                    if not alive or player.Character~=char or travel~=token then return end
+                    if (player:GetAttribute("OnFishingIsland")==true)==toIsland then return end
+                    if toIsland and (gateFirst() or not wantsFish()) then return end
+                    local host=workspace:FindFirstChild(toIsland and "FishingNyaw" or "FishingIsland")
+                    if host and not toIsland then host=host:FindFirstChild("ReturnPost",true) end
+                    local prompt=host and host:FindFirstChild("FishingTravel",true)
+                    local part=prompt and prompt.Parent
+                    local p=part and part:IsA("BasePart") and part.Position or location
+                    if not token.prompted and (root.Position-p).Magnitude>6 then
+                        manager.moveToPoint({p.X,p.Y,p.Z+3})
+                    elseif prompt and prompt.Enabled and not token.prompted and (root.Position-p).Magnitude<=prompt.MaxActivationDistance then
+                        token.prompted=true
+                        fireproximityprompt(prompt)
+                    end
+                    task.wait(.2)
+                end
+            end)
+            if not alive then return end
+            travel=nil nextTravel=os.clock()+2
+            if ok and (player:GetAttribute("OnFishingIsland")==true)==toIsland then
+                state=nil nextRead=0 nextCast=os.clock()+2
+                if toIsland then goal=lastPier lastPier=nil end
+            elseif not (toIsland and gateFirst()) then
+                feedback.Text="Travel unconfirmed. Retrying shortly."
+                if toIsland then pausedUntil=os.clock()+30 else nextTravel=os.clock()+5 end
+            end
+        end)
+    end
+    local function route()
+        displayEnergy()
+        local on=player:GetAttribute("OnFishingIsland")==true
+        local gate=gateFirst()
+        local raid=manager.autoRaid and manager.autoRaid.enabled
+        if travel then feedback.Text=travel.toIsland and "Travelling via Nyaw..." or "Returning to lobby..." return true end
+        if gate then
+            if on and not player:GetAttribute("InGateway") and not manager.enteringGate then
+                if state then lastPier=tonumber(state.Area) end
+                ferry(false)
+            end
+            reset() feedback.Text="Paused for gateway." return true
+        end
+        if not on and wantsFish() then
+            if manager.pauseRaidForFishing and not manager.pauseRaidForFishing() then return true end
+            ferry(true) return true
+        end
+        if on and raid and player:GetAttribute("FishingEnergy")~=nil and not wantsFish() and (not options.enabled or (track and track.Visible)~=true and not workspace:FindFirstChild("Bobber") and os.clock()>=nextCast) then
+            if state then lastPier=tonumber(state.Area) end
+            ferry(false) return true
+        end
+        return false
+    end
     local function pulse()
         if not request or not areas then feedback.Text="Fishing data unavailable." return end
+        if route() then return end
         if not player:GetAttribute("OnFishingIsland") then
             state=nil goal=nil
             info.Text="Travel via Misc > NPCs > Fishing (Nyaw)."
@@ -5326,7 +5488,13 @@ do
         if options.advance and goal then
             local current=tonumber(state.Area) or 1
             local aim=math.min(goal,current+1)
-            if aim>current and state.Unlocked[tostring(aim)] then moveToPier(root,aim) end
+            if aim>current and state.Unlocked[tostring(aim)] then
+                moveToPier(root,aim)
+            elseif aim==current then
+                goal=nil
+            else
+                nextRead=math.min(nextRead,os.clock()+2)
+            end
             return
         end
         if (tonumber(player:GetAttribute("FishingEnergy")) or 0)<=0 then feedback.Text="Waiting for energy refill." return end
