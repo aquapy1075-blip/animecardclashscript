@@ -30,7 +30,7 @@ if type(gethui)=="function" then
     if ok and typeof(host)=="Instance" then uiHost=host end
 end
 local old=uiHost:FindFirstChild("SkillTreeBuildUI") or (uiHost~=playerGui and playerGui:FindFirstChild("SkillTreeBuildUI"))
-if old and old:GetAttribute("BuildVersion") == 72 then
+if old and old:GetAttribute("BuildVersion") == 73 then
     old.Enabled = true
     old.DisplayOrder=2147483647
     local window = old:FindFirstChild("Window")
@@ -273,7 +273,7 @@ local window = make("Frame", gui, {
     Position = UDim2.fromScale(0.5, 0.5), AnchorPoint = Vector2.new(0.5, 0.5),
     BackgroundColor3 = C.bg, BorderSizePixel = 0,
 })
-gui:SetAttribute("BuildVersion", 72)
+gui:SetAttribute("BuildVersion", 73)
 round(window, 18)
 make("UIStroke", window, {Thickness=1, Transparency=0.38, Color=C.accent})
 make("Frame", window, {Name="AccentLine", Position=UDim2.fromOffset(18, 0), Size=UDim2.new(1, -36, 0, 2), BackgroundColor3=C.accent, BorderSizePixel=0})
@@ -289,7 +289,7 @@ round(iconTile, 10)
 local icon = make("ImageLabel", iconTile, {BackgroundTransparency=1, Size=UDim2.fromScale(1, 1), Image="rbxthumb://type=GameIcon&id=" .. tostring(game.GameId or game.PlaceId) .. "&w=150&h=150", ScaleType=Enum.ScaleType.Crop})
 round(icon, 10)
 text(header, "animecardzenith", UDim2.fromOffset(54, 6), UDim2.new(1, -62, 0, 19), 16).Font = Enum.Font.BuilderSansBold
-local versionTag=text(header,"V72",UDim2.fromOffset(54,27),UDim2.fromOffset(32,14),10)
+local versionTag=text(header,"V73",UDim2.fromOffset(54,27),UDim2.fromOffset(32,14),10)
 versionTag.TextXAlignment=Enum.TextXAlignment.Center versionTag.BackgroundTransparency=.08 round(versionTag,4)
 skin(versionTag,"BackgroundColor3","selected") skin(versionTag,"TextColor3","accent")
 do
@@ -3293,8 +3293,7 @@ do
         local root=char and char:FindFirstChild("HumanoidRootPart")
         if not root then show("Character is not ready.") return end
         if not manual and (not manager.autoGateway or current()~=gate) then return end
-        if not manual and manager.fishingTravelBusy and manager.fishingTravelBusy() then return end
-        if not manual and player:GetAttribute("OnFishingIsland") and manager.gateQueued() then return end
+
         if not manager.pauseRaidForGate then return end
         local allowed,reason=manager.pauseRaidForGate(gate,char,manual)
         if not allowed then show(reason) return end
@@ -3303,47 +3302,106 @@ do
         joining=true lastAttempt[gate]=os.clock()
         task.spawn(function()
             local ok,err=pcall(function()
-                local candidates={}
-                if gate.Name=="Pizzaplex" then
-                    for _,model in ipairs(gate:GetChildren()) do
-                        if model.Name:match("^Poster") then
-                            local prompt=model:FindFirstChildWhichIsA("ProximityPrompt",true)
-                            local part=prompt and prompt.Parent
-                            if part and part:IsA("BasePart") and prompt.Enabled~=false then candidates[#candidates+1]={part=part,prompt=prompt,score=10} end
+                local function valid()
+                    return alive and not stopped and player.Character==char and root.Parent
+                        and gate.Parent and gate.Parent==workspace:FindFirstChild("ActiveGateway")
+                        and not player:GetAttribute("InGateway")
+                        and (manual or (manager.autoGateway and current()==gate))
+                end
+                local deadline=os.clock()+18
+                while player:GetAttribute("OnFishingIsland") or (manager.fishingTravelBusy and manager.fishingTravelBusy()) do
+                    if not valid() then return end
+                    assert(os.clock()<deadline,"Fishing Island return timed out")
+                    show("Returning from Fishing Island to lobby...")
+                    if manager.leaveFishingForGateway then manager.leaveFishingForGateway() end
+                    task.wait(.25)
+                end
+                if not valid() then return end
+                local lobby=Vector3.new(-29997,46,30889)
+                local ray=RaycastParams.new()
+                ray.FilterType=Enum.RaycastFilterType.Exclude
+                ray.FilterDescendantsInstances={char,gate}
+                ray.RespectCanCollide=true
+                local function land()
+                    root.AssemblyLinearVelocity=Vector3.zero
+                    root.AssemblyAngularVelocity=Vector3.zero
+                    char:PivotTo(CFrame.new(lobby))
+                end
+                show("Returning to lobby for "..gate.Name.."...")
+                if (root.Position-lobby).Magnitude>85 then land() end
+                deadline=os.clock()+12
+                local stable
+                repeat
+                    task.wait(.15)
+                    if not valid() then return end
+                    local p=root.Position
+                    local ground=workspace:Raycast(p+Vector3.new(0,1,0),Vector3.new(0,-12,0),ray)
+                    if (p-lobby).Magnitude>100 or p.Y<33 or p.Y>70 then
+                        stable=nil land()
+                    elseif ground and ground.Material~=Enum.Material.Water then
+                        stable=stable or os.clock()
+                        if os.clock()-stable>=.6 then break end
+                    else stable=nil end
+                    assert(os.clock()<deadline,"lobby terrain did not load")
+                until false
+                show("Lobby ready. Waiting for "..gate.Name.." entrance...")
+                local function scanEntrance()
+                    local candidates={}
+                    if gate.Name=="Pizzaplex" then
+                        for _,model in ipairs(gate:GetChildren()) do
+                            if model.Name:match("^Poster") then
+                                local prompt=model:FindFirstChildWhichIsA("ProximityPrompt",true)
+                                local part=prompt and prompt.Parent
+                                if part and part:IsA("BasePart") and prompt.Enabled~=false then candidates[#candidates+1]={part=part,prompt=prompt,score=10} end
+                            end
                         end
-                    end
-                elseif gate.Name=="Hell" then
-                    local shadow=gate:FindFirstChild("Shadow",true)
-                    local part=shadow and (shadow:IsA("BasePart") and shadow or shadow:FindFirstChildWhichIsA("BasePart",true))
-                    if part then candidates[1]={part=part,shadow=true,score=10} end
-                else
-                    local entrance=gate:FindFirstChild("Entrance",true)
-                    local sources={}
-                    if entrance then sources[1]=entrance end
-                    if gate.Name=="InfinityCastle" then
-                        for _,child in ipairs(gate:GetChildren()) do if child.Name:lower():find("door",1,true) then sources[#sources+1]=child end end
-                    end
-                    if #sources==0 then sources[1]=gate end
-                    for _,source in ipairs(sources) do
-                        if source:GetAttribute("Open")==false or source:GetAttribute("Closed")==true then continue end
-                        if source~=gate and source:IsA("Model") and source:FindFirstChildWhichIsA("BasePart",true) then
-                            local cf,size=source:GetBoundingBox()
-                            candidates[#candidates+1]={part=source,score=1,cf=cf,size=size}
+                    elseif gate.Name=="Hell" then
+                        local shadow=gate:FindFirstChild("Shadow",true)
+                        local part=shadow and (shadow:IsA("BasePart") and shadow or shadow:FindFirstChildWhichIsA("BasePart",true))
+                        if part then candidates[1]={part=part,shadow=true,score=10} end
+                    else
+                        local entrance=gate:FindFirstChild("Entrance",true)
+                        local sources={}
+                        if entrance then sources[1]=entrance end
+                        if gate.Name=="InfinityCastle" then
+                            for _,child in ipairs(gate:GetChildren()) do if child.Name:lower():find("door",1,true) then sources[#sources+1]=child end end
                         end
-                        if source:IsA("BasePart") then candidates[#candidates+1]={part=source,score=2} end
-                        for _,part in ipairs(source:GetDescendants()) do
-                            if part:IsA("BasePart") then
-                                local name=part.Name:lower()
-                                local score=(name:find("trigger",1,true) or name:find("hitbox",1,true) or name:find("touch",1,true)) and 10 or 0
-                                if score==0 and (name:find("portal",1,true) or name:find("core",1,true) or name:find("door",1,true)) then score=5 end
-                                if part:FindFirstChildOfClass("TouchTransmitter") then score=15 end
-                                if name=="entrance" then score=math.max(score,6) end
-                                if score>0 and part.CanTouch then candidates[#candidates+1]={part=part,score=score} end
+                        if #sources==0 then sources[1]=gate end
+                        for _,source in ipairs(sources) do
+                            if source:GetAttribute("Open")==false or source:GetAttribute("Closed")==true then continue end
+                            if source~=gate and source:IsA("Model") and source:FindFirstChildWhichIsA("BasePart",true) then
+                                local cf,size=source:GetBoundingBox()
+                                candidates[#candidates+1]={part=source,score=1,cf=cf,size=size}
+                            end
+                            if source:IsA("BasePart") then candidates[#candidates+1]={part=source,score=2} end
+                            for _,part in ipairs(source:GetDescendants()) do
+                                if part:IsA("BasePart") then
+                                    local name=part.Name:lower()
+                                    local score=(name:find("trigger",1,true) or name:find("hitbox",1,true) or name:find("touch",1,true)) and 10 or 0
+                                    if score==0 and (name:find("portal",1,true) or name:find("core",1,true) or name:find("door",1,true)) then score=5 end
+                                    if part:FindFirstChildOfClass("TouchTransmitter") then score=15 end
+                                    if name=="entrance" then score=math.max(score,6) end
+                                    if score>0 and part.CanTouch then candidates[#candidates+1]={part=part,score=score} end
+                                end
                             end
                         end
                     end
+                    for i=#candidates,1,-1 do
+                        local c=candidates[i]
+                        if ((c.cf or c.part.CFrame).Position-lobby).Magnitude>3000 then table.remove(candidates,i) end
+                    end
+                    return candidates
                 end
-                assert(#candidates>0,"entrance not loaded; retrying")
+                local candidates
+                deadline=os.clock()+15
+                repeat
+                    if not valid() then return end
+                    candidates=scanEntrance()
+                    if #candidates>0 then break end
+                    task.wait(.35)
+                until os.clock()>=deadline
+                if not valid() then return end
+                assert(#candidates>0,"entrance not loaded in lobby")
                 table.sort(candidates,function(a,b)
                     if a.score~=b.score then return a.score>b.score end
                     return (a.cf or a.part.CFrame).Position.Y<(b.cf or b.part.CFrame).Position.Y
@@ -3357,6 +3415,7 @@ do
                     assert(type(fireproximityprompt)=="function","executor prompt support unavailable")
                     manager.moveToPoint({target.part.Position.X,target.part.Position.Y,target.part.Position.Z},target.part)
                     task.wait(.25)
+                    if not valid() then return end
                     assert(gate.Parent and target.prompt.Parent,"gateway expired")
                     fireproximityprompt(target.prompt)
                 elseif target.shadow then
@@ -5481,6 +5540,12 @@ do
                 if toIsland then pausedUntil=os.clock()+30 else nextTravel=os.clock()+5 end
             end
         end)
+    end
+    manager.leaveFishingForGateway=function()
+        if not travel and player:GetAttribute("OnFishingIsland") then
+            if state then lastPier=tonumber(state.Area) end
+            ferry(false)
+        end
     end
     local function route()
         displayEnergy()
