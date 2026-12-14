@@ -30,7 +30,7 @@ if type(gethui)=="function" then
     if ok and typeof(host)=="Instance" then uiHost=host end
 end
 local old=uiHost:FindFirstChild("SkillTreeBuildUI") or (uiHost~=playerGui and playerGui:FindFirstChild("SkillTreeBuildUI"))
-if old and old:GetAttribute("BuildVersion") == 67 then
+if old and old:GetAttribute("BuildVersion") == 68 then
     old.Enabled = true
     old.DisplayOrder=2147483647
     local window = old:FindFirstChild("Window")
@@ -273,7 +273,7 @@ local window = make("Frame", gui, {
     Position = UDim2.fromScale(0.5, 0.5), AnchorPoint = Vector2.new(0.5, 0.5),
     BackgroundColor3 = C.bg, BorderSizePixel = 0,
 })
-gui:SetAttribute("BuildVersion", 67)
+gui:SetAttribute("BuildVersion", 68)
 round(window, 18)
 make("UIStroke", window, {Thickness=1, Transparency=0.38, Color=C.accent})
 make("Frame", window, {Name="AccentLine", Position=UDim2.fromOffset(18, 0), Size=UDim2.new(1, -36, 0, 2), BackgroundColor3=C.accent, BorderSizePixel=0})
@@ -289,7 +289,7 @@ round(iconTile, 10)
 local icon = make("ImageLabel", iconTile, {BackgroundTransparency=1, Size=UDim2.fromScale(1, 1), Image="rbxthumb://type=GameIcon&id=" .. tostring(game.GameId or game.PlaceId) .. "&w=150&h=150", ScaleType=Enum.ScaleType.Crop})
 round(icon, 10)
 text(header, "animecardzenith", UDim2.fromOffset(54, 6), UDim2.new(1, -62, 0, 19), 16).Font = Enum.Font.BuilderSansBold
-local versionTag=text(header,"V67",UDim2.fromOffset(54,27),UDim2.fromOffset(32,14),10)
+local versionTag=text(header,"V68",UDim2.fromOffset(54,27),UDim2.fromOffset(32,14),10)
 versionTag.TextXAlignment=Enum.TextXAlignment.Center versionTag.BackgroundTransparency=.08 round(versionTag,4)
 skin(versionTag,"BackgroundColor3","selected") skin(versionTag,"TextColor3","accent")
 do
@@ -1463,9 +1463,14 @@ return function(ctx)
         end)
         if ok and value[1] and value[2] and value[3] then return value end
     end
+    local function resolvePath(path)
+        if not path then return nil end
+        local obj=ctx.root
+        for _,key in ipairs(path) do obj=obj and obj:FindFirstChild(key) end
+        if obj and (obj:IsA("Model") or obj:IsA("BasePart")) then return obj end
+    end
     function app:scan()
-        -- NPC services are top-level models in this place. Avoid walking the
-        -- entire map (over 180k descendants in the live client) for each refresh.
+        -- Resolve nested service paths without scanning the entire map.
         local all=ctx.root:GetChildren()
         for _,container in ipairs(ctx.root:GetChildren()) do
             if (container:IsA("Folder") or container:IsA("Model")) and (container.Name=="NPCs" or container.Name=="Services" or container.Name=="Vendors") then
@@ -1479,20 +1484,20 @@ return function(ctx)
                 table.insert(byName[item.Name],item)
             end
         end
-        local entries,known={},{}
+        local entries,known={},{RaidNPC=true,EdwardElric=true,Deku=true,SkinNPC=true,PotionCrafterNPC=true,BorderTrialsNPC=true,LuckFountainNPC=true,CharmMerchantNPC=true,DailyChest=true}
         for _,saved in ipairs(ctx.catalog) do
-            local model
+            local model=resolvePath(saved.Path)
             local best=math.huge
-            for _,candidate in ipairs(byName[saved.Name] or {}) do
+            for _,candidate in ipairs(not saved.Path and byName[saved.Name] or {}) do
                 local p=position(candidate)
                 if p then
                     local d=(p[1]-saved.Position[1])^2+(p[2]-saved.Position[2])^2+(p[3]-saved.Position[3])^2
-                    if d<best then model=candidate best=d end
+                    if d<best and d<1000^2 then model=candidate best=d end
                 end
             end
             known[saved.Name]=true
             if not model or not self:isBoss(model) then
-                entries[#entries+1]={Id=saved.Name,Name=saved.Name,Label=saved.Label,Position=saved.Position,Model=model,Live=model~=nil}
+                entries[#entries+1]={Id=saved.Name,Name=saved.Name,Label=saved.Label,Position=saved.Position,Path=saved.Path,Model=model,Live=model~=nil}
             end
         end
         for _,model in ipairs(all) do
@@ -1521,7 +1526,7 @@ return function(ctx)
         local found=false
         for _,item in ipairs(self.entries) do if item==entry then found=true break end end
         if not found then self.status="Refresh the NPC list first." return false end
-        local target=entry.Model
+        local target=resolvePath(entry.Path) or entry.Model
         if target and (not target.Parent or not target:IsDescendantOf(ctx.root)) then target=nil end
         if target and self:isBoss(target) then self.status="Boss NPCs are excluded." return false end
         local point=position(target) or entry.Position
@@ -1536,28 +1541,42 @@ end
 
 end)()
 manager.npcCatalog={
-    {Name="TraitNPC",Label="Trait Reroll",Position={-380.229,5.919,69.518}},
-    {Name="SkinNPC",Label="Wardrobe",Position={-125.941,5.787,24.669}},
-    {Name="Deku",Label="Card Merger",Position={-203.25,4.0,-187.75}},
-    {Name="EvoBossShopNPC",Label="Evo Boss Shop",Position={-334.596,3.536,-36.488}},
+    {Name="TraitNPC",Label="Trait Reroll",Position={-29209.414,57.809,30534.047}},
     {Name="LANDSHARK1246EE3",Label="Landshark (EE3)",Position={-30879.361328125, 180.1812286376953, 29343.908203125}},
-    {Name="Index Chud",Label="Card Index",Position={-344.938,4.858,26.488}},
-    {Name="TowerGuardianNPC",Label="Infinite Tower",Position={-120.855,24.256,-855.109}},
-    {Name="PotionCrafterNPC",Label="Craft Potions",Position={-5.701,4.565,-95.007}},
-    {Name="RaidNPC",Label="Raid Lobby",Position={-84.0,4.0,-80.7}},
-    {Name="CardPackNPC",Label="Card Packs",Position={-267.0,5.802,-36.0}},
-    {Name="LANDSHARK1246Infinite",Label="Landshark (Infinite)",Position={-119.411,23.177,-874.419}},
-    {Name="BattleTowerNPC",Label="Battle Tower",Position={-69.505,23.931,-812.619}},
+    {Name="Index Chud",Label="Card Index",Position={-29111,60.6,30523.199}},
+    {Name="TowerGuardianNPC",Label="Infinite Tower (Old Lobby)",Position={-120.855,24.256,-855.109}},
+    {Name="CardPackNPC",Label="Card Packs (Old Lobby)",Position={-267.0,5.802,-36.0}},
+    {Name="LANDSHARK1246Infinite",Label="Landshark (Infinite) (Old Lobby)",Position={-119.411,23.177,-874.419}},
+    {Name="BattleTowerNPC",Label="Battle Tower (Old Lobby)",Position={-69.505,23.931,-812.619}},
     {Name="LANDSHARK1246CodeLock",Label="Landshark (Code Lock)",Position={-29319.46875, 253, 28623.767578125}},
-    {Name="AdvCharmMerchantNPC",Label="Advanced Charms",Position={-173.515,23.337,-795.383}},
+    {Name="AdvCharmMerchantNPC",Label="Advanced Charms (Old Lobby)",Position={-173.515,23.337,-795.383}},
     {Name="LANDSHARK1246Boat",Label="Landshark (Boat)",Position={10801.264,-546.839,-5051.923}},
     {Name="LANDSHARK1246EE2",Label="Landshark (EE2)",Position={4670.767578125, -156.6099090576172, -19176.8125}},
-    {Name="BorderTrialsNPC",Label="Border Trials",Position={-93.407,4.0,-77.309}},
-    {Name="SoleumSkins",Label="Soleum Wardrobe",Position={-443.427,38.936,-125.029}},
-    {Name="LuckFountainNPC",Label="Luck Fountain",Position={-127.37,14.624,49.292}},
+    {Name="SoleumSkins",Label="Soleum Wardrobe (Old Lobby)",Position={-443.427,38.936,-125.029}},
     {Name="LANDSHARK1246EE1",Label="Landshark (EE1)",Position={-2796.41015625, 14.572504043579102, -640.482421875}},
-    {Name="Muzashi PVP",Label="PVP",Position={-309.337,11.125,-178.892}},
-    {Name="CharmMerchantNPC",Label="Craft Charms",Position={111.3,25.715,122.815}},
+    {Name="Muzashi PVP",Label="PVP",Position={-29569.975,49.717,30662.062}},
+    {Name="JinMori",Label="Raid Lobby (Jin Mori)",Position={-31054,106.4,29485.199},Path={"NewLobby","AdventurersGuild","Interior","RaidHall","RaidDesk","JinMori"}},
+    {Name="Maomao",Label="Craft Potions (Maomao)",Position={-30360,46,30234.301},Path={"NewLobby","PotionApothecary","MainHall","Interior","Maomao"}},
+    {Name="Edward",Label="Card Merger (Edward)",Position={-30444.004,42.544,30522.098},Path={"NewLobby","AlchemistCourtyard","Edward"}},
+    {Name="GojoWardrobeNPC",Label="Wardrobe (Gojo)",Position={-29874,59.902,30086.5},Path={"NewLobby","BlessingGarden","GojoPavilion","Interior","GojoWardrobeNPC"}},
+    {Name="TrialKeeper",Label="Border Trials",Position={-31020,88.25,29970},Path={"NewLobby","BorderTrials","TrialKeeper"}},
+    {Name="EvoBossShopNPC",Label="Evo Boss Shop",Position={-29569,58.05,30138},Path={"NewLobby","UraharaShop","EvoBossShopNPC"}},
+    {Name="MarketCharmMerchant",Label="Craft Charms",Position={-30654.199,44.497,30401},Path={"NewLobby","MarketSquare","CharmMerchantStall","MarketCharmMerchant"}},
+    {Name="TavernBarkeep",Label="Lucky Draw Tavern",Position={-30590,44.5,30267.551},Path={"NewLobby","LuckyDrawTavern","TavernBarkeep"}},
+    {Name="MarketDailyChest",Label="Daily Chest",Position={-30531.688,44.915,30400.998},Path={"NewLobby","MarketSquare","DailyChestStall","MarketDailyChest","DailyChest"}},
+    {Name="BlackMarketNPC",Label="Black Market",Position={-30572.6,-144.5,30420},Path={"NewLobby","BlackMarket","SewerDen","Dealer","BlackMarketNPC"}},
+    {Name="Dokja",Label="Guild (Dokja)",Position={-30880,108,29305.299},Path={"NewLobby","AdventurersGuild","Interior","Reception","Dokja"}},
+    {Name="Sakamoto",Label="Guild Shop",Position={-30725,106.4,29372},Path={"NewLobby","AdventurersGuild","Interior","GuildShop","Checkout","Sakamoto"}},
+    {Name="Reze",Label="Guild Expeditions",Position={-30744.898,107.6,29370.504},Path={"NewLobby","AdventurersGuild","Interior","EastAisle","ExpeditionDesk","Reze"}},
+    {Name="Yamato",Label="Yamato",Position={-30087.643,36.916,30570.262},Path={"NewLobby","OldLobbyGuests","VergilYamato","Yamato","Sword2"}},
+    {Name="FishingNyaw",Label="Fishing (Nyaw)",Position={-30167.352,56.249,29704.572},Path={"FishingNyaw"}},
+    {Name="OfferingSouth",Label="Luck Fountain",Position={-30000,63.6,30093},Path={"NewFountain","BlessingFountain","Offerings","OfferingSouth","FountainTrigger"}},
+    {Name="WarTable",Label="Guild Wars",Position={-30772,147.7,29372},Path={"NewLobby","AdventurersGuild","Interior","GuildWarsRoom","WarTable","PromptAnchor"}},
+    {Name="DonationLedger",Label="Guild Donations",Position={-30747.699,179.7,29345},Path={"NewLobby","AdventurersGuild","Interior","GuildBar","DonationLedger","PromptAnchor"}},
+    {Name="WeddingLectern",Label="Marriage Island (Lectern)",Position={-29194,103.898,29566.98},Path={"NewLobby","MarriageChurch","Interior","Altar","WeddingLectern","pedestule","Trim_38"}},
+    {Name="grinchinf",Label="Christmas Tower",Position={-41,5,-29972},Path={"ChristmasWorld","TownSquare","MarketChalets","Chalet_ChristmasInfinite","grinchinf"}},
+    {Name="ElfShop",Label="Christmas Shop",Position={41,5,-29972},Path={"ChristmasWorld","TownSquare","MarketChalets","Chalet_ChristmasShop","ElfShop"}},
+    {Name="QuestElf",Label="Christmas Quests",Position={-17,3,-30018},Path={"ChristmasWorld","TownSquare","QuestElf"}},
 }
 do
     local ok,collection=pcall(function() return game:GetService("CollectionService") end)
@@ -3109,7 +3128,10 @@ do
         local now=os.clock()
         if now<readyAt then show("Yamato cooldown: "..math.ceil(readyAt-now).."s") return end
         if now<retryAt then return end
-        local sword=workspace:FindFirstChild("Yamato")
+        local lobby=workspace:FindFirstChild("NewLobby")
+        local guests=lobby and lobby:FindFirstChild("OldLobbyGuests")
+        local vergil=guests and guests:FindFirstChild("VergilYamato")
+        local sword=vergil and vergil:FindFirstChild("Yamato")
         local prompt=sword and sword:FindFirstChildWhichIsA("ProximityPrompt",true)
         if not prompt or prompt.Enabled==false then show("Waiting for Yamato to become available.") return end
         local target=prompt.Parent
