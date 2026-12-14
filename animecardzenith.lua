@@ -30,7 +30,7 @@ if type(gethui)=="function" then
     if ok and typeof(host)=="Instance" then uiHost=host end
 end
 local old=uiHost:FindFirstChild("SkillTreeBuildUI") or (uiHost~=playerGui and playerGui:FindFirstChild("SkillTreeBuildUI"))
-if old and old:GetAttribute("BuildVersion") == 63 then
+if old and old:GetAttribute("BuildVersion") == 64 then
     old.Enabled = true
     old.DisplayOrder=2147483647
     local window = old:FindFirstChild("Window")
@@ -273,7 +273,7 @@ local window = make("Frame", gui, {
     Position = UDim2.fromScale(0.5, 0.5), AnchorPoint = Vector2.new(0.5, 0.5),
     BackgroundColor3 = C.bg, BorderSizePixel = 0,
 })
-gui:SetAttribute("BuildVersion", 63)
+gui:SetAttribute("BuildVersion", 64)
 round(window, 18)
 make("UIStroke", window, {Thickness=1, Transparency=0.38, Color=C.accent})
 make("Frame", window, {Name="AccentLine", Position=UDim2.fromOffset(18, 0), Size=UDim2.new(1, -36, 0, 2), BackgroundColor3=C.accent, BorderSizePixel=0})
@@ -289,7 +289,7 @@ round(iconTile, 10)
 local icon = make("ImageLabel", iconTile, {BackgroundTransparency=1, Size=UDim2.fromScale(1, 1), Image="rbxthumb://type=GameIcon&id=" .. tostring(game.GameId or game.PlaceId) .. "&w=150&h=150", ScaleType=Enum.ScaleType.Crop})
 round(icon, 10)
 text(header, "animecardzenith", UDim2.fromOffset(54, 6), UDim2.new(1, -62, 0, 19), 16).Font = Enum.Font.BuilderSansBold
-local versionTag=text(header,"V63",UDim2.fromOffset(54,27),UDim2.fromOffset(32,14),10)
+local versionTag=text(header,"V64",UDim2.fromOffset(54,27),UDim2.fromOffset(32,14),10)
 versionTag.TextXAlignment=Enum.TextXAlignment.Center versionTag.BackgroundTransparency=.08 round(versionTag,4)
 skin(versionTag,"BackgroundColor3","selected") skin(versionTag,"TextColor3","accent")
 do
@@ -539,6 +539,47 @@ local miscTabs=make("Frame",miscRoot,{Name="MiscSections",Size=UDim2.new(1,0,0,4
 local miscPane=scrollPage("NPCServices",miscRoot)
 miscPane.Position=UDim2.fromOffset(0,44) miscPane.Size=UDim2.new(1,0,1,-44)
 panelLabel(miscPane,"TELEPORT / NPC SERVICES")
+do
+    local row=panelRow(miscPane,44)
+    local go=button(row,"Enter Christmas World",UDim2.fromOffset(6,6),UDim2.new(1,-12,0,32),C.accent)
+    local busy=false
+    go.Activated:Connect(function()
+        if busy then return end
+        busy=true
+        local ok,msg=pcall(function()
+            local lobby=workspace:FindFirstChild("NewLobby")
+            local gate=lobby and lobby:FindFirstChild("Gate_Christmas",true)
+            local zone=gate and gate:FindFirstChild("TouchZone",true)
+            local world=workspace:FindFirstChild("ChristmasWorld")
+            local back=world and world:FindFirstChild("Gate_ChristmasReturn",true)
+            local char=player.Character
+            local root=char and char:FindFirstChild("HumanoidRootPart")
+            local hum=char and char:FindFirstChildOfClass("Humanoid")
+            if not root or not hum or hum.Health<=0 then return "Character not ready." end
+            local function arrived()
+                return back and (root.Position-back:GetPivot().Position).Magnitude<1500
+            end
+            if arrived() then return "Already in Christmas World." end
+            if not zone or not zone:IsA("BasePart") or not zone.CanTouch then return "Christmas portal unavailable." end
+            manager.ui.npcStatus.Text="Entering Christmas World..."
+            local cf=zone.CFrame*CFrame.new(0,3.2-zone.Size.Y/2,0)
+            root.AssemblyLinearVelocity=Vector3.zero
+            char:PivotTo(cf*CFrame.new(0,0,3))
+            hum:MoveTo((cf*CFrame.new(0,0,-5)).Position)
+            for i=1,40 do
+                task.wait(.15)
+                if not gui.Parent or player.Character~=char then return "Travel interrupted." end
+                if arrived() then
+                    hum:MoveTo(root.Position)
+                    return "Entered Christmas World."
+                end
+            end
+            return "Entry unconfirmed. Walk through the Christmas portal."
+        end)
+        busy=false
+        if gui.Parent then manager.ui.npcStatus.Text=ok and msg or "Christmas travel failed." end
+    end)
+end
 manager.ui.npcStatus=text(panelRow(miscPane,46),"Click Refresh to find NPC services.",UDim2.fromOffset(10,0),UDim2.new(1,-20,1,0),13)
 do
     local row=panelRow(miscPane,44)
@@ -1389,7 +1430,7 @@ manager.npcCatalog={
     {Name="SkinNPC",Label="Wardrobe",Position={-125.941,5.787,24.669}},
     {Name="Deku",Label="Card Merger",Position={-203.25,4.0,-187.75}},
     {Name="EvoBossShopNPC",Label="Evo Boss Shop",Position={-334.596,3.536,-36.488}},
-    {Name="LANDSHARK1246EE3",Label="Landshark (EE3)",Position={-393.857,22.303,-6.107}},
+    {Name="LANDSHARK1246EE3",Label="Landshark (EE3)",Position={-30879.361328125, 180.1812286376953, 29343.908203125}},
     {Name="Index Chud",Label="Card Index",Position={-344.938,4.858,26.488}},
     {Name="TowerGuardianNPC",Label="Infinite Tower",Position={-120.855,24.256,-855.109}},
     {Name="PotionCrafterNPC",Label="Craft Potions",Position={-5.701,4.565,-95.007}},
@@ -1397,14 +1438,14 @@ manager.npcCatalog={
     {Name="CardPackNPC",Label="Card Packs",Position={-267.0,5.802,-36.0}},
     {Name="LANDSHARK1246Infinite",Label="Landshark (Infinite)",Position={-119.411,23.177,-874.419}},
     {Name="BattleTowerNPC",Label="Battle Tower",Position={-69.505,23.931,-812.619}},
-    {Name="LANDSHARK1246CodeLock",Label="Landshark (Code Lock)",Position={171.391,4.17,76.627}},
+    {Name="LANDSHARK1246CodeLock",Label="Landshark (Code Lock)",Position={-29319.46875, 253, 28623.767578125}},
     {Name="AdvCharmMerchantNPC",Label="Advanced Charms",Position={-173.515,23.337,-795.383}},
     {Name="LANDSHARK1246Boat",Label="Landshark (Boat)",Position={10801.264,-546.839,-5051.923}},
-    {Name="LANDSHARK1246EE2",Label="Landshark (EE2)",Position={6819.502,-166.505,8562.192}},
+    {Name="LANDSHARK1246EE2",Label="Landshark (EE2)",Position={4670.767578125, -156.6099090576172, -19176.8125}},
     {Name="BorderTrialsNPC",Label="Border Trials",Position={-93.407,4.0,-77.309}},
     {Name="SoleumSkins",Label="Soleum Wardrobe",Position={-443.427,38.936,-125.029}},
     {Name="LuckFountainNPC",Label="Luck Fountain",Position={-127.37,14.624,49.292}},
-    {Name="LANDSHARK1246EE1",Label="Landshark (EE1)",Position={-2789.799,3.94,-650.438}},
+    {Name="LANDSHARK1246EE1",Label="Landshark (EE1)",Position={-2796.41015625, 14.572504043579102, -640.482421875}},
     {Name="Muzashi PVP",Label="PVP",Position={-309.337,11.125,-178.892}},
     {Name="CharmMerchantNPC",Label="Craft Charms",Position={111.3,25.715,122.815}},
 }
@@ -1465,39 +1506,39 @@ end
 
 manager.eggGroups={
     {Key="Coins",Label="Hidden Coins",Reward="+2 Luck",Note="Use each coin's prompt after teleporting.",Points={
-        {Id="Coin1",Label="Hidden Coin 1",Kind="Item",Path={"EE's","Coin1"},AnchorPath={"EE's","Coin1"},Position={-352.388,1.963,36.871}},
-        {Id="Coin2",Label="Hidden Coin 2",Kind="Item",Path={"EE's","Coin2"},AnchorPath={"EE's","Coin2"},Position={119.683,11.052,128.913}},
-        {Id="Coin3",Label="Hidden Coin 3",Kind="Item",Path={"EE's","Coin3"},AnchorPath={"EE's","Coin3"},Position={88.181,10.468,-41.677}},
+        {Id="Coin1",Label="Hidden Coin 1",Kind="Item",Path={"Eastereggs","Coin1"},AnchorPath={"Eastereggs","Coin1"},Position={-29815.603515625, 58.22998046875, 29690.318359375}},
+        {Id="Coin2",Label="Hidden Coin 2",Kind="Item",Path={"Eastereggs","Coin2"},AnchorPath={"Eastereggs","Coin2"},Position={-30719.767578125, 106.33888244628906, 29366.0234375}},
+        {Id="Coin3",Label="Hidden Coin 3",Kind="Item",Path={"Eastereggs","Coin3"},AnchorPath={"Eastereggs","Coin3"},Position={-30011.814453125, 73.46484375, 30059.294921875}},
     }},
     {Key="Pages",Label="Pages",Reward="+2 Luck, +5% Border",Note="Interact with each page after teleporting.",Points={
-        {Id="Page1",Label="Page 1",Kind="Item",Path={"EE's","Page 1"},AnchorPath={"EE's","Page 1"},Position={-237.166,9.973,-187.13}},
-        {Id="Page2",Label="Page 2",Kind="Item",Path={"EE's","Page 2"},AnchorPath={"EE's","Page 2"},Position={-197.774,8.267,-26.31}},
-        {Id="Page3",Label="Page 3",Kind="Item",Path={"EE's","Page 3"},AnchorPath={"EE's","Page 3"},Position={180.968,6.621,-83.3}},
-        {Id="Page4",Label="Page 4",Kind="Item",Path={"EE's","Page 4"},AnchorPath={"EE's","Page 4"},Position={25.509,8.093,133.788}},
-        {Id="Page5",Label="Page 5",Kind="Item",Path={"EE's","Page 5"},AnchorPath={"EE's","Page 5"},Position={-99.42,42.687,99.011}},
-        {Id="Page6",Label="Page 6",Kind="Item",Path={"EE's","Page 6"},AnchorPath={"EE's","Page 6"},Position={-356.174,5.705,-177.834}},
-        {Id="Page7",Label="Page 7",Kind="Item",Path={"EE's","Page 7"},AnchorPath={"EE's","Page 7"},Position={-127.516,3.457,73.758}},
-        {Id="Page8",Label="Page 8",Kind="Item",Path={"EE's","Page 8"},AnchorPath={"EE's","Page 8"},Position={-19.175,9.641,-186.234}},
+        {Id="Page1",Label="Page 1",Kind="Item",Path={"Eastereggs","Page 1"},AnchorPath={"Eastereggs","Page 1"},Position={-29793.611328125, 18.109235763549805, 30937.064453125}},
+        {Id="Page2",Label="Page 2",Kind="Item",Path={"Eastereggs","Page 2"},AnchorPath={"Eastereggs","Page 2"},Position={-30245.83203125, 13.057329177856445, 30976.9765625}},
+        {Id="Page3",Label="Page 3",Kind="Item",Path={"Eastereggs","Page 3"},AnchorPath={"Eastereggs","Page 3"},Position={-31410.251953125, 11.3123779296875, 30914.533203125}},
+        {Id="Page4",Label="Page 4",Kind="Item",Path={"Eastereggs","Page 4"},AnchorPath={"Eastereggs","Page 4"},Position={-31351.7109375, 9.662463188171387, 32197.935546875}},
+        {Id="Page5",Label="Page 5",Kind="Item",Path={"Eastereggs","Page 5"},AnchorPath={"Eastereggs","Page 5"},Position={-29450.654296875, 13.44775390625, 32613.82421875}},
+        {Id="Page6",Label="Page 6",Kind="Item",Path={"Eastereggs","Page 6"},AnchorPath={"Eastereggs","Page 6"},Position={-31718.650390625, 8.175247192382812, 30824.2734375}},
+        {Id="Page7",Label="Page 7",Kind="Item",Path={"Eastereggs","Page 7"},AnchorPath={"Eastereggs","Page 7"},Position={-29212.142578125, 11.604357719421387, 31319.529296875}},
+        {Id="Page8",Label="Page 8",Kind="Item",Path={"Eastereggs","Page 8"},AnchorPath={"Eastereggs","Page 8"},Position={-30706.810546875, 9.654620170593262, 32010.501953125}},
     }},
     {Key="SukunaHunt",Label="Cursed Chants",Reward="+2 Luck",Note="Collect the five shrine objects in game.",Points={
-        {Id="Chant1",Label="Cursed Chant 1",Kind="Item",Path={"SukunaShrineCollectable1"},AnchorPath={"SukunaShrineCollectable1","Sketchfab_model","Malevolent Shrine.fbx","RootNode","MS_shrine","MS_shrine_GTA_Mtl_0_Node","MS_shrine_GTA_Mtl_0"},Position={-88.423,53.149,-905.023}},
-        {Id="Chant2",Label="Cursed Chant 2",Kind="Item",Path={"SukunaShrineCollectable2"},AnchorPath={"SukunaShrineCollectable2","Sketchfab_model","Malevolent Shrine.fbx","RootNode","MS_shrine","MS_shrine_GTA_Mtl_0_Node","MS_shrine_GTA_Mtl_0"},Position={7.211,1.336,-98.529}},
-        {Id="Chant3",Label="Cursed Chant 3",Kind="Item",Path={"SukunaShrineCollectable3"},AnchorPath={"SukunaShrineCollectable3","Sketchfab_model","Malevolent Shrine.fbx","RootNode","MS_shrine","MS_shrine_GTA_Mtl_0_Node","MS_shrine_GTA_Mtl_0"},Position={127.923,13.369,77.602}},
-        {Id="Chant4",Label="Cursed Chant 4",Kind="Item",Path={"SukunaShrineCollectable4"},AnchorPath={"SukunaShrineCollectable4","Sketchfab_model","Malevolent Shrine.fbx","RootNode","MS_shrine","MS_shrine_GTA_Mtl_0_Node","MS_shrine_GTA_Mtl_0"},Position={-140.733,4.196,262.446}},
-        {Id="Chant5",Label="Cursed Chant 5",Kind="Item",Path={"SukunaShrineCollectable5"},AnchorPath={"SukunaShrineCollectable5","Sketchfab_model","Malevolent Shrine.fbx","RootNode","MS_shrine","MS_shrine_GTA_Mtl_0_Node","MS_shrine_GTA_Mtl_0"},Position={-348.838,25.089,64.174}},
+        {Id="Chant1",Label="Cursed Chant 1",Kind="Item",Path={"Eastereggs","SukunaShrineCollectable1"},AnchorPath={"Eastereggs","SukunaShrineCollectable1","Sketchfab_model","Malevolent Shrine.fbx","RootNode","MS_shrine","MS_shrine_GTA_Mtl_0_Node","MS_shrine_GTA_Mtl_0"},Position={-30012.501953125, 57.023765563964844, 30473.552734375}},
+        {Id="Chant2",Label="Cursed Chant 2",Kind="Item",Path={"Eastereggs","SukunaShrineCollectable2"},AnchorPath={"Eastereggs","SukunaShrineCollectable2","Sketchfab_model","Malevolent Shrine.fbx","RootNode","MS_shrine","MS_shrine_GTA_Mtl_0_Node","MS_shrine_GTA_Mtl_0"},Position={-30890.85546875, 55.66959762573242, 30634.919921875}},
+        {Id="Chant3",Label="Cursed Chant 3",Kind="Item",Path={"Eastereggs","SukunaShrineCollectable3"},AnchorPath={"Eastereggs","SukunaShrineCollectable3","Sketchfab_model","Malevolent Shrine.fbx","RootNode","MS_shrine","MS_shrine_GTA_Mtl_0_Node","MS_shrine_GTA_Mtl_0"},Position={-31056.88671875, 144.6675262451172, 29484.9296875}},
+        {Id="Chant4",Label="Cursed Chant 4",Kind="Item",Path={"Eastereggs","SukunaShrineCollectable4"},AnchorPath={"Eastereggs","SukunaShrineCollectable4","Sketchfab_model","Malevolent Shrine.fbx","RootNode","MS_shrine","MS_shrine_GTA_Mtl_0_Node","MS_shrine_GTA_Mtl_0"},Position={-29179.607421875, 100.21768951416016, 29542.37109375}},
+        {Id="Chant5",Label="Cursed Chant 5",Kind="Item",Path={"Eastereggs","SukunaShrineCollectable5"},AnchorPath={"Eastereggs","SukunaShrineCollectable5","Sketchfab_model","Malevolent Shrine.fbx","RootNode","MS_shrine","MS_shrine_GTA_Mtl_0_Node","MS_shrine_GTA_Mtl_0"},Position={-29550.60546875, 73.48412322998047, 30138.29296875}},
     }},
     {Key="EEHunt",Label="Void Stalkers",Reward="+2 Luck, +10% Border",Note="EE1 / EE2 / EE3 Cleanse NPC locations.",Points={
-        {Id="Void1",Label="Cleanse NPC 1",Kind="NPC",Path={"LANDSHARK1246EE1"},AnchorPath={"LANDSHARK1246EE1","HumanoidRootPart"},Position={-2789.799,3.94,-650.438}},
-        {Id="Void2",Label="Cleanse NPC 2",Kind="NPC",Path={"LANDSHARK1246EE2"},AnchorPath={"LANDSHARK1246EE2","HumanoidRootPart"},Position={6819.502,-166.505,8562.192}},
-        {Id="Void3",Label="Cleanse NPC 3",Kind="NPC",Path={"LANDSHARK1246EE3"},AnchorPath={"LANDSHARK1246EE3","HumanoidRootPart"},Position={-393.857,22.303,-6.107}},
+        {Id="Void1",Label="Cleanse NPC 1",Kind="NPC",Path={"Eastereggs","LANDSHARK1246EE1"},AnchorPath={"Eastereggs","LANDSHARK1246EE1","HumanoidRootPart"},Position={-2796.41015625, 14.572504043579102, -640.482421875}},
+        {Id="Void2",Label="Cleanse NPC 2",Kind="NPC",Path={"Eastereggs","LANDSHARK1246EE2"},AnchorPath={"Eastereggs","LANDSHARK1246EE2","HumanoidRootPart"},Position={4670.767578125, -156.6099090576172, -19176.8125}},
+        {Id="Void3",Label="Cleanse NPC 3",Kind="NPC",Path={"Eastereggs","LANDSHARK1246EE3"},AnchorPath={"Eastereggs","LANDSHARK1246EE3","HumanoidRootPart"},Position={-30879.361328125, 180.1812286376953, 29343.908203125}},
     }},
     {Key="DialLock",Label="The Vault",Reward="+2 Luck",Note="Code-lock NPC location. Complete the puzzle in game.",Points={
-        {Id="CodeLockNPC",Label="Code-lock NPC",Kind="NPC",Path={"LANDSHARK1246CodeLock"},AnchorPath={"LANDSHARK1246CodeLock","HumanoidRootPart"},Position={171.391,4.17,76.627}},
+        {Id="CodeLockNPC",Label="Code-lock NPC",Kind="NPC",Path={"Eastereggs","LANDSHARK1246CodeLock"},AnchorPath={"Eastereggs","LANDSHARK1246CodeLock","HumanoidRootPart"},Position={-29319.46875, 253, 28623.767578125}},
     }},
     {Key="IshtarFlags",Label="Ishtar's Flags",Reward="+5 Luck",Note="Use Claim on each flag after teleporting.",Points={
-        {Id="Flag1",Label="Ishtar's Flag 1",Kind="Item",Path={"IshtarFlagOne"},AnchorPath={"IshtarFlagOne","Part"},Position={-3156.829,-332.97,3132.426}},
-        {Id="Flag2",Label="Ishtar's Flag 2",Kind="Item",Path={"IshtarFlagTwo"},AnchorPath={"IshtarFlagTwo","Part"},Position={-38563.238,439.188,3530.409}},
-        {Id="Flag3",Label="Ishtar's Flag 3",Kind="Item",Path={"IshtarFlagThree"},AnchorPath={"IshtarFlagThree","Part"},Position={5434.416,-362.006,-19220.174}},
+        {Id="Flag1",Label="Ishtar's Flag 1",Kind="Item",Path={"Eastereggs","IshtarFlagOne"},AnchorPath={"Eastereggs","IshtarFlagOne","Part"},Position={-3157.06005859375, -331.6719665527344, 3132.7001953125}},
+        {Id="Flag2",Label="Ishtar's Flag 2",Kind="Item",Path={"Eastereggs","IshtarFlagTwo"},AnchorPath={"Eastereggs","IshtarFlagTwo","Part"},Position={-38563.28125, 439.38616943359375, 3530.41064453125}},
+        {Id="Flag3",Label="Ishtar's Flag 3",Kind="Item",Path={"Eastereggs","IshtarFlagThree"},AnchorPath={"Eastereggs","IshtarFlagThree","Part"},Position={5434.41259765625, -361.85302734375, -19220.216796875}},
     }},
 }
 do
