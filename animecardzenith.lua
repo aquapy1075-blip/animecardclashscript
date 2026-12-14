@@ -30,7 +30,7 @@ if type(gethui)=="function" then
     if ok and typeof(host)=="Instance" then uiHost=host end
 end
 local old=uiHost:FindFirstChild("SkillTreeBuildUI") or (uiHost~=playerGui and playerGui:FindFirstChild("SkillTreeBuildUI"))
-if old and old:GetAttribute("BuildVersion") == 71 then
+if old and old:GetAttribute("BuildVersion") == 72 then
     old.Enabled = true
     old.DisplayOrder=2147483647
     local window = old:FindFirstChild("Window")
@@ -273,7 +273,7 @@ local window = make("Frame", gui, {
     Position = UDim2.fromScale(0.5, 0.5), AnchorPoint = Vector2.new(0.5, 0.5),
     BackgroundColor3 = C.bg, BorderSizePixel = 0,
 })
-gui:SetAttribute("BuildVersion", 71)
+gui:SetAttribute("BuildVersion", 72)
 round(window, 18)
 make("UIStroke", window, {Thickness=1, Transparency=0.38, Color=C.accent})
 make("Frame", window, {Name="AccentLine", Position=UDim2.fromOffset(18, 0), Size=UDim2.new(1, -36, 0, 2), BackgroundColor3=C.accent, BorderSizePixel=0})
@@ -289,7 +289,7 @@ round(iconTile, 10)
 local icon = make("ImageLabel", iconTile, {BackgroundTransparency=1, Size=UDim2.fromScale(1, 1), Image="rbxthumb://type=GameIcon&id=" .. tostring(game.GameId or game.PlaceId) .. "&w=150&h=150", ScaleType=Enum.ScaleType.Crop})
 round(icon, 10)
 text(header, "animecardzenith", UDim2.fromOffset(54, 6), UDim2.new(1, -62, 0, 19), 16).Font = Enum.Font.BuilderSansBold
-local versionTag=text(header,"V71",UDim2.fromOffset(54,27),UDim2.fromOffset(32,14),10)
+local versionTag=text(header,"V72",UDim2.fromOffset(54,27),UDim2.fromOffset(32,14),10)
 versionTag.TextXAlignment=Enum.TextXAlignment.Center versionTag.BackgroundTransparency=.08 round(versionTag,4)
 skin(versionTag,"BackgroundColor3","selected") skin(versionTag,"TextColor3","accent")
 do
@@ -5209,7 +5209,7 @@ do
     info=label(44,"Visit Nyaw to reach Fishing Island.")
     progress=label(50,"Waiting for fishing data.")
     feedback=label(52,"Off")
-    label(54,"Enter via Nyaw, then enable Auto Fishing. Keep the HOLD button clear while reeling.")
+    label(54,"Auto travel via Nyaw. Gate > Fishing > Raid. Keep the HOLD button clear while reeling.")
     panelLabel(pane,"Island progress")
     local rows={}
     if areas then for i,area in ipairs(areas) do rows[i]=label(44,area.Name) end end
@@ -5396,6 +5396,33 @@ do
         end)
         gui.Destroying:Connect(function() connection:Disconnect() end)
     end
+    local function waitForPier(char,root)
+        local start=os.clock()
+        local origin=Vector3.new(-31263.37,38,24932.35)
+        local ray=RaycastParams.new()
+        ray.FilterType=Enum.RaycastFilterType.Exclude
+        ray.FilterDescendantsInstances={char}
+        ray.RespectCanCollide=true
+        local stable
+        while alive and player.Character==char and os.clock()-start<8 do
+            if not player:GetAttribute("OnFishingIsland") or player:GetAttribute("InGateway") then return false end
+            if (root.Position-Vector3.new(-31330,root.Position.Y,25000)).Magnitude<180 then
+                local hit=workspace:Raycast(origin+Vector3.new(0,6,0),Vector3.new(0,-15,0),ray)
+                local floor=hit and hit.Material~=Enum.Material.Water and hit.Position.Y>=30 and hit.Position
+                local target=floor and floor+Vector3.new(0,3.3,0) or origin
+                if (root.Position-target).Magnitude>2 or root.AssemblyLinearVelocity.Y< -8 then
+                    root.AssemblyLinearVelocity=Vector3.zero
+                    char:PivotTo(CFrame.lookAt(target,target+Vector3.new(0,0,-1)))
+                end
+                if floor then
+                    stable=stable or os.clock()
+                    if os.clock()-stable>.45 then return true end
+                else stable=nil end
+            end
+            task.wait(.05)
+        end
+        return false
+    end
     local function ferry(toIsland)
         if travel or os.clock()<nextTravel then return end
         local char=player.Character
@@ -5416,7 +5443,13 @@ do
                 local location=toIsland and Vector3.new(-30167.352,56.249,29704.572) or Vector3.new(-31340,45.899,25014)
                 for i=1,35 do
                     if not alive or player.Character~=char or travel~=token then return end
-                    if (player:GetAttribute("OnFishingIsland")==true)==toIsland then return end
+                    if (player:GetAttribute("OnFishingIsland")==true)==toIsland then
+                        if toIsland then
+                            feedback.Text="Waiting for the fishing pier to load..."
+                            token.landed=waitForPier(char,root)
+                        end
+                        return
+                    end
                     if toIsland and (gateFirst() or not wantsFish()) then return end
                     local host=workspace:FindFirstChild(toIsland and "FishingNyaw" or "FishingIsland")
                     if host and not toIsland then host=host:FindFirstChild("ReturnPost",true) end
@@ -5436,7 +5469,13 @@ do
             travel=nil nextTravel=os.clock()+2
             if ok and (player:GetAttribute("OnFishingIsland")==true)==toIsland then
                 state=nil nextRead=0 nextCast=os.clock()+2
-                if toIsland then goal=lastPier lastPier=nil end
+                if toIsland then
+                    goal=lastPier lastPier=nil
+                    if not token.landed then
+                        options.enabled=false manager.refreshFishing() remember()
+                        feedback.Text="Pier not loaded. Auto Fishing stopped to avoid repeated travel."
+                    end
+                end
             elseif not (toIsland and gateFirst()) then
                 feedback.Text="Travel unconfirmed. Retrying shortly."
                 if toIsland then pausedUntil=os.clock()+30 else nextTravel=os.clock()+5 end
