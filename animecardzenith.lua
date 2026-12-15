@@ -30,7 +30,7 @@ if type(gethui)=="function" then
     if ok and typeof(host)=="Instance" then uiHost=host end
 end
 local old=uiHost:FindFirstChild("SkillTreeBuildUI") or (uiHost~=playerGui and playerGui:FindFirstChild("SkillTreeBuildUI"))
-if old and old:GetAttribute("BuildVersion") == 73 then
+if old and old:GetAttribute("BuildVersion") == 74 then
     old.Enabled = true
     old.DisplayOrder=2147483647
     local window = old:FindFirstChild("Window")
@@ -273,7 +273,7 @@ local window = make("Frame", gui, {
     Position = UDim2.fromScale(0.5, 0.5), AnchorPoint = Vector2.new(0.5, 0.5),
     BackgroundColor3 = C.bg, BorderSizePixel = 0,
 })
-gui:SetAttribute("BuildVersion", 73)
+gui:SetAttribute("BuildVersion", 74)
 round(window, 18)
 make("UIStroke", window, {Thickness=1, Transparency=0.38, Color=C.accent})
 make("Frame", window, {Name="AccentLine", Position=UDim2.fromOffset(18, 0), Size=UDim2.new(1, -36, 0, 2), BackgroundColor3=C.accent, BorderSizePixel=0})
@@ -289,7 +289,7 @@ round(iconTile, 10)
 local icon = make("ImageLabel", iconTile, {BackgroundTransparency=1, Size=UDim2.fromScale(1, 1), Image="rbxthumb://type=GameIcon&id=" .. tostring(game.GameId or game.PlaceId) .. "&w=150&h=150", ScaleType=Enum.ScaleType.Crop})
 round(icon, 10)
 text(header, "animecardzenith", UDim2.fromOffset(54, 6), UDim2.new(1, -62, 0, 19), 16).Font = Enum.Font.BuilderSansBold
-local versionTag=text(header,"V73",UDim2.fromOffset(54,27),UDim2.fromOffset(32,14),10)
+local versionTag=text(header,"V74",UDim2.fromOffset(54,27),UDim2.fromOffset(32,14),10)
 versionTag.TextXAlignment=Enum.TextXAlignment.Center versionTag.BackgroundTransparency=.08 round(versionTag,4)
 skin(versionTag,"BackgroundColor3","selected") skin(versionTag,"TextColor3","accent")
 do
@@ -3276,7 +3276,8 @@ do
     local completed=setmetatable({},{__mode="k"})
     local visitedGate
     manager.gateQueued=function()
-        if not manager.autoGateway then return false end
+        if not manager.autoGateway or player:GetAttribute("InGateway") then return false end
+        if manager.canYieldRaid and not manager.canYieldRaid() then return false end
         local g=current()
         return g~=nil and not completed[g] and (failed[g] or 0)<3
     end
@@ -4410,24 +4411,29 @@ do
         stopMoving()
         return true
     end
+    function manager.canYieldRaid()
+        local id=player:GetAttribute("InRaid")
+        return not finished and (not id or (manager.autoRaid.enabled and id==manager.autoRaid.raid))
+    end
     function manager.pauseRaidForGate(gate,char,manual)
+        local id=player:GetAttribute("InRaid")
+        if finished then return false,"Finishing raid before gateway entry." end
+        if id and (not manager.autoRaid.enabled or id~=manager.autoRaid.raid) then
+            return false,"Manual or different raid active."
+        end
         local trip=manager.raidTrip
+        if trip and (trip.invalid or (trip.closed and not id) or (party and party.State=="lobby")) then
+            manager.raidTrip=nil trip=nil
+        end
         if trip then
-            if trip.fishing then
-                trip.gate=gate trip.inside=false trip.exited=false trip.returning=false
-                trip.doneTrying=false trip.retryDeadline=os.clock()+35
-                return true
-            end
-            if trip.gate~=gate or trip.inside or trip.returning then return false,"Returning to the previous raid." end
+            -- A new gate replaces only the visit, never the original raid checkpoint.
+            trip.gate=gate trip.manual=manual trip.inside=false trip.exited=false
+            trip.returning=false trip.tries=0 trip.waitUntil=nil trip.missingSince=nil
+            trip.seenGate=false trip.doneTrying=false trip.retryDeadline=os.clock()+35
+            stopMoving()
             return true
         end
-        local id=player:GetAttribute("InRaid")
         if not id then return true end
-        if not manager.autoRaid.enabled then return false,"Manual raid active." end
-        if id~=manager.autoRaid.raid then return false,"Active raid differs from selection: "..tostring(id) end
-        if finished then
-            return false,"Raid result pending. Waiting for exit."
-        end
         local spec=raidSpec()
         local folder=spec and spec.Map and workspace:FindFirstChild(spec.Map.Folder or "")
         manager.raidTrip={gate=gate,raid=id,retryDeadline=os.clock()+35,pivot=char:GetPivot(),run=folder and folder:FindFirstChild("Run"),manual=manual}
@@ -4462,7 +4468,7 @@ do
         if now<(trip.waitUntil or 0) then return end
         if trip.invalid or finished or manager.autoRaid.raid~=trip.raid or (party and party.Raid and party.Raid~=trip.raid)
             or (party and party.State=="lobby") then
-            if trip.fishing and (finished or trip.closed or (party and party.State=="lobby")) then
+            if finished or (trip.closed and not player:GetAttribute("InRaid")) or (party and party.State=="lobby") then
                 manager.raidTrip=nil lastRequest=now
                 statusLabel.Text="Previous raid finished. Resuming Auto Raid."
                 return
@@ -4478,7 +4484,7 @@ do
         if not root or not hum or hum.Health<=0 then statusLabel.Text="Waiting for character to return." return end
         local id=player:GetAttribute("InRaid")
         local run,anchor,distance=raidLocation(raidSpec(),root)
-        if trip.closed and not id and (not run or run~=trip.run) then
+        if trip.closed and not id then
             trip.closedSince=trip.closedSince or now
             if now-trip.closedSince>8 then trip.invalid=true end
             statusLabel.Text="Checking previous raid after gate exit." return
@@ -4527,8 +4533,8 @@ do
             if kind=="party" or kind=="started" then
                 party=packet
                 if type(party)=="table" and (party.State=="boss" or party.State=="cinematic") then stopMoving() end
-                if type(party)=="table" and party.State=="lobby" then finished=false end
-                if kind=="started" and manager.raidTrip then manager.raidTrip.invalid=true end
+                if type(party)=="table" and party.State=="lobby" then finished=false manager.raidTrip=nil end
+                if kind=="started" then manager.raidTrip=nil end
                 if kind=="started" then raidStartedAt=os.clock() finished=false cleared={} visited=setmetatable({},{__mode="k"}) generation=generation+1 end
             elseif kind=="stageCleared" and type(packet)=="table" then cleared[packet.Marker or ""]=true
             -- raidView is emitted every combat tick, including ordinary raid NPCs.
@@ -4823,7 +4829,13 @@ do
             trip.exited=true trip.waitUntil=now+1
             manager.markGateDone(trip.gate)
         end
-        if manager.gateQueued and manager.gateQueued() then
+        -- A pending gate cannot own movement until join() has taken the checkpoint.
+        if finished then
+            if now-lastRequest>4 and event then event:FireServer("return") lastRequest=now end
+            statusLabel.Text="Finishing raid. Waiting for lobby."
+            task.delay(.25,pulse) return
+        end
+        if manager.gateQueued and manager.gateQueued() and not trip then
             if walking then stopMoving() end
             statusLabel.Text="Waiting for gateway entry." task.delay(.25,pulse) return
         end
