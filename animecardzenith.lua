@@ -289,7 +289,7 @@ round(iconTile, 10)
 local icon = make("ImageLabel", iconTile, {BackgroundTransparency=1, Size=UDim2.fromScale(1, 1), Image="rbxthumb://type=GameIcon&id=" .. tostring(game.GameId or game.PlaceId) .. "&w=150&h=150", ScaleType=Enum.ScaleType.Crop})
 round(icon, 10)
 text(header, "animecardzenith", UDim2.fromOffset(54, 6), UDim2.new(1, -62, 0, 19), 16).Font = Enum.Font.BuilderSansBold
-local versionTag=text(header,"V76",UDim2.fromOffset(54,27),UDim2.fromOffset(32,14),10)
+local versionTag=text(header,"V77",UDim2.fromOffset(54,27),UDim2.fromOffset(32,14),10)
 versionTag.TextXAlignment=Enum.TextXAlignment.Center versionTag.BackgroundTransparency=.08 round(versionTag,4)
 skin(versionTag,"BackgroundColor3","selected") skin(versionTag,"TextColor3","accent")
 do
@@ -4446,7 +4446,7 @@ do
     local diffRow=panelRow(raidPane,44)
     text(diffRow,"Difficulty",UDim2.fromOffset(10,0),UDim2.new(1,-190,1,0),13)
     local diffButton=button(diffRow,"Normal",UDim2.new(1,-174,0,6),UDim2.fromOffset(164,32)) diffButton.Name="AutoRaidDifficulty" dropdownChevron(diffButton)
-    local statusLabel=text(panelRow(raidPane,64),"Off. Dash + jump to NPCs, wait 1s, then move on.",UDim2.fromOffset(10,0),UDim2.new(1,-20,1,0),12) statusLabel.Name="AutoRaidStatus"
+    local statusLabel=text(panelRow(raidPane,64),"Map 1: walk only. Map 2: dash + jump.",UDim2.fromOffset(10,0),UDim2.new(1,-20,1,0),12) statusLabel.Name="AutoRaidStatus"
     manager.ui.raidEnergy=text(panelRow(raidPane,40),"Checking fishing energy...",UDim2.fromOffset(10,0),UDim2.new(1,-20,1,0),12)
     local runClock=text(panelRow(raidPane,40),"Run time: waiting for raid start",UDim2.fromOffset(10,0),UDim2.new(1,-20,1,0),12)
     runClock.Name="RaidRunTime"
@@ -4488,7 +4488,9 @@ do
         for _,diff in ipairs(spec and spec.Difficulties or {}) do if diff.Id==raw.difficulty then manager.autoRaid.difficulty=diff.Id break end end
         manager.refreshAutoRaid()
     end
+    local stall,recovery,nextReset=nil,nil,0
     local function stopMoving()
+        stall=nil
         stopDash() restoreJump()
         generation=generation+1
         local char=player.Character local humanoid=char and char:FindFirstChildOfClass("Humanoid") local root=char and char:FindFirstChild("HumanoidRootPart")
@@ -4604,7 +4606,7 @@ do
     end
     toggle.Activated:Connect(function()
         manager.autoRaid.enabled=not manager.autoRaid.enabled
-        if not manager.autoRaid.enabled then manager.raidTrip=nil stopMoving() end
+        if not manager.autoRaid.enabled then recovery=nil manager.raidTrip=nil stopMoving() end
         manager.refreshAutoRaid() remember()
     end)
     raidButton.Activated:Connect(function()
@@ -4631,12 +4633,13 @@ do
                 if type(party)=="table" and (party.State=="boss" or party.State=="cinematic") then stopMoving() end
                 if type(party)=="table" and party.State=="lobby" then finished=false manager.raidTrip=nil end
                 if kind=="started" then manager.raidTrip=nil end
-                if kind=="started" then raidStartedAt=os.clock() finished=false cleared={} visited=setmetatable({},{__mode="k"}) generation=generation+1 end
+                if kind=="started" then recovery=nil stall=nil nextReset=0 raidStartedAt=os.clock() finished=false cleared={} visited=setmetatable({},{__mode="k"}) generation=generation+1 end
             elseif kind=="stageCleared" and type(packet)=="table" then cleared[packet.Marker or ""]=true
             -- raidView is emitted every combat tick, including ordinary raid NPCs.
             -- Only authoritative party boss/cinematic states should stop the route.
             elseif kind=="result" then if manager.raidTrip then manager.raidTrip.invalid=true end if not finished then recordRun(packet) end finished=true stopMoving() lastRequest=os.clock()
             elseif kind=="closed" then
+                if recovery then recovery.closed=true end
                 if manager.raidTrip then manager.raidTrip.closed=true end
                 party=nil finished=false raidStartedAt=nil stopMoving()
             elseif kind=="toast" and manager.autoRaid.enabled then statusLabel.Text=tostring(packet) end
@@ -4665,13 +4668,84 @@ do
         table.sort(list,function(a,b) return a.rank==b.rank and a.distance<b.distance or a.rank<b.rank end)
         return list
     end
+    -- Map 1 only. Keep the timer across short pathfinding retries.
+    local function blockedRaid()
+        return manager.raidTrip or manager.enteringGate or player:GetAttribute("InGateway")
+            or (manager.gateQueued and manager.gateQueued())
+            or (manager.fishingPriority and manager.fishingPriority())
+            or cleared.Stage3 or finished or (party and (party.State=="boss" or party.State=="cinematic" or party.State=="lobby"))
+    end
+    local function checkStall(target,root,humanoid)
+        local now=os.clock()
+        if not stall or stall.target~=target.model or stall.root~=root or (root.Position-stall.origin).Magnitude>=4 then
+            stall={target=target.model,root=root,origin=root.Position,since=now}
+            return false
+        end
+        if now-stall.since<15 or now<nextReset or blockedRaid() then return false end
+        local spec=raidSpec()
+        local folder=spec and spec.Map and workspace:FindFirstChild(spec.Map.Folder)
+        local run=folder and folder:FindFirstChild("Run")
+        if not run or target.model.Parent~=run then stall=nil return false end
+        local spawnPart=folder:FindFirstChild(spec.Map.Spawn or "MahoragaRaidSpawn",true)
+        local pos=spawnPart and spawnPart:IsA("BasePart") and spawnPart.Position
+        if not pos then
+            local first=spec.Stages and spec.Stages[1]
+            for _,npc in ipairs(run:GetChildren()) do
+                if first and npc:GetAttribute("Stage")==first.Marker then
+                    local part=npc:FindFirstChild("HumanoidRootPart")
+                    if part then pos=part.Position break end
+                end
+            end
+        end
+        if not pos then pos=Vector3.new(5216.24,-364.15,-19164.52) end
+        recovery={old=player.Character,run=run,dest=pos+Vector3.new(0,4,0),deadline=now+35,tries=0}
+        nextReset=now+60
+        stopMoving()
+        statusLabel.Text="Stuck for 15s. Respawning for the same raid..."
+        humanoid.Health=0
+        return true
+    end
+    local function recoverRaid(now)
+        local rec=recovery
+        if not rec then return false end
+        if not manager.autoRaid.enabled or manager.autoRaid.raid~="Mahoraga" or finished then recovery=nil return false end
+        if now>=rec.deadline then
+            recovery=nil manager.autoRaid.enabled=false manager.refreshAutoRaid() remember()
+            statusLabel.Text="Raid return unconfirmed. Auto Raid paused."
+            return true
+        end
+        local char=player.Character
+        local hum=char and char:FindFirstChildOfClass("Humanoid")
+        local root=char and char:FindFirstChild("HumanoidRootPart")
+        if char==rec.old or not root or not hum or hum.Health<=0 then return true end
+        if rec.closed or player:GetAttribute("InRaid")~="Mahoraga" or not rec.run.Parent then
+            statusLabel.Text="Checking original raid. New runs blocked."
+            return true
+        end
+        local run,_,distance=raidLocation(raidSpec(),root)
+        if run~=rec.run then return true end
+        if distance<180 or (root.Position-rec.dest).Magnitude<18 then
+            recovery=nil lastRequest=now
+            statusLabel.Text="Back in the same raid. Walking to next NPC."
+            return true
+        end
+        if now>=(rec.nextTry or 0) and rec.tries<3 then
+            rec.tries=rec.tries+1 rec.nextTry=now+3
+            char:PivotTo(CFrame.new(rec.dest))
+            root.AssemblyLinearVelocity=Vector3.zero
+            hum:MoveTo(root.Position)
+            statusLabel.Text="Returning to Divine General..."
+        end
+        return true
+    end
     local function walk(target)
+        local walkOnly=manager.autoRaid.raid=="Mahoraga"
         local char=player.Character local humanoid=char and char:FindFirstChildOfClass("Humanoid") local root=char and char:FindFirstChild("HumanoidRootPart")
         if not humanoid or not root or humanoid.Health<=0 then return end
         local token=generation walking=true
         task.spawn(function()
             local ok,err=pcall(function()
-                boostJump(humanoid)
+                if not walkOnly then boostJump(humanoid) end
                 local function active()
                     return valid(token,char) and humanoid.Health>0 and root.Parent and target.model.Parent and target.part.Parent and not cleared[target.model:GetAttribute("Stage") or ""]
                 end
@@ -4745,13 +4819,14 @@ do
                     local goal=delta.Magnitude>160 and root.Position+delta.Unit*160 or destination
                     local points
                     statusLabel.Text="Moving to "..target.model.Name.." | "..math.floor(delta.Magnitude).." studs"
-                    local hop=hopTarget(goal)
+                    if walkOnly and checkStall(target,root,humanoid) then return end
+                    local hop=not walkOnly and hopTarget(goal)
                     if hop then
                         points={{Position=hop,Action=Enum.PathWaypointAction.Jump}}
                     elseif clearRoute(goal) then
                         points={{Position=goal}}
                     else
-                        local path=game:GetService("PathfindingService"):CreatePath({AgentRadius=2,AgentHeight=5,AgentCanJump=true,WaypointSpacing=12})
+                        local path=game:GetService("PathfindingService"):CreatePath({AgentRadius=2,AgentHeight=5,AgentCanJump=not walkOnly,WaypointSpacing=12})
                         local computed=false local pathOK=false
                         task.spawn(function() pathOK=pcall(function() path:ComputeAsync(root.Position,goal) end) computed=true end)
                         local deadline=os.clock()+2
@@ -4774,7 +4849,7 @@ do
                             local segment=waypoint.Position-waypointStart
                             local segmentFlat=Vector3.new(segment.X,0,segment.Z)
                             local waypointJumped=false
-                            if waypoint.Action==Enum.PathWaypointAction.Jump then waypointJumped=jumpNow() end
+                            if not walkOnly and waypoint.Action==Enum.PathWaypointAction.Jump then waypointJumped=jumpNow() end
                             local function passedWaypoint()
                                 local remaining=flatDistance(root.Position,waypoint.Position)
                                 if remaining<4 then return true end
@@ -4805,14 +4880,14 @@ do
                                 if nearWaypoint(waypoint.Position) then break end
                                 local travel=flatDistance(root.Position,waypoint.Position)
                                 local levelTravel=math.abs(root.Position.Y-waypoint.Position.Y)<4 and travel>12
-                                if not waypointJumped and (hopTarget(waypoint.Position) or now-lastProgress>.65 or (levelTravel and now-lastJump>=1.4)) then
+                                if not walkOnly and not waypointJumped and (hopTarget(waypoint.Position) or now-lastProgress>.65 or (levelTravel and now-lastJump>=1.4)) then
                                     waypointJumped=jumpNow() or waypointJumped
                                 end
                                 if now-lastProgress>1.5 or now>deadline then break end
                         local delta=waypoint.Position-root.Position
                         local flat=Vector3.new(delta.X,0,delta.Z)
                         -- Match the game's dash speed; shorten bursts near turns/NPCs.
-                        if params and flat.Magnitude>7 and delta.Y<5 and delta.Y> -18 and now-lastDash>=1.1 and not dashForce then
+                        if not walkOnly and params and flat.Magnitude>7 and delta.Y<5 and delta.Y> -18 and now-lastDash>=1.1 and not dashForce then
                             local params=RaycastParams.new()
                             params.FilterType=Enum.RaycastFilterType.Exclude
                             params.FilterDescendantsInstances={char}
@@ -4863,6 +4938,7 @@ do
                 end
                 stopDash()
                 if active() and reached() then
+                    stall=nil
                     visited[target.model]=true
                     humanoid:MoveTo(root.Position)
                     local prompt=target.model:FindFirstChildWhichIsA("ProximityPrompt",true)
@@ -4945,6 +5021,11 @@ do
             if not ok then statusLabel.Text="Raid return pending: "..tostring(err) end
             task.delay(.25,pulse) return
         end
+        if recovery then
+            local ok,waiting=pcall(recoverRaid,now)
+            if not ok then statusLabel.Text="Retrying raid return..." end
+            if not ok or waiting then task.delay(.25,pulse) return end
+        end
         if raidStartedAt then runClock.Text="Run time: "..duration(os.clock()-raidStartedAt) end
         if manager.autoRaid.enabled and not walking then
             local spec=raidSpec() local now=os.clock()
@@ -4957,6 +5038,7 @@ do
                 else
                     local char=player.Character local root=char and char:FindFirstChild("HumanoidRootPart")
                     local list=root and targets(spec,root) or {}
+                    if not list[1] then stall=nil end
                     if list[1] then walk(list[1])
                     elseif now-lastRequest>8 then visited=setmetatable({},{__mode="k"}) lastRequest=now statusLabel.Text="Route visited. Checking for next stage / retry."
                     else statusLabel.Text="Waiting for raid NPCs / next stage." end
