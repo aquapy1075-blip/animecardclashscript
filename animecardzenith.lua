@@ -30,7 +30,7 @@ if type(gethui)=="function" then
     if ok and typeof(host)=="Instance" then uiHost=host end
 end
 local old=uiHost:FindFirstChild("SkillTreeBuildUI") or (uiHost~=playerGui and playerGui:FindFirstChild("SkillTreeBuildUI"))
-if old and old:GetAttribute("BuildVersion") == 74 then
+if old and old:GetAttribute("BuildVersion") == 75 then
     old.Enabled = true
     old.DisplayOrder=2147483647
     local window = old:FindFirstChild("Window")
@@ -273,7 +273,7 @@ local window = make("Frame", gui, {
     Position = UDim2.fromScale(0.5, 0.5), AnchorPoint = Vector2.new(0.5, 0.5),
     BackgroundColor3 = C.bg, BorderSizePixel = 0,
 })
-gui:SetAttribute("BuildVersion", 74)
+gui:SetAttribute("BuildVersion", 75)
 round(window, 18)
 make("UIStroke", window, {Thickness=1, Transparency=0.38, Color=C.accent})
 make("Frame", window, {Name="AccentLine", Position=UDim2.fromOffset(18, 0), Size=UDim2.new(1, -36, 0, 2), BackgroundColor3=C.accent, BorderSizePixel=0})
@@ -289,7 +289,7 @@ round(iconTile, 10)
 local icon = make("ImageLabel", iconTile, {BackgroundTransparency=1, Size=UDim2.fromScale(1, 1), Image="rbxthumb://type=GameIcon&id=" .. tostring(game.GameId or game.PlaceId) .. "&w=150&h=150", ScaleType=Enum.ScaleType.Crop})
 round(icon, 10)
 text(header, "animecardzenith", UDim2.fromOffset(54, 6), UDim2.new(1, -62, 0, 19), 16).Font = Enum.Font.BuilderSansBold
-local versionTag=text(header,"V74",UDim2.fromOffset(54,27),UDim2.fromOffset(32,14),10)
+local versionTag=text(header,"V75",UDim2.fromOffset(54,27),UDim2.fromOffset(32,14),10)
 versionTag.TextXAlignment=Enum.TextXAlignment.Center versionTag.BackgroundTransparency=.08 round(versionTag,4)
 skin(versionTag,"BackgroundColor3","selected") skin(versionTag,"TextColor3","accent")
 do
@@ -3595,12 +3595,21 @@ do
     local stopped=false
     local connections={}
     local pending,lastUse,stockBefore=nil,-math.huge,nil
+    local retryAt,failures,reason=0,0,""
+    local function backoff(now,message)
+        failures=math.min(3,failures+1)
+        retryAt=now+30*2^(failures-1)
+        reason=message
+        pending=nil manager.weatherPotionPending=false
+    end
     local useItem=RS:FindFirstChild("UseItem")
     local weather=RS:FindFirstChild("WeatherSync")
     local currentWeather=player:GetAttribute("CurrentWeather")
     local inventory
     local function stock()
-        local ok,data=pcall(function() return HttpService:JSONDecode(player:GetAttribute("BackpackData") or "{}") end)
+        local raw=player:GetAttribute("BackpackData")
+        if not raw or raw=="" then return nil end
+        local ok,data=pcall(function() return HttpService:JSONDecode(raw) end)
         if not ok or type(data)~="table" then return nil end
         return math.max(0,math.floor(tonumber(data["Weather Potion"]) or 0))
     end
@@ -3702,40 +3711,55 @@ do
         if pending then pending.weather=true end
         stopOnTarget()
     end)
-    local function pulse()
-        if stopped or not alive then return end
+    local function tick()
         local options=manager.weatherPotion
         local mode,currentFloor=refreshFloorReadout()
-        if pending and os.clock()-lastUse>=2 then
+        local now=os.clock()
+        if pending and now-lastUse>=2 then
             local remaining=stock()
-            if pending.weather and remaining and remaining<stockBefore then pending=nil end
+            local spent=remaining and remaining<stockBefore
+            if spent and (pending.weather or now-lastUse>=10) then
+                if not pending.weather then
+                    currentWeather=player:GetAttribute("CurrentWeather") or currentWeather
+                    retryAt=now+5 reason="Stock updated. Waiting for weather."
+                end
+                pending=nil failures=0
+            elseif now-lastUse>=15 then
+                backoff(now,"Stock change unconfirmed.")
+            end
         end
         manager.weatherPotionPending=pending~=nil
-        if options.enabled and not manager.infiniteEnding and not stopOnTarget() then
-            local now=os.clock()
-            if pending then
-                local remaining=stock()
-                if now-lastUse>=2 and pending.weather and remaining and remaining<stockBefore then pending=nil
-                elseif now-lastUse>=10 then
-                    options.enabled=false statusLabel.Text="No confirmed potion result. Auto stopped; check inventory."
-                    manager.refreshWeatherPotion() remember()
-                end
-            elseif not next(options.stop) then statusLabel.Text="Select at least one stop weather."
-            elseif not currentFloor then statusLabel.Text="Waiting for an active tower run."
-            elseif currentFloor<options.floor then statusLabel.Text=mode.." floor "..currentFloor.." / "..options.floor..". Waiting."
-            elseif not useItem or not useItem:IsA("RemoteEvent") then statusLabel.Text="UseItem remote unavailable."
-            elseif now-lastUse>=3 then
-                inventory=stock()
-                if not inventory then statusLabel.Text="Waiting for inventory data."
-                elseif inventory==0 then statusLabel.Text="No Weather Potions left."
-                else
-                    local count=math.min(options.count,inventory)
-                    pending={weather=false} manager.weatherPotionPending=true stockBefore=inventory lastUse=now
-                    statusLabel.Text="Using "..count.." Weather Potion(s) on "..mode.." floor "..currentFloor.."."
-                    local ok,err=pcall(function() useItem:FireServer("Weather Potion",count) end)
-                    if not ok then options.enabled=false statusLabel.Text="Potion request failed: "..tostring(err) manager.refreshWeatherPotion() remember() end
-                end
-            end
+        if not options.enabled then statusLabel.Text="Off." return end
+        if stopOnTarget() then return end
+        if manager.infiniteEnding then statusLabel.Text="Waiting for tower end." return end
+        if pending then statusLabel.Text="Waiting for inventory and weather updates..." return end
+        if not next(options.stop) then statusLabel.Text="Select at least one stop weather." return end
+        if not currentFloor then statusLabel.Text="Waiting for an active tower run." return end
+        if currentFloor<options.floor then statusLabel.Text=mode.." floor "..currentFloor.." / "..options.floor..". Waiting." return end
+        if now<retryAt then
+            statusLabel.Text=reason.." Rechecking in "..math.ceil(retryAt-now).."s."
+            return
+        end
+        if now-lastUse<3 then return end
+        if not currentWeather then statusLabel.Text="Waiting for weather data." return end
+        useItem=RS:FindFirstChild("UseItem")
+        if not useItem or not useItem:IsA("RemoteEvent") then statusLabel.Text="Waiting for UseItem." return end
+        inventory=stock()
+        if not inventory then statusLabel.Text="Waiting for inventory data." return end
+        if inventory==0 then statusLabel.Text="No Weather Potions left. Waiting for stock." return end
+        local count=math.min(options.count,inventory)
+        pending={weather=false} manager.weatherPotionPending=true stockBefore=inventory lastUse=now
+        statusLabel.Text="Using "..count.." Weather Potion(s) on "..mode.." floor "..currentFloor.."."
+        local ok=pcall(function() useItem:FireServer("Weather Potion",count) end)
+        if not ok then backoff(now,"Potion request failed.") end
+    end
+    local function pulse()
+        if stopped or not alive then return end
+        local ok,err=pcall(tick)
+        if not ok then
+            backoff(os.clock(),"Potion check interrupted.")
+            statusLabel.Text="Potion check interrupted. Retrying."
+            warn("[Zenith Weather]",err)
         end
         task.delay(.5,pulse)
     end
