@@ -289,7 +289,7 @@ round(iconTile, 10)
 local icon = make("ImageLabel", iconTile, {BackgroundTransparency=1, Size=UDim2.fromScale(1, 1), Image="rbxthumb://type=GameIcon&id=" .. tostring(game.GameId or game.PlaceId) .. "&w=150&h=150", ScaleType=Enum.ScaleType.Crop})
 round(icon, 10)
 text(header, "animecardzenith", UDim2.fromOffset(54, 6), UDim2.new(1, -62, 0, 19), 16).Font = Enum.Font.BuilderSansBold
-local versionTag=text(header,"V75",UDim2.fromOffset(54,27),UDim2.fromOffset(32,14),10)
+local versionTag=text(header,"V76",UDim2.fromOffset(54,27),UDim2.fromOffset(32,14),10)
 versionTag.TextXAlignment=Enum.TextXAlignment.Center versionTag.BackgroundTransparency=.08 round(versionTag,4)
 skin(versionTag,"BackgroundColor3","selected") skin(versionTag,"TextColor3","accent")
 do
@@ -692,6 +692,63 @@ do
         end)
     end
 end
+do
+    local picks={regular=0,christmas=0}
+    manager.bossPresets=picks
+    local labels={[0]="Keep current","Preset 1","Preset 2"}
+    local controls={}
+    local pending,ready
+    local retry={}
+    local function set(key,value)
+        picks[key]=(value==1 or value==2) and value or 0
+        controls[key].Text=labels[picks[key]]
+        retry[key]=nil
+        ready=nil
+    end
+    for _,spec in ipairs({{"regular","Boss + Mini Boss preset",25},{"christmas","Christmas boss preset",135}}) do
+        local key,label=spec[1],spec[2]
+        local row=panelRow(bossPane,44) row.LayoutOrder=spec[3]
+        text(row,label,UDim2.fromOffset(10,0),UDim2.new(1,-166,1,0),13)
+        local b=button(row,labels[0],UDim2.new(1,-154,0,6),UDim2.fromOffset(144,32))
+        controls[key]=b b.Name="BossPreset_"..key dropdownChevron(b)
+        b.Activated:Connect(function()
+            local choices={}
+            for i=0,2 do choices[i+1]={Id=tostring(i),Label=labels[i]} end
+            manager.openChoice(label,choices,tostring(picks[key]),function(value)
+                set(key,tonumber(value)) remember()
+            end,b,"BossPreset_"..key.."_")
+        end)
+    end
+    manager.importBossPresets=function(raw)
+        for key in pairs(controls) do set(key,type(raw)=="table" and raw[key]) end
+    end
+    manager.prepareBossPreset=function(key)
+        local slot=picks[key]
+        if pending then return false,"Waiting for preset confirmation..." end
+        if slot==0 then ready=nil return true end
+        local now=os.clock()
+        if ready and ready.key==key and ready.slot==slot and now<ready.untilTime then
+            ready=nil return true
+        end
+        if now<(retry[key] or 0) then
+            return false,labels[slot].." failed. Check saved Bosses preset. Retry in "..math.ceil(retry[key]-now).."s"
+        end
+        ready=nil pending=true
+        task.spawn(function()
+            local ok,loaded=pcall(function()
+                return RS:FindFirstChild("TeamPresetAction"):InvokeServer("loadPreset",2,slot)
+            end)
+            pending=nil
+            if not gui.Parent or picks[key]~=slot then return end
+            if ok and loaded then
+                ready={key=key,slot=slot,untilTime=os.clock()+3}
+            else
+                retry[key]=os.clock()+10
+            end
+        end)
+        return false,"Loading Bosses / "..labels[slot].."..."
+    end
+end
 manager.ui.bossControlHeading=panelLabel(bossPane,"Boss control center")
 manager.ui.bossStatus=text(panelRow(bossPane,58),"Stopped.",UDim2.fromOffset(10,27),UDim2.new(1,-20,0,24),12)
 text(manager.ui.bossStatus.Parent,"Status",UDim2.fromOffset(10,7),UDim2.new(1,-20,0,16),13).Font=Enum.Font.BuilderSansBold
@@ -989,6 +1046,15 @@ return function(io)
             if active.phase=="syncing" and now>=active.at+1 then
                 local cd=self:remaining(active.name,active.difficulty)
                 if cd and cd>0 then self.active=nil self.status="Cooldown: "..active.name.." / "..active.difficulty return end
+                if io.prepare then
+                    if io.slotAvailable and io.slotAvailable()==false then self.status="Waiting for a battle slot" return end
+                    local prepared,msg=io.prepare("regular")
+                    if not prepared then
+                        self.status=msg
+                        if msg:find("failed",1,true) then self.active=nil self.retryAt[active.name]=now+10 end
+                        return
+                    end
+                end
                 active.phase="starting" active.at=now active.lastSeen=now
                 self.status="Starting "..active.name.." / "..active.difficulty
                 local ok,err=pcall(io.start,active.name,active.difficulty)
@@ -1052,7 +1118,7 @@ do
         for _,mode in pairs(modes) do if type(mode)=="string" and mode~="" then used=used+1 end end
         return used<(player:GetAttribute("ExtraBattleSlot") and 4 or 3)
     end
-    boss=newBossController({clock=os.clock,difficulties=manager.bossDifficulties,names=names,
+    boss=newBossController({clock=os.clock,prepare=manager.prepareBossPreset,difficulties=manager.bossDifficulties,names=names,
         enabled=function(name) return manager.bossKindsEnabled[kinds[name]]==true end,
         primary=function(name) return kinds[name]=="Bosses" end,
         sync=function(name) assert(ports.FightUISync,"FightUISync unavailable"):FireServer(name) end,
@@ -1334,7 +1400,7 @@ do
     local enabled,buttons={},{}
     manager.xmasBoss=enabled
     local pending,retry=nil,{}
-    local heading=panelLabel(bossPane,"Christmas World Bosses / Remote") heading.LayoutOrder=135
+    local heading=panelLabel(bossPane,"Christmas World Bosses / Remote") heading.LayoutOrder=134
     local status=text(panelRow(bossPane,48),"Off",UDim2.fromOffset(10,0),UDim2.new(1,-20,1,0),12)
     status.Parent.LayoutOrder=138
     manager.refreshXmas=function()
@@ -1409,6 +1475,11 @@ do
                 end
                 if not start then status.Text="StartBattle unavailable" return false end
                 if free()==false then status.Text="Waiting for a battle slot" return true end
+                local prepared,msg=manager.prepareBossPreset("christmas")
+                if not prepared then
+                    status.Text=msg
+                    return not msg:find("failed",1,true)
+                end
                 pending={name=name,deadline=now+8}
                 last=""
                 status.Text="Starting "..name
@@ -1848,7 +1919,7 @@ do
         for name,build in pairs(manager.loadouts) do builds[name]=pack(unpackBuild(build)) end
         local weather={}
         for _,name in ipairs(manager.weatherCatalog or {}) do if manager.weatherSelected[name] then weather[#weather+1]=name end end
-        return {version=2,misc={fishing={enabled=manager.fishing.enabled,advance=manager.fishing.advance},remoteChristmas=manager.xmasBoss,rareCards=manager.exportRare and manager.exportRare() or nil,eggESP=manager.eggESPEnabled==true,autoYamato=manager.autoYamato,autoGateway=manager.autoGateway,gatewayChoice=manager.gatewayChoice,gatewayWebhook=manager.gatewayWebhook,weatherSelected=weather,roamEnabled=manager.roamEnabled,roamMode=manager.roamMode,weatherPotion=manager.exportWeatherPotion and manager.exportWeatherPotion() or nil,autoEndInfinite=manager.exportAutoEndInfinite and manager.exportAutoEndInfinite() or nil,autoRaid=manager.exportAutoRaid and manager.exportAutoRaid() or nil,expedition=manager.exportExpedition and manager.exportExpedition() or nil},selections={mainMap=manager.bossViews.Bosses.map,miniMap=manager.bossViews["Mini Bosses"].map,category=manager.bossView.kind,eggGroup=manager.eggKey},bossKindsEnabled={Bosses=manager.bossKindsEnabled.Bosses,["Mini Bosses"]=manager.bossKindsEnabled["Mini Bosses"]},hideBossSyncUI=manager.hideBossSyncUI,hideBattleUI=manager.hideBattleUI,loadouts=builds,active=manager.active,theme=themeName,opacity=opacity,geometry=copyGeometry(geometry),boss=boss:exportConfig(),server={antiAfk=manager.serverOptions["Anti-AFK"],autoExecute=manager.serverOptions["Auto Execute After Hop"],autoReconnect=manager.serverOptions["Auto Reconnect"]}}
+        return {version=2,misc={fishing={enabled=manager.fishing.enabled,advance=manager.fishing.advance},bossPresets={regular=manager.bossPresets.regular,christmas=manager.bossPresets.christmas},remoteChristmas=manager.xmasBoss,rareCards=manager.exportRare and manager.exportRare() or nil,eggESP=manager.eggESPEnabled==true,autoYamato=manager.autoYamato,autoGateway=manager.autoGateway,gatewayChoice=manager.gatewayChoice,gatewayWebhook=manager.gatewayWebhook,weatherSelected=weather,roamEnabled=manager.roamEnabled,roamMode=manager.roamMode,weatherPotion=manager.exportWeatherPotion and manager.exportWeatherPotion() or nil,autoEndInfinite=manager.exportAutoEndInfinite and manager.exportAutoEndInfinite() or nil,autoRaid=manager.exportAutoRaid and manager.exportAutoRaid() or nil,expedition=manager.exportExpedition and manager.exportExpedition() or nil},selections={mainMap=manager.bossViews.Bosses.map,miniMap=manager.bossViews["Mini Bosses"].map,category=manager.bossView.kind,eggGroup=manager.eggKey},bossKindsEnabled={Bosses=manager.bossKindsEnabled.Bosses,["Mini Bosses"]=manager.bossKindsEnabled["Mini Bosses"]},hideBossSyncUI=manager.hideBossSyncUI,hideBattleUI=manager.hideBattleUI,loadouts=builds,active=manager.active,theme=themeName,opacity=opacity,geometry=copyGeometry(geometry),boss=boss:exportConfig(),server={antiAfk=manager.serverOptions["Anti-AFK"],autoExecute=manager.serverOptions["Auto Execute After Hop"],autoReconnect=manager.serverOptions["Auto Reconnect"]}}
     end
     remember=function() session.current=snapshot() end
     local function message(value)
@@ -1916,6 +1987,7 @@ do
         manager.bossKindsEnabled.Bosses=activeKinds.Bosses==true
         manager.bossKindsEnabled["Mini Bosses"]=activeKinds["Mini Bosses"]==true
         manager.roamEnabled=type(raw.misc)=="table" and raw.misc.roamEnabled==true
+        manager.importBossPresets(type(raw.misc)=="table" and raw.misc.bossPresets)
         local remoteChristmas=type(raw.misc)=="table" and raw.misc.remoteChristmas
         for _,name in ipairs({"Father Christmas","Scourge of Christmas"}) do
             manager.xmasBoss[name]=type(remoteChristmas)=="table" and remoteChristmas[name]==true
