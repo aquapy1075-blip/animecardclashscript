@@ -289,7 +289,7 @@ round(iconTile, 10)
 local icon = make("ImageLabel", iconTile, {BackgroundTransparency=1, Size=UDim2.fromScale(1, 1), Image="rbxthumb://type=GameIcon&id=" .. tostring(game.GameId or game.PlaceId) .. "&w=150&h=150", ScaleType=Enum.ScaleType.Crop})
 round(icon, 10)
 text(header, "animecardzenith", UDim2.fromOffset(54, 6), UDim2.new(1, -62, 0, 19), 16).Font = Enum.Font.BuilderSansBold
-local versionTag=text(header,"V77",UDim2.fromOffset(54,27),UDim2.fromOffset(32,14),10)
+local versionTag=text(header,"V78",UDim2.fromOffset(54,27),UDim2.fromOffset(32,14),10)
 versionTag.TextXAlignment=Enum.TextXAlignment.Center versionTag.BackgroundTransparency=.08 round(versionTag,4)
 skin(versionTag,"BackgroundColor3","selected") skin(versionTag,"TextColor3","accent")
 do
@@ -1396,13 +1396,34 @@ end
 
 
 do
-    local names={"Father Christmas","Scourge of Christmas"}
+    local extra="Between Christmas Bosses"
+    local names={"Father Christmas","Scourge of Christmas",extra}
+    local discovered={}
+    local registry={}
+    task.spawn(function()
+        local ok,data=pcall(function() return require(RS:FindFirstChild("ChristmasBossData")) end)
+        if ok and type(data)=="table" and type(data.BOSSES)=="table" then registry=data.BOSSES end
+    end)
+    local function extraBoss(folder)
+        if not folder or folder:FindFirstChild(names[1]) or folder:FindFirstChild(names[2]) then return end
+        local candidate
+        for _,obj in ipairs(folder:GetChildren()) do
+            if obj:IsA("Model") and obj.Name~="" then
+                if registry[obj.Name] then return obj.Name end
+                if obj:FindFirstChildOfClass("Humanoid") or obj:FindFirstChild("HumanoidRootPart") then
+                    if candidate then return end
+                    candidate=obj.Name
+                end
+            end
+        end
+        return candidate
+    end
     local enabled,buttons={},{}
     manager.xmasBoss=enabled
     local pending,retry=nil,{}
     local heading=panelLabel(bossPane,"Christmas World Bosses / Remote") heading.LayoutOrder=134
     local status=text(panelRow(bossPane,48),"Off",UDim2.fromOffset(10,0),UDim2.new(1,-20,1,0),12)
-    status.Parent.LayoutOrder=138
+    status.Parent.LayoutOrder=139
     manager.refreshXmas=function()
         for name,b in pairs(buttons) do
             b.Text=enabled[name] and "ON" or "OFF"
@@ -1413,7 +1434,7 @@ do
     for i,key in ipairs(names) do
         local name=key
         local row=panelRow(bossPane,44) row.LayoutOrder=135+i
-        text(row,"Auto "..name,UDim2.fromOffset(10,0),UDim2.new(1,-125,1,0),13)
+        text(row,name==extra and "Auto Intermission Boss" or "Auto "..name,UDim2.fromOffset(10,0),UDim2.new(1,-125,1,0),13)
         local b=button(row,"OFF",UDim2.new(1,-110,0,6),UDim2.fromOffset(100,32))
         b.Name="Remote"..name:gsub(" ","")
         buttons[name]=b
@@ -1425,7 +1446,7 @@ do
     manager.refreshXmas()
     local last=""
     manager.eventCooldown=function(name,seconds)
-        if not buttons[name] or not tonumber(seconds) then return false end
+        if not (buttons[name] or discovered[name]) or not tonumber(seconds) then return false end
         retry[name]=os.clock()+math.max(0,tonumber(seconds))
         return true
     end
@@ -1433,6 +1454,12 @@ do
         local name
         for _,key in ipairs(names) do
             if detail:find(key:lower(),1,true) then name=key break end
+        end
+        if pending and detail:find(pending.name:lower(),1,true) then name=pending.name end
+        if not name then
+            for key in pairs(discovered) do
+                if detail:find(key:lower(),1,true) then name=key break end
+            end
         end
         local phase=tostring(packet.Phase):lower()
         if not name and pending and not pending.fighting and phase=="error" and not packet.NPCName and not packet.EnemyTeam then name=pending.name end
@@ -1447,7 +1474,7 @@ do
             if pending and pending.name==name then pending=nil end
             if (retry[name] or 0)<=now then retry[name]=now+120 end
             last="Battle ended"
-        elseif phase~="" and enabled[name] then
+        elseif phase~="" and (enabled[name] or (discovered[name] and enabled[extra])) then
             pending={name=name,fighting=true,deadline=now+180}
         end
         return true
@@ -1463,11 +1490,16 @@ do
             last="No confirmation"
             pending=nil
         end
-        if not enabled[names[1]] and not enabled[names[2]] then status.Text="Off" return false end
+        if not enabled[names[1]] and not enabled[names[2]] and not enabled[extra] then status.Text="Off" return false end
         local world=workspace:FindFirstChild("ChristmasWorld")
         local folder=world and world:FindFirstChild("Bosses")
-        for _,name in ipairs(names) do
-            if enabled[name] and folder and folder:FindFirstChild(name) then
+        for _,key in ipairs(names) do
+            local name=key
+            if key==extra then
+                name=enabled[key] and extraBoss(folder)
+                if name then discovered[name]=true end
+            end
+            if enabled[key] and name and folder and folder:FindFirstChild(name) then
                 local remaining=math.ceil((retry[name] or 0)-now)
                 if remaining>0 then
                     status.Text=name.." | "..last.." | Retry in "..remaining.."s"
@@ -1989,7 +2021,7 @@ do
         manager.roamEnabled=type(raw.misc)=="table" and raw.misc.roamEnabled==true
         manager.importBossPresets(type(raw.misc)=="table" and raw.misc.bossPresets)
         local remoteChristmas=type(raw.misc)=="table" and raw.misc.remoteChristmas
-        for _,name in ipairs({"Father Christmas","Scourge of Christmas"}) do
+        for _,name in ipairs({"Father Christmas","Scourge of Christmas","Between Christmas Bosses"}) do
             manager.xmasBoss[name]=type(remoteChristmas)=="table" and remoteChristmas[name]==true
         end
         manager.refreshXmas()
